@@ -234,7 +234,12 @@ class _Analysis:
         s, ps = num(self.c("kpis", "total_studies")) or 0, num(self.c("kpis", "total_studies", prev=True)) or 0
         gain = sum(r[3] for r in ups[:3])
         if s > ps and gain >= 0.5 * (s - ps) and len(ups) >= 2:
-            bullets.append(f"These {min(len(ups), 3)} physicians account for {count(gain)} of the {count(s - ps)} extra studies.")
+            n = min(len(ups), 3)
+            if gain <= s - ps:
+                bullets.append(f"These {n} physicians account for {count(gain)} of the {count(s - ps)} extra studies.")
+            else:                    # their rise is larger than the whole: others sent fewer
+                bullets.append(f"These {n} physicians sent {count(gain)} more studies, more than the "
+                               f"{count(s - ps)} extra in all: others sent fewer.")
         if more:
             bullets.append(f"{more} more referring physicians changed by 10 % or more.")
         self.add("Referring physicians", bullets)
@@ -259,7 +264,9 @@ class _Analysis:
         res, pres = num(t.get("resident_last_author")) or 0, num(pt_.get("resident_last_author")) or 0
         if res and rep:
             share = res / rep * 100
-            bullets.append(f"{count(res)} reports ({share:.0f} %) still have a resident as their last author "
+            share_txt = "under 1 %" if share < 1 else f"{share:.0f} %"
+            verb = "still has a resident as its" if res == 1 else "still have a resident as their"
+            bullets.append(f"{count(res)} report{'' if res == 1 else 's'} ({share_txt}) {verb} last author "
                            f"({count(pres)} before): this period's times and per-radiologist counts will change "
                            "as radiologists approve them.")
             if share >= 10 and res > pres:
@@ -434,6 +441,9 @@ class _Analysis:
         gb, pgb = num(st.get("total_gb")), num(pst.get("total_gb"))
         if gb is None:
             return
+        if not gb:                   # no image sizes copied for the period, not an empty archive
+            self.add("Storage", ["No image sizes for this period yet: storage cannot be measured."])
+            return
         ch = pct_change(gb, pgb)
         bullets = [f"{gb:,.1f} GB stored" + (f" ({_pct_text(ch)})" if ch is not None else "")
                    + f", {num(st.get('avg_gb_per_day')) or 0:,.1f} GB a day."]
@@ -466,8 +476,9 @@ class _Analysis:
             s, ps, pt, ppt = self.headline["studies"]
             ch = pct_change(s, ps)
             word = ("A busier period" if ch is not None and ch >= 10 else
-                    "A quieter period" if ch is not None and ch <= -10 else "Studies")
-            text = f"{word}: {with_change(s, ps, noun='studies')} for {with_change(pt, ppt, noun='patients')}"
+                    "A quieter period" if ch is not None and ch <= -10 else "")
+            text = (f"{word}: " if word else "") + \
+                f"{with_change(s, ps, noun='studies')} for {with_change(pt, ppt, noun='patients')}"
             if "driver" in self.headline:
                 k, d, total, w = self.headline["driver"]
                 text += f"; {k} accounts for {count(d)} of the {count(total)} {w} studies"

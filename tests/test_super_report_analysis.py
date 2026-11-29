@@ -99,6 +99,31 @@ def test_referrers_who_drive_the_growth():
     assert "These 3 physicians account for 175 of the 207 extra studies." in r
 
 
+def test_referrers_whose_rise_is_larger_than_the_whole():
+    # local sample, 8-14 Oct: the three largest rises (+83) outweighed falls elsewhere (net +79)
+    cur, prev = deepcopy(CUR), deepcopy(PREV)
+    prev["kpis"]["total_studies"] = 1358 - 150
+    r = sections(cur=cur, prev=prev)["Referring physicians"]
+    assert "These 3 physicians sent 175 more studies, more than the 150 extra in all: others sent fewer." in r
+    assert not any("account for 175 of the 150" in b for b in r)
+
+
+def test_small_counts_read_in_plain_words():
+    cur = deepcopy(CUR)
+    cur["tat"]["resident_last_author"] = 1
+    cur["kpis"]["total_studies"] = 1200                # under 10 %: no "A busier period"
+    t = text(cur=cur)
+    assert "1 report (under 1 %) still has a resident as its last author (1 before)" in t
+    three = sections(cur=cur)["In three lines"]
+    assert three[0].startswith("1,200 studies (+49, +4.3 %) for 849 patients")
+
+
+def test_no_image_sizes_is_not_an_empty_archive():
+    cur = deepcopy(CUR)
+    cur["storage"] = {"total_gb": 0, "avg_gb_per_day": 0}
+    assert sections(cur=cur)["Storage"] == ["No image sizes for this period yet: storage cannot be measured."]
+
+
 def test_the_data_checks_of_the_export():
     t = text()
     assert "205 reports (16 %) still have a resident as their last author (1 before)" in t
