@@ -841,6 +841,33 @@ def create_app():
         coalesce=True,
     )
 
+    def super_report_email_job():
+        # The Super Report's scheduled emails (utils/super_report_email.py, ported from LAUMC):
+        # the same mail server and clock as Report Composer's, the Super Report's licence key.
+        # A no-op until an admin has set the mail server.
+        if not app.config.get('LICENSE', {}).get('super_report'):
+            return
+        with app.app_context():
+            try:
+                from utils.super_report_email import run_due as sr_run_due
+                sent = sr_run_due()
+                if sent:
+                    logger.info(f"[Super Report] {sent} scheduled email(s) processed")
+            except Exception as e:
+                db.session.rollback()
+                logger.error(f"[Super Report] scheduled email pass failed: {e}", exc_info=True)
+
+    scheduler.add_job(
+        func=super_report_email_job,
+        trigger='interval',
+        minutes=1,
+        id='super_report_email',
+        name='Super Report scheduled emails (every minute)',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     # Only start scheduler and HL7 listener when running as server, not manual ETL
     manual_mode = len(sys.argv) > 1 and sys.argv[1] == '-m'
     if not manual_mode:

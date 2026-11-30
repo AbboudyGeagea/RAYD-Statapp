@@ -4,6 +4,17 @@ routes/super_report.py
 Super Report — dynamic filters from ETL tables, comparison period,
 and rule-based plain-language narrative. No LLM API required.
 
+Ported from LAUMC on 2026-11-30: blocks chosen per user / for everyone (migration 0079),
+the written analysis (utils/super_report_analysis.py) and scheduled emails through the
+Email Server (utils/super_report_email.py, migration 0080). CHN differences:
+  - PACS only: no RIS lead time, no CRN, no device utilization (LAUMC Report 34), no
+    resident wet reads, no sites side by side (CHN is one site, one database).
+  - TAT is CHN's: first open by a radiologist -> final report (utils/tat_first_open.py);
+    a report with no reader open in the audit copy is counted, never timed.
+  - Radiologist counts follow utils/radiologist_sql.py: by the day the report was FINALIZED.
+  - original_storing_ae holds the modality group (CLAUDE.md convention 3); SR is the only
+    modality left out (convention 2).
+
 Register in registry.py:
     from routes.super_report import super_report_bp
     app.register_blueprint(super_report_bp)
@@ -17,7 +28,20 @@ from flask_login import login_required, current_user
 from sqlalchemy import text
 from db import db
 from routes.insights_engine import run_dept_insights
+from routes.report_cache import cache_get, cache_put
 from utils.stats import _pct, _fmt
+from utils.radiologist_sql import ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE
+from utils.tat_first_open import READERS_CTE, FIRST_OPEN_JOIN, TAT_MIN, audit_params
+
+
+def _is_admin():
+    """CHN roles are admin | viewer | viewer2: LAUMC's 'settings' capability is admin here."""
+    return getattr(current_user, "role", None) == "admin"
+
+
+# The device label: what Modality / Procedures calls the AE ("Display As"), else nothing.
+def _ae_label(alias):
+    return f"NULLIF(BTRIM({alias}.display_aetitle), '')"
 
 logger = logging.getLogger("SUPER_REPORT")
 super_report_bp = Blueprint("super_report", __name__)
@@ -27,15 +51,200 @@ super_report_bp = Blueprint("super_report", __name__)
 #  PAGE ROUTE
 # ─────────────────────────────────────────────
 
+
 @super_report_bp.route("/viewer/super-report-page")
 @login_required
 def super_report_page():
-    return render_template("super_report.html")
+    # Opens on the report start date (settings, migration 0076), as every report does.
+    from db import get_report_start_date
+
+    start = get_report_start_date()
+    return render_template(
+        "super_report.html",
+        report_start_date=start.isoformat() if start else "",
+        start=start.isoformat() if start else "",
+        end=datetime.now().date().isoformat(),
+        panel=_panel(),
+    )
+
+
+# The Super Report's dropdowns on the shared left panel (_report_filter_panel.html), named
+# as super_report() reads them. Their options come from /viewer/super-report/filters, which
+# the page loads; each has an "Apply filter" tick (<name>_on) that the page honours when it
+# builds the query. Protocol Name and Body Part (Series) are not offered: the query never
+# applied them, so picking one changed nothing.
+_PANEL_FILTERS = (
+    ("modality", "Modality"),
+    ("storing_ae", "AE Title"),
+    ("study_status", "Study Status"),
+    ("procedure_code", "Procedure"),
+    ("body_part", "Body Part"),
+    ("patient_class", "Patient Class"),
+    ("patient_location", "Patient Location"),
+    ("sex", "Sex"),
+    ("report_status", "Report Status"),
+    ("order_status", "Order Status"),
+    ("order_modality", "Order Modality"),
+    ("signing_physician", "Signing Physician"),
+    ("referring_physician", "Referring Physician"),
+)
+
+
+def _panel():
+    return [
+        {
+            "name": name,
+            "toggle": f"{name}_on",
+            "label": label,
+            "values": [],
+            "selected": [],
+            "enabled": True,
+        }
+        for name, label in _PANEL_FILTERS
+    ]
 
 
 # ─────────────────────────────────────────────
 #  SAVED REPORTS ENDPOINTS
 # ─────────────────────────────────────────────
+
+
+# ─────────────────────────────────────────────
+#  CHOSEN BLOCKS (item 43, migration 0079)
+# ─────────────────────────────────────────────
+# One list per person, and one for everyone (admins), migration 0079.
+
+
+def _layout_rows(user_id):
+    with db.engine.connect() as c:
+        rows = c.execute(
+            text("SELECT scope_key, blocks FROM public.super_report_layouts WHERE scope_key IN (:me, 'everyone')"),
+            {"me": f"user:{user_id}"},
+        ).fetchall()
+    return {k: v for k, v in rows}
+
+
+@super_report_bp.route("/viewer/super-report/layout", methods=["GET"])
+@login_required
+def get_layout():
+    from utils import super_report_blocks as sr_blocks
+
+    rows = _layout_rows(current_user.id)
+    mine, everyone = rows.get(f"user:{current_user.id}"), rows.get("everyone")
+    return jsonify({
+        "blocks": [{"key": k, "label": label} for k, label, _ in sr_blocks.BLOCKS],
+        "mine": sr_blocks.clean(mine) if mine else None,
+        "everyone": sr_blocks.clean(everyone) if everyone else None,
+        "can_everyone": _is_admin(),
+    })
+
+
+@super_report_bp.route("/viewer/super-report/layout", methods=["POST", "DELETE"])
+@login_required
+def save_layout():
+    from utils import super_report_blocks as sr_blocks
+
+    body = request.get_json(silent=True) or {}
+    scope = (body.get("scope") or request.args.get("scope") or "me").strip()
+    if scope not in ("me", "everyone"):
+        return jsonify({"error": "scope is me or everyone"}), 400
+    if scope == "everyone" and not _is_admin():
+        return jsonify({"error": "Saving for everyone is for admins"}), 403
+    key = "everyone" if scope == "everyone" else f"user:{current_user.id}"
+    with db.engine.begin() as c:
+        if request.method == "DELETE":
+            c.execute(text("DELETE FROM public.super_report_layouts WHERE scope_key = :k"), {"k": key})
+            return jsonify({"success": True, "scope": scope, "blocks": None})
+        raw = body.get("blocks")
+        if not isinstance(raw, list) or not any(str(b) in sr_blocks.KEYS for b in raw):
+            return jsonify({"error": "Tick at least one block"}), 400
+        blocks = sr_blocks.clean(raw)
+        c.execute(
+            text("""INSERT INTO public.super_report_layouts (scope_key, blocks, updated_by, updated_at)
+                    VALUES (:k, CAST(:b AS jsonb), :u, NOW())
+                    ON CONFLICT (scope_key) DO UPDATE
+                    SET blocks = EXCLUDED.blocks, updated_by = EXCLUDED.updated_by, updated_at = NOW()"""),
+            {"k": key, "b": json.dumps(blocks), "u": current_user.id},
+        )
+    return jsonify({"success": True, "scope": scope, "blocks": blocks})
+
+
+# ─────────────────────────────────────────────
+#  SCHEDULED EMAILS (item 43, migration 0080, utils/super_report_email.py)
+# ─────────────────────────────────────────────
+# Admins, like Report Composer's schedules; through the Email Server (migration 0078).
+
+
+def _schedules_allowed():
+    return _is_admin()
+
+
+@super_report_bp.route("/viewer/super-report/schedules", methods=["GET"])
+@login_required
+def list_email_schedules():
+    from utils import super_report_email as sre
+    from utils.worklist_email import allowed_domains, is_ready, mail_config
+
+    if not _schedules_allowed():
+        return jsonify({"error": "Scheduled emails are for admins"}), 403
+    cfg = mail_config()
+    return jsonify({
+        "schedules": sre.list_schedules(),
+        "periods": [{"key": k, "label": v} for k, v in sre.PERIODS.items()],
+        "mail_ready": is_ready(cfg),
+        "allowed_domains": allowed_domains(cfg),
+    })
+
+
+@super_report_bp.route("/viewer/super-report/schedules", methods=["POST"])
+@login_required
+def save_email_schedule():
+    from utils import super_report_email as sre
+    from utils.worklist_email import ScheduleError
+
+    if not _schedules_allowed():
+        return jsonify({"error": "Scheduled emails are for admins"}), 403
+    try:
+        schedule_id = sre.save_schedule(request.get_json(silent=True) or {}, current_user.id)
+    except ScheduleError as e:
+        db.session.rollback()
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": schedule_id})
+
+
+@super_report_bp.route("/viewer/super-report/schedules/<int:schedule_id>", methods=["DELETE"])
+@login_required
+def delete_email_schedule(schedule_id):
+    from utils import super_report_email as sre
+
+    if not _schedules_allowed():
+        return jsonify({"error": "Scheduled emails are for admins"}), 403
+    sre.delete_schedule(schedule_id)
+    return jsonify({"success": True})
+
+
+@super_report_bp.route("/viewer/super-report/schedules/<int:schedule_id>/send", methods=["POST"])
+@login_required
+def send_email_schedule_now(schedule_id):
+    from utils import super_report_email as sre
+
+    if not _schedules_allowed():
+        return jsonify({"error": "Scheduled emails are for admins"}), 403
+    s = sre.get_schedule(schedule_id)
+    if not s:
+        return jsonify({"error": "This schedule no longer exists"}), 404
+    return jsonify(sre.send_schedule(s, started_by=current_user.id))
+
+
+@super_report_bp.route("/viewer/super-report/schedules/<int:schedule_id>/runs", methods=["GET"])
+@login_required
+def email_schedule_runs(schedule_id):
+    from utils import super_report_email as sre
+
+    if not _schedules_allowed():
+        return jsonify({"error": "Scheduled emails are for admins"}), 403
+    return jsonify({"runs": sre.list_runs(schedule_id)})
+
 
 @super_report_bp.route("/viewer/super-report/save", methods=["POST"])
 @login_required
@@ -51,32 +260,43 @@ def save_super_report():
     try:
         # Check for duplicate name for this user
         # Super Report saves have base_report_id = NULL (no backing report_template row)
-        existing = db.session.execute(text("""
+        existing = db.session.execute(
+            text(
+                """
             SELECT id FROM saved_reports
             WHERE owner_user_id = :uid
               AND base_report_id IS NULL
               AND name = :name
-        """), {"uid": current_user.id, "name": name}).fetchone()
+        """
+            ),
+            {"uid": current_user.id, "name": name},
+        ).fetchone()
 
         if existing:
             # Update existing
-            db.session.execute(text("""
+            db.session.execute(
+                text(
+                    """
                 UPDATE saved_reports
                 SET filter_json = :fj, updated_at = NOW()
                 WHERE id = :id
-            """), {"fj": json.dumps(filter_json), "id": existing[0]})
+            """
+                ),
+                {"fj": json.dumps(filter_json), "id": existing[0]},
+            )
             saved_id = existing[0]
         else:
             # Insert new — base_report_id is NULL for Super Report presets
-            result = db.session.execute(text("""
+            result = db.session.execute(
+                text(
+                    """
                 INSERT INTO saved_reports (name, owner_user_id, base_report_id, is_public, filter_json)
                 VALUES (:name, :uid, NULL, FALSE, :fj)
                 RETURNING id
-            """), {
-                "name": name,
-                "uid":  current_user.id,
-                "fj":   json.dumps(filter_json)
-            })
+            """
+                ),
+                {"name": name, "uid": current_user.id, "fj": json.dumps(filter_json)},
+            )
             saved_id = result.fetchone()[0]
 
         db.session.commit()
@@ -93,20 +313,42 @@ def save_super_report():
 def list_saved_reports():
     """List all saved Super Report presets for the current user."""
     try:
-        rows = db.session.execute(text("""
+        rows = (
+            db.session.execute(
+                text(
+                    """
             SELECT id, name, filter_json, created_at, updated_at
             FROM saved_reports
             WHERE owner_user_id = :uid
               AND base_report_id IS NULL
             ORDER BY updated_at DESC
-        """), {"uid": current_user.id}).mappings().fetchall()
+        """
+                ),
+                {"uid": current_user.id},
+            )
+            .mappings()
+            .fetchall()
+        )
 
-        return jsonify([{
-            "id":         r["id"],
-            "name":       r["name"],
-            "filters":    r["filter_json"] if isinstance(r["filter_json"], dict) else json.loads(r["filter_json"] or "{}"),
-            "updated_at": r["updated_at"].strftime("%Y-%m-%d %H:%M") if r["updated_at"] else None,
-        } for r in rows])
+        return jsonify(
+            [
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "filters": (
+                        r["filter_json"]
+                        if isinstance(r["filter_json"], dict)
+                        else json.loads(r["filter_json"] or "{}")
+                    ),
+                    "updated_at": (
+                        r["updated_at"].strftime("%Y-%m-%d %H:%M")
+                        if r["updated_at"]
+                        else None
+                    ),
+                }
+                for r in rows
+            ]
+        )
 
     except Exception as e:
         logger.error(f"List saved reports error: {e}", exc_info=True)
@@ -118,12 +360,17 @@ def list_saved_reports():
 def delete_saved_report(report_id):
     """Delete a saved preset — only if owned by current user."""
     try:
-        result = db.session.execute(text("""
+        result = db.session.execute(
+            text(
+                """
             DELETE FROM saved_reports
             WHERE id = :id
               AND owner_user_id = :uid
               AND base_report_id IS NULL
-        """), {"id": report_id, "uid": current_user.id})
+        """
+            ),
+            {"id": report_id, "uid": current_user.id},
+        )
         db.session.commit()
 
         if result.rowcount == 0:
@@ -136,28 +383,44 @@ def delete_saved_report(report_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-
 @super_report_bp.route("/viewer/super-report/snapshots")
 @login_required
 def super_report_snapshots():
     """Return the latest pre-computed snapshot for each of the 3 standard periods."""
     try:
-        rows = db.session.execute(text("""
+        rows = (
+            db.session.execute(
+                text(
+                    """
             SELECT DISTINCT ON (period_label)
                 period_label, period_start::text, period_end::text,
                 computed_at, narrative, status
             FROM analytics_snapshots
             ORDER BY period_label, computed_at DESC
-        """)).mappings().fetchall()
+        """
+                )
+            )
+            .mappings()
+            .fetchall()
+        )
 
-        return jsonify([{
-            "period_label": r["period_label"],
-            "period_start": r["period_start"],
-            "period_end":   r["period_end"],
-            "computed_at":  r["computed_at"].strftime("%d %b %Y %H:%M") if r["computed_at"] else None,
-            "narrative":    r["narrative"] or "",
-            "status":       r["status"],
-        } for r in rows])
+        return jsonify(
+            [
+                {
+                    "period_label": r["period_label"],
+                    "period_start": r["period_start"],
+                    "period_end": r["period_end"],
+                    "computed_at": (
+                        r["computed_at"].strftime("%d %b %Y %H:%M")
+                        if r["computed_at"]
+                        else None
+                    ),
+                    "narrative": r["narrative"] or "",
+                    "status": r["status"],
+                }
+                for r in rows
+            ]
+        )
 
     except Exception as e:
         logger.error(f"Snapshots error: {e}", exc_info=True)
@@ -167,34 +430,95 @@ def super_report_snapshots():
 @super_report_bp.route("/viewer/super-report/filters")
 @login_required
 def super_report_filters():
+    # 19 SELECT DISTINCT queries below are expensive on the full ETL tables and
+    # never change within a TTL window -- cached like everything else in
+    # routes/report_cache.py (fixed key, no request params to vary on).
+    cached = cache_get("super_report_filters", {})
+    if cached is not None:
+        return jsonify(cached)
+
     try:
+
         def distinct(sql):
             rows = db.session.execute(text(sql)).fetchall()
-            return sorted([r[0] for r in rows if r[0] is not None and str(r[0]).strip() != ''])
+            return sorted(
+                [r[0] for r in rows if r[0] is not None and str(r[0]).strip() != ""]
+            )
 
-        return jsonify({
-            "modality":            distinct("SELECT DISTINCT COALESCE(m.modality, s.study_modality) FROM etl_didb_studies s LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle WHERE COALESCE(m.modality, s.study_modality) IS NOT NULL"),
-            "original_storing_ae":          distinct("SELECT DISTINCT original_storing_ae FROM etl_didb_studies WHERE original_storing_ae IS NOT NULL"),
-            "study_status":        distinct("SELECT DISTINCT study_status FROM etl_didb_studies WHERE study_status IS NOT NULL"),
-            "report_status":       distinct("SELECT DISTINCT report_status FROM etl_didb_studies WHERE report_status IS NOT NULL"),
-            "order_status":        distinct("SELECT DISTINCT order_status FROM etl_didb_studies WHERE order_status IS NOT NULL"),
-            "patient_class":       distinct("SELECT DISTINCT patient_class FROM etl_didb_studies WHERE patient_class IS NOT NULL"),
-            "patient_location":    distinct("SELECT DISTINCT patient_location FROM etl_didb_studies WHERE patient_location IS NOT NULL"),
-            "body_part":           distinct("SELECT DISTINCT study_body_part FROM etl_didb_studies WHERE study_body_part IS NOT NULL"),
-            "procedure_code":      distinct("SELECT DISTINCT procedure_code FROM etl_didb_studies WHERE procedure_code IS NOT NULL LIMIT 200"),
-            "signing_physician":   distinct("SELECT DISTINCT TRIM(CONCAT(signing_physician_first_name,' ',signing_physician_last_name)) FROM etl_didb_studies WHERE signing_physician_last_name IS NOT NULL AND signing_physician_last_name != ''"),
-            "referring_physician": distinct("SELECT DISTINCT TRIM(CONCAT(referring_physician_first_name,' ',referring_physician_last_name)) FROM etl_didb_studies WHERE referring_physician_last_name IS NOT NULL AND referring_physician_last_name != ''"),
-            "sex":                 distinct("SELECT DISTINCT sex FROM etl_patient_view WHERE sex IS NOT NULL"),
-            "age_group":           distinct("SELECT DISTINCT age_group FROM etl_patient_view WHERE age_group IS NOT NULL"),
-            "order_control":       distinct("SELECT DISTINCT order_control FROM etl_orders WHERE order_control IS NOT NULL"),
-            "order_modality":      distinct("SELECT DISTINCT modality FROM etl_orders WHERE modality IS NOT NULL"),
-            "series_modality":     distinct("SELECT DISTINCT modality FROM etl_didb_serieses WHERE modality IS NOT NULL"),
-            "body_part_series":    distinct("SELECT DISTINCT body_part_examined FROM etl_didb_serieses WHERE body_part_examined IS NOT NULL"),
-            "protocol_name":       distinct("SELECT DISTINCT protocol_name FROM etl_didb_serieses WHERE protocol_name IS NOT NULL LIMIT 100"),
-            "ae_modality_map":     dict(db.session.execute(text(
-                "SELECT aetitle, modality FROM aetitle_modality_map WHERE aetitle IS NOT NULL AND modality IS NOT NULL"
-            )).fetchall()),
-        })
+        data = {
+            "modality": distinct(
+                "SELECT DISTINCT COALESCE(m.modality, s.study_modality) FROM etl_didb_studies s LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(s.original_storing_ae)) = UPPER(TRIM(m.aetitle)) WHERE COALESCE(m.modality, s.study_modality) IS NOT NULL AND COALESCE(m.modality, s.study_modality) != 'SR'"
+            ),
+            # Spelled as stored, since the filter compares the raw original_storing_ae
+            # (on CHN the modality group, convention 3).
+            "storing_ae": distinct(
+                "SELECT DISTINCT original_storing_ae FROM etl_didb_studies WHERE original_storing_ae IS NOT NULL"
+            ),
+            "study_status": distinct(
+                "SELECT DISTINCT study_status FROM etl_didb_studies WHERE study_status IS NOT NULL"
+            ),
+            "report_status": distinct(
+                "SELECT DISTINCT report_status FROM etl_didb_studies WHERE report_status IS NOT NULL"
+            ),
+            "order_status": distinct(
+                "SELECT DISTINCT order_status FROM etl_didb_studies WHERE order_status IS NOT NULL"
+            ),
+            "patient_class": distinct(
+                "SELECT DISTINCT patient_class FROM etl_didb_studies WHERE patient_class IS NOT NULL"
+            ),
+            "patient_location": distinct(
+                "SELECT DISTINCT patient_location FROM etl_didb_studies WHERE patient_location IS NOT NULL"
+            ),
+            "body_part": distinct(
+                "SELECT DISTINCT study_body_part FROM etl_didb_studies WHERE study_body_part IS NOT NULL"
+            ),
+            "procedure_code": distinct(
+                "SELECT DISTINCT procedure_code FROM etl_didb_studies WHERE procedure_code IS NOT NULL LIMIT 200"
+            ),
+            "signing_physician": distinct(
+                "SELECT DISTINCT TRIM(CONCAT(signing_physician_first_name,' ',signing_physician_last_name)) FROM etl_didb_studies WHERE signing_physician_last_name IS NOT NULL AND signing_physician_last_name != ''"
+            ),
+            "referring_physician": distinct(
+                "SELECT DISTINCT TRIM(CONCAT(referring_physician_first_name,' ',referring_physician_last_name)) FROM etl_didb_studies WHERE referring_physician_last_name IS NOT NULL AND referring_physician_last_name != ''"
+            ),
+            "sex": distinct(
+                "SELECT DISTINCT sex FROM etl_patient_view WHERE sex IS NOT NULL"
+            ),
+            "order_control": distinct(
+                "SELECT DISTINCT order_control FROM etl_orders WHERE order_control IS NOT NULL"
+            ),
+            "order_modality": distinct(
+                "SELECT DISTINCT modality FROM etl_orders WHERE modality IS NOT NULL"
+            ),
+            # series modality / body part / protocol and age group are no longer lists here: the
+            # query never applied the first three, and nothing on the page offers age group
+            # (_request_filters, 2026-11-20). They were the costliest DISTINCTs of this endpoint.
+            "ae_modality_map": dict(
+                db.session.execute(
+                    text(
+                        "SELECT aetitle, modality FROM aetitle_modality_map WHERE aetitle IS NOT NULL AND modality IS NOT NULL"
+                    )
+                ).fetchall()
+            ),
+            # AE -> its "Display As" name (Modality / Procedures); AEs with no name are left out
+            "ae_station_map": dict(
+                db.session.execute(
+                    text(
+                        f"SELECT aetitle, {_ae_label('m')} FROM aetitle_modality_map m "
+                        f"WHERE aetitle IS NOT NULL AND {_ae_label('m')} IS NOT NULL"
+                    )
+                ).fetchall()
+            ),
+            "procedure_name_map": dict(
+                db.session.execute(
+                    text(
+                        "SELECT procedure_code, procedure_name FROM procedure_duration_map WHERE procedure_code IS NOT NULL AND procedure_name IS NOT NULL AND TRIM(procedure_name) != ''"
+                    )
+                ).fetchall()
+            ),
+        }
+        cache_put("super_report_filters", {}, data)
+        return jsonify(data)
     except Exception as e:
         logger.error(f"Filters error: {e}", exc_info=True)
         return jsonify({"error": str(e)}), 500
@@ -204,54 +528,99 @@ def super_report_filters():
 #  MAIN ROUTE
 # ─────────────────────────────────────────────
 
+
 @super_report_bp.route("/viewer/super-report")
 @login_required
 def super_report():
-    start     = request.args.get("start")
-    end       = request.args.get("end")
+    start = request.args.get("start")
+    end = request.args.get("end")
     cmp_start = request.args.get("cmp_start")
-    cmp_end   = request.args.get("cmp_end")
+    cmp_end = request.args.get("cmp_end")
     if not start or not end:
         return jsonify({"error": "start and end date required"}), 400
 
-    from utils.audit import log_event
-    log_event('report_run', category='report', resource_type='super_report',
-              detail={'from': start, 'to': end, 'cmp_from': cmp_start, 'cmp_to': cmp_end})
-
+    # The server validates every date it is given, the comparison window included: the page's
+    # updateCmpDates() is the single source of the AUTOMATIC comparison window (the same length,
+    # ending the day before start) and sends it, but a hand-written URL or an old preset can
+    # send anything. A date that does not parse used to fall through to delta = 30 with the
+    # comparison dates left empty, so the previous period ran BETWEEN NULL AND NULL and every
+    # change read as zero.
     try:
         d_start = datetime.strptime(start, "%Y-%m-%d")
-        d_end   = datetime.strptime(end,   "%Y-%m-%d")
-        delta   = (d_end - d_start).days + 1
-        if not cmp_start or not cmp_end:
-            cmp_end_dt   = d_start - timedelta(days=1)
-            cmp_start_dt = cmp_end_dt - timedelta(days=delta - 1)
-            cmp_start    = cmp_start_dt.strftime("%Y-%m-%d")
-            cmp_end      = cmp_end_dt.strftime("%Y-%m-%d")
-    except Exception:
-        delta = 30
+        d_end = datetime.strptime(end, "%Y-%m-%d")
+        if cmp_start and cmp_end:
+            d_cmp_start = datetime.strptime(cmp_start, "%Y-%m-%d")
+            d_cmp_end = datetime.strptime(cmp_end, "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"error": "dates must be YYYY-MM-DD"}), 400
+    if d_end < d_start:
+        return jsonify({"error": "the end date is before the start date"}), 400
+    delta = (d_end - d_start).days + 1
+    if not cmp_start or not cmp_end:
+        d_cmp_end = d_start - timedelta(days=1)
+        d_cmp_start = d_cmp_end - timedelta(days=delta - 1)
+        cmp_start = d_cmp_start.strftime("%Y-%m-%d")
+        cmp_end = d_cmp_end.strftime("%Y-%m-%d")
+    elif d_cmp_end < d_cmp_start:
+        return (
+            jsonify({"error": "the comparison end date is before its start date"}),
+            400,
+        )
+    cmp_days = (d_cmp_end - d_cmp_start).days + 1
 
-    filters = {k: request.args.getlist(k) for k in [
-        "modality","original_storing_ae","study_status","report_status","order_status",
-        "patient_class","patient_location","body_part","procedure_code",
-        "signing_physician","referring_physician","sex","age_group",
-        "order_control","order_modality","series_modality","body_part_series","protocol_name"
-    ]}
-    filters["has_report"] = request.args.get("has_report")
-    filters["age_min"]    = request.args.get("age_min")
-    filters["age_max"]    = request.args.get("age_max")
+    from utils.audit import log_event
+
+    log_event(
+        "report_run",
+        category="report",
+        resource_type="super_report",
+        detail={"from": start, "to": end, "cmp_from": cmp_start, "cmp_to": cmp_end},
+    )
+
+    filters = _request_filters()
+    # the blocks shown (item 43): only their slow sections are computed, for both periods
+    from utils import super_report_blocks as sr_blocks
+
+    blocks = sr_blocks.clean(request.args.getlist("blocks"))
+    sections = sr_blocks.sections(blocks)
+
+    # Cache key built post-resolution so an implicit vs. explicit cmp_start/end
+    # (auto-computed above when omitted) still lands on the same key, and
+    # multi-select values are pre-sorted so UI selection order doesn't cause a
+    # spurious cache miss (report_cache's generic key-builder sorts only the
+    # outer list, not values nested a level deeper).
+    cache_key = {
+        "start": start,
+        "end": end,
+        "cmp_start": cmp_start,
+        "cmp_end": cmp_end,
+        **{k: (sorted(v) if isinstance(v, list) else v) for k, v in filters.items()},
+        "blocks": sorted(blocks),
+    }
+    cached = cache_get("super_report", cache_key)
+    if cached is not None:
+        return jsonify(cached)
 
     try:
-        current   = _collect_data(start, end, filters)
-        previous  = _collect_data(cmp_start, cmp_end, filters)
-        narrative = _generate_narrative(current, previous, start, end, cmp_start, cmp_end, delta)
-        return jsonify({
-            "current":    current,
-            "previous":   previous,
-            "narrative":  narrative,
-            "cmp_start":  cmp_start,
-            "cmp_end":    cmp_end,
+        current = _collect_data(start, end, filters, sections=sections)
+        previous = _collect_data(cmp_start, cmp_end, filters, sections=sections)
+        narrative = _generate_narrative(
+            current, previous, start, end, cmp_start, cmp_end, cmp_days, blocks=blocks,
+        )
+        result = {
+            "current": current,
+            "previous": previous,
+            "narrative": narrative,
+            "cmp_start": cmp_start,
+            "cmp_end": cmp_end,
             "delta_days": delta,
-        })
+            "cmp_days": cmp_days,
+            "crn_enabled": False,           # no CRN module on CHN
+            "crn_dry_run": False,
+            "blocks": blocks,
+        }
+        cache_put("super_report", cache_key, result)
+        return jsonify(result)
     except Exception as e:
         logger.error(f"Super report error: {e}", exc_info=True)
         return jsonify({"error": str(e)}), 500
@@ -261,25 +630,26 @@ def super_report():
 #  DATA COLLECTION
 # ─────────────────────────────────────────────
 
+
 def _build_where(start, end, filters):
     clauses = [
         "s.study_date BETWEEN :start AND :end",
-        "COALESCE(m.modality, s.study_modality, 'Unknown') != 'SR'",
-        "COALESCE(m.exclude_from_stats, FALSE) = FALSE",
+        "COALESCE(m.modality, s.study_modality, '') != 'SR'",   # convention 2: SR only
     ]
-    params  = {"start": start, "end": end}
+    params = {"start": start, "end": end}
 
     multi = {
-        "original_storing_ae":          ("s.original_storing_ae",         "original_storing_ae"),
-        "study_status":        ("s.study_status",        "study_status"),
-        "report_status":       ("s.report_status",       "report_status"),
-        "order_status":        ("s.order_status",        "order_status"),
-        "patient_class":       ("s.patient_class",       "patient_class"),
-        "patient_location":    ("s.patient_location",    "patient_location"),
-        "body_part":           ("s.study_body_part",     "body_part"),
-        "procedure_code":      ("s.procedure_code",      "procedure_code"),
-        "sex":                 ("p.sex",                 "sex"),
-        "age_group":           ("p.age_group",           "age_group"),
+        "storing_ae": ("s.original_storing_ae", "storing_ae"),
+        "study_status": ("s.study_status", "study_status"),
+        "report_status": ("s.report_status", "report_status"),
+        "order_status": ("s.order_status", "order_status"),
+        "patient_class": ("s.patient_class", "patient_class"),
+        "patient_location": ("s.patient_location", "patient_location"),
+        "body_part": ("s.study_body_part", "body_part"),
+        "procedure_code": ("s.procedure_code", "procedure_code"),
+        "sex": ("p.sex", "sex"),
+        # No age_group: the page's age filter is the min / max range below (sr_extra); no
+        # dropdown offers age_group, and the two together ANDed (review of 2026-11-20).
     }
     for fk, (col, pk) in multi.items():
         if filters.get(fk):
@@ -291,11 +661,15 @@ def _build_where(start, end, filters):
         params["modality"] = filters["modality"]
 
     if filters.get("signing_physician"):
-        clauses.append("TRIM(CONCAT(s.signing_physician_first_name,' ',s.signing_physician_last_name)) = ANY(:signing_physician)")
+        clauses.append(
+            "TRIM(CONCAT(s.signing_physician_first_name,' ',s.signing_physician_last_name)) = ANY(:signing_physician)"
+        )
         params["signing_physician"] = filters["signing_physician"]
 
     if filters.get("referring_physician"):
-        clauses.append("TRIM(CONCAT(s.referring_physician_first_name,' ',s.referring_physician_last_name)) = ANY(:referring_physician)")
+        clauses.append(
+            "TRIM(CONCAT(s.referring_physician_first_name,' ',s.referring_physician_last_name)) = ANY(:referring_physician)"
+        )
         params["referring_physician"] = filters["referring_physician"]
 
     if filters.get("has_report") == "Yes":
@@ -313,19 +687,111 @@ def _build_where(start, end, filters):
     return " AND ".join(clauses), params
 
 
-def _collect_data(start, end, filters):
-    where, params = _build_where(start, end, filters)
-    mj = "LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle"
-    pj = "LEFT JOIN etl_patient_view p ON p.patient_db_uid = s.patient_db_uid"
+def stored_filters(saved):
+    """A scheduled email's saved filters ({name: [values]}, item 43) in _request_filters' shape,
+    read exactly as a page request would be."""
+    from werkzeug.datastructures import MultiDict
 
-    kpis = db.session.execute(text(f"""
+    args = MultiDict()
+    for key, value in (saved or {}).items():
+        for v in value if isinstance(value, list) else [value]:
+            if v not in (None, ""):
+                args.add(str(key), str(v))
+    return _request_filters(args)
+
+
+def _request_filters(args=None):
+    """The filters of /viewer/super-report and /viewer/super-report/sites, as named there.
+    Only filters a query applies: series_modality, body_part_series and protocol_name were read
+    and never applied, age_group was offered by nothing on the page (review of 2026-11-20);
+    migration 0180 took them out of the saved presets. order_control and order_modality apply
+    to the orders figures. args: request.args, or a scheduled email's (stored_filters)."""
+    args = request.args if args is None else args
+    filters = {
+        k: args.getlist(k)
+        for k in [
+            "modality",
+            "storing_ae",
+            "study_status",
+            "report_status",
+            "order_status",
+            "patient_class",
+            "patient_location",
+            "body_part",
+            "procedure_code",
+            "signing_physician",
+            "referring_physician",
+            "sex",
+            "order_control",
+            "order_modality",
+        ]
+    }
+    filters["has_report"] = args.get("has_report")
+    filters["age_min"] = args.get("age_min")
+    filters["age_max"] = args.get("age_max")
+    return filters
+
+
+def _joins():
+    """The AE map (m) and patient (p) joins every study query here uses. Why the map join
+    is LATERAL ... LIMIT 1: see _collect_data. station_name is the AE's "Display As" name.
+    etl_patient_view.patient_db_uid is the PK, so p is 1:1.
+    """
+    mj = (
+        "LEFT JOIN LATERAL ("
+        f"SELECT m0.modality, {_ae_label('m0')} AS station_name "
+        "FROM aetitle_modality_map m0 "
+        "WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) "
+        "ORDER BY m0.id LIMIT 1) m ON TRUE"
+    )
+    pj = "LEFT JOIN etl_patient_view p ON p.patient_db_uid = s.patient_db_uid"
+    return mj, pj
+
+
+def _collect_data(start, end, filters, include_rollups=True, sections=None):
+    """sections: the slow data sections to compute (utils/super_report_blocks.sections of the
+    blocks shown); None computes all. Items 42/43 (26 Nov): the comparison period is computed
+    with the same sections as the current one, so the analysis compares every figure.
+    include_rollups is kept for the email's callers; CHN has no rollup that depends on it."""
+    def want(section):
+        return sections is None or section in sections
+
+    where, params = _build_where(start, end, filters)
+    # LATERAL ... LIMIT 1, not a plain LEFT JOIN. aetitle_modality_map's UNIQUE is on
+    # the RAW aetitle while every consumer matches on UPPER(TRIM(...)), so 'ct99' and
+    # 'CT99' are both legal rows AND both match the same study -- the fan-out migration
+    # 0116 had to repair, and which the RIS import can recreate on any cycle (0116's
+    # own closing note).
+    #
+    # Why it mattered here more than elsewhere: total_studies is COUNT(DISTINCT
+    # s.study_db_uid) and is immune, while every other figure feeding the brief is
+    # COUNT(*) or SUM() over this join. A duplicated AE inflated the numerators and left
+    # the denominator alone, so the narrative printed shares against a smaller total --
+    # reproduced with one duplicate row on 20% of studies: modality shares summing to
+    # 120%, physician shares 20% high, total_images 20% high, and "Reporting coverage:
+    # 115.0% (1,150 of 1,000 studies signed)".
+    #
+    # LIMIT 1 makes one study exactly one row whether or not duplicates exist, so this
+    # holds even after the next mapping sync. ORDER BY id keeps the choice deterministic.
+    mj, pj = _joins()
+
+    kpis = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COUNT(DISTINCT s.study_db_uid)     AS total_studies,
                COUNT(DISTINCT s.patient_db_uid)   AS total_patients,
                SUM(s.number_of_study_images)      AS total_images,
-               COUNT(DISTINCT s.original_storing_ae)       AS active_aes,
+               COUNT(DISTINCT s.original_storing_ae) AS active_aes,
                COUNT(*) FILTER (WHERE s.study_has_report=TRUE) AS studies_with_report
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
-    """), params).mappings().fetchone()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchone()
+    )
 
     # orders
     op = {"start": start, "end": end}
@@ -336,12 +802,21 @@ def _collect_data(start, end, filters):
     if filters.get("order_control"):
         oc.append("o.order_control = ANY(:order_control)")
         op["order_control"] = filters["order_control"]
-    orders = db.session.execute(text(f"""
+    orders = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COUNT(*) AS total,
                COUNT(*) FILTER (WHERE has_study=TRUE) AS fulfilled,
                ROUND(COUNT(*) FILTER (WHERE has_study=TRUE)*100.0/NULLIF(COUNT(*),0),1) AS fulfillment_pct
         FROM etl_orders o WHERE {" AND ".join(oc)}
-    """), op).mappings().fetchone()
+    """
+            ),
+            op,
+        )
+        .mappings()
+        .fetchone()
+    )
 
     # storage
     sp = {"start": start, "end": end}
@@ -349,61 +824,125 @@ def _collect_data(start, end, filters):
     if filters.get("modality"):
         sc.append("modality = ANY(:modality)")
         sp["modality"] = filters["modality"]
-    storage = db.session.execute(text(f"""
+    storage = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COALESCE(SUM(total_gb),0) AS total_gb,
                COALESCE(SUM(study_count),0) AS total_study_count,
                ROUND(COALESCE(SUM(total_gb),0)/NULLIF(COUNT(DISTINCT study_date),0),2) AS avg_gb_per_day
         FROM summary_storage_daily WHERE {" AND ".join(sc)}
-    """), sp).mappings().fetchone()
+    """
+            ),
+            sp,
+        )
+        .mappings()
+        .fetchone()
+    )
 
-    storage_by_mod = db.session.execute(text(f"""
+    storage_by_mod = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COALESCE(modality,'N/A') AS modality, ROUND(SUM(total_gb)::numeric,2) AS gb
         FROM summary_storage_daily WHERE {" AND ".join(sc)}
         GROUP BY 1 ORDER BY gb DESC LIMIT 5
-    """), sp).mappings().fetchall()
+    """
+            ),
+            sp,
+        )
+        .mappings()
+        .fetchall()
+    )
 
-    top_mods = db.session.execute(text(f"""
+    top_mods = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COALESCE(m.modality,s.study_modality,'N/A') AS modality, COUNT(*) AS cnt
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
         GROUP BY 1 ORDER BY cnt DESC LIMIT 5
-    """), params).mappings().fetchall()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchall()
+    )
 
-    peak = db.session.execute(text(f"""
+    peak = (
+        db.session.execute(
+            text(
+                f"""
         SELECT s.study_date::text AS peak_day, COUNT(*) AS peak_count
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
         GROUP BY s.study_date ORDER BY peak_count DESC LIMIT 1
-    """), params).mappings().fetchone()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchone()
+    )
 
-    avg_day = db.session.execute(text(f"""
+    avg_day = (
+        db.session.execute(
+            text(
+                f"""
         SELECT ROUND(COUNT(*)/NULLIF(COUNT(DISTINCT s.study_date),0)::numeric,1) AS avg_per_day
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
-    """), params).mappings().fetchone()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchone()
+    )
 
-    physicians = db.session.execute(text(f"""
+    physicians = (
+        db.session.execute(
+            text(
+                f"""
         SELECT TRIM(CONCAT(s.referring_physician_first_name,' ',s.referring_physician_last_name)) AS physician,
                COUNT(*) AS cnt
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
           AND s.referring_physician_last_name IS NOT NULL AND s.referring_physician_last_name != ''
-        GROUP BY 1 ORDER BY cnt DESC LIMIT 10
-    """), params).mappings().fetchall()
+        GROUP BY 1 ORDER BY cnt DESC LIMIT 30
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchall()
+    )
 
     # ── Patient-class category mapping (configurable via settings table) ────
-    _pc_rows = db.session.execute(text(
-        "SELECT key, value FROM settings WHERE key IN ('pc_inpatient', 'pc_outpatient', 'pc_emergency')"
-    )).fetchall()
+    _pc_rows = db.session.execute(
+        text(
+            "SELECT key, value FROM settings WHERE key IN ('pc_inpatient', 'pc_outpatient', 'pc_emergency')"
+        )
+    ).fetchall()
     _pc_cfg = {r[0]: r[1] for r in _pc_rows}
+    # Each category's classes are a bound array parameter (= ANY, as in _build_where), never
+    # quoted into the SQL text. pc_params joins params wherever one of these filters is used.
+    pc_params = {}
 
     def _pc_filter(cfg_key, default):
-        vals = [v.strip() for v in _pc_cfg.get(cfg_key, default).split(',') if v.strip()]
+        vals = [
+            v.strip() for v in _pc_cfg.get(cfg_key, default).split(",") if v.strip()
+        ]
         if not vals:
-            return 'FALSE'
-        safe = [v.replace("'", "''") for v in vals]
-        return "s.patient_class IN (" + ','.join(f"'{v}'" for v in safe) + ")"
+            return "FALSE"
+        pc_params[cfg_key] = vals
+        return f"s.patient_class = ANY(:{cfg_key})"
 
-    inp_filter  = _pc_filter('pc_inpatient',  'I,IP,INPAT,INPATIENT,INN')
-    outp_filter = _pc_filter('pc_outpatient', 'O,OP,OUTPAT,OUTPATIENT,AMB,AMBULATORY')
+    inp_filter = _pc_filter("pc_inpatient", "I,IP,INPAT,INPATIENT,INN")
+    outp_filter = _pc_filter("pc_outpatient", "O,OP,OUTPAT,OUTPATIENT,AMB,AMBULATORY")
 
-    demo = db.session.execute(text(f"""
+    demo = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COUNT(*) FILTER (WHERE p.sex ILIKE 'M%') AS male,
                COUNT(*) FILTER (WHERE p.sex ILIKE 'F%') AS female,
                COUNT(*) FILTER (WHERE {inp_filter}) AS inpatient,
@@ -412,193 +951,326 @@ def _collect_data(start, end, filters):
                MIN(s.age_at_exam) AS min_age,
                MAX(s.age_at_exam) AS max_age
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
-    """), params).mappings().fetchone()
+    """
+            ),
+            {**params, **pc_params},
+        )
+        .mappings()
+        .fetchone()
+    )
 
-    pc_breakdown = db.session.execute(text(f"""
+    pc_breakdown = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COALESCE(s.patient_class, 'Unknown') AS class, COUNT(*) AS cnt
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
         GROUP BY 1 ORDER BY cnt DESC
-    """), params).mappings().fetchall()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchall()
+    )
 
-    er_filter = _pc_filter('pc_emergency', 'E,EP,ER,EMERGENCY,URG,URGENT')
-    _er_vals  = [v.strip() for v in _pc_cfg.get('pc_emergency', 'E,EP,ER,EMERGENCY,URG,URGENT').split(',') if v.strip()]
+    er_filter = _pc_filter("pc_emergency", "E,EP,ER,EMERGENCY,URG,URGENT")
 
     # Busiest AE title by study count in period
-    ae_busy_row = db.session.execute(text(f"""
-        SELECT s.original_storing_ae AS aetitle, COUNT(*) AS cnt
+    ae_busy_row = (
+        db.session.execute(
+            text(
+                f"""
+        SELECT s.original_storing_ae AS aetitle, m.station_name AS station_name, COUNT(*) AS cnt
         FROM etl_didb_studies s {mj} {pj}
         WHERE {where} AND s.original_storing_ae IS NOT NULL
-        GROUP BY s.original_storing_ae ORDER BY cnt DESC LIMIT 1
-    """), params).mappings().fetchone()
+        GROUP BY s.original_storing_ae, m.station_name ORDER BY cnt DESC LIMIT 1
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchone()
+    )
 
     # Most idle configured AE (fewest studies in period — includes 0-study AEs)
-    ae_idle_row = db.session.execute(text("""
-        SELECT am.aetitle, COALESCE(sub.cnt, 0) AS cnt
+    _idle_params = {"start": start, "end": end}
+    ae_idle_row = (
+        db.session.execute(
+            text(
+                f"""
+        SELECT am.aetitle, {_ae_label('am')} AS station_name, COALESCE(sub.cnt, 0) AS cnt
         FROM aetitle_modality_map am
         LEFT JOIN (
             SELECT original_storing_ae, COUNT(*) AS cnt
             FROM etl_didb_studies
             WHERE study_date BETWEEN :start AND :end
             GROUP BY original_storing_ae
-        ) sub ON sub.original_storing_ae = am.aetitle
+        ) sub ON UPPER(TRIM(sub.original_storing_ae)) = UPPER(TRIM(am.aetitle))
+        WHERE am.modality != 'SR'
         ORDER BY cnt ASC LIMIT 1
-    """), {"start": start, "end": end}).mappings().fetchone()
+    """
+            ),
+            _idle_params,
+        )
+        .mappings()
+        .fetchone()
+    )
+
+    # ── TAT (CHN): first open by a radiologist -> final report ─────
+    # utils/tat_first_open.py (hospital decision 2026-11-26). A final report with no reader
+    # open in the PACS audit copy is counted in reported_count, never timed (tat_min NULL),
+    # so every median below is over the timed reports only.
+    tat_on = want("tat") or want("er_delayed")
+    tat_params = {**params, **pc_params, **audit_params(db.session)}
+    timed_cte = f"""WITH {READERS_CTE},
+        timed AS (
+            SELECT s.study_db_uid, s.study_date,
+                   COALESCE(m.modality, s.study_modality, 'Unknown') AS modality,
+                   ({er_filter}) AS is_er,
+                   s.rep_final_timestamp IS NOT NULL AS reported,
+                   {TAT_MIN} AS tat_min
+            FROM etl_didb_studies s {mj} {pj}
+            {FIRST_OPEN_JOIN}
+            WHERE {where}
+        )"""
 
     # Non-ER studies with TAT > P75 on days that also had ER volume (resource contention proxy)
-    if _er_vals:
-        _er_in = ','.join(f"'{v.replace(chr(39), chr(39)*2)}'" for v in _er_vals)
-        er_delayed_row = db.session.execute(text(f"""
-            WITH er_days AS (
-                SELECT DISTINCT study_date FROM etl_didb_studies
-                WHERE study_date BETWEEN :start AND :end
-                  AND patient_class IN ({_er_in})
-            ),
-            p75 AS (
-                SELECT PERCENTILE_CONT(0.75) WITHIN GROUP (
-                    ORDER BY EXTRACT(EPOCH FROM (s.rep_final_timestamp - s.insert_time)) / 60.0
-                ) AS val
-                FROM etl_didb_studies s {mj} {pj}
-                WHERE {where}
-                  AND s.rep_final_timestamp IS NOT NULL AND s.insert_time IS NOT NULL
-            )
+    er_delayed = 0
+    if "pc_emergency" in pc_params and want("er_delayed"):
+        er_delayed_row = (
+            db.session.execute(
+                text(
+                    f"""
+            {timed_cte},
+            er_days AS (SELECT DISTINCT study_date FROM timed WHERE is_er),
+            p75 AS (SELECT PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY tat_min) AS val
+                    FROM timed WHERE tat_min IS NOT NULL)
             SELECT COUNT(*) AS cnt
-            FROM etl_didb_studies s {mj} {pj}
-            JOIN er_days ed ON s.study_date = ed.study_date
-            CROSS JOIN p75
-            WHERE {where}
-              AND NOT ({er_filter})
-              AND s.rep_final_timestamp IS NOT NULL AND s.insert_time IS NOT NULL
-              AND EXTRACT(EPOCH FROM (s.rep_final_timestamp - s.insert_time)) / 60.0 > p75.val
-        """), params).mappings().fetchone()
+            FROM timed t JOIN er_days ed ON t.study_date = ed.study_date CROSS JOIN p75
+            WHERE NOT t.is_er AND t.tat_min > p75.val
+        """
+                ),
+                tat_params,
+            )
+            .mappings()
+            .fetchone()
+        )
         er_delayed = int(er_delayed_row.get("cnt") or 0) if er_delayed_row else 0
-    else:
-        er_delayed = 0
 
-    # ── TAT & reporting (null-safe — columns populated by ETL) ────
-    tat = db.session.execute(text(f"""
-        SELECT
-            ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (
-                ORDER BY EXTRACT(EPOCH FROM (s.rep_final_timestamp - s.insert_time)) / 60.0
-            )::numeric, 1) AS median_tat_min,
-            COUNT(*) FILTER (WHERE s.rep_final_timestamp IS NOT NULL) AS reported_count
-        FROM etl_didb_studies s {mj} {pj}
-        WHERE {where} AND s.insert_time IS NOT NULL
-    """), params).mappings().fetchone()
-
-    tat_by_mod = db.session.execute(text(f"""
-        SELECT COALESCE(m.modality, s.study_modality, 'Unknown') AS modality,
-               ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (
-                   ORDER BY EXTRACT(EPOCH FROM (s.rep_final_timestamp - s.insert_time)) / 60.0
-               )::numeric, 1) AS median_tat_min,
-               COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj}
-        WHERE {where}
-          AND s.rep_final_timestamp IS NOT NULL
-          AND s.insert_time IS NOT NULL
-        GROUP BY 1 ORDER BY median_tat_min DESC LIMIT 5
-    """), params).mappings().fetchall()
+    tat = None
+    tat_by_mod = []
+    if tat_on:
+        tat = (
+            db.session.execute(
+                text(
+                    f"""
+            {timed_cte}
+            SELECT
+                ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY tat_min)::numeric, 1) AS median_tat_min,
+                COUNT(*) FILTER (WHERE reported) AS reported_count,
+                COUNT(tat_min) AS timed_count,
+                ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY tat_min) FILTER (WHERE is_er)::numeric, 1) AS er_median_tat_min,
+                COUNT(*) FILTER (WHERE is_er AND reported) AS er_reported_count,
+                ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY tat_min) FILTER (WHERE NOT is_er)::numeric, 1) AS non_er_median_tat_min,
+                COUNT(*) FILTER (WHERE NOT is_er AND reported) AS non_er_reported_count
+            FROM timed
+        """
+                ),
+                tat_params,
+            )
+            .mappings()
+            .fetchone()
+        )
+        tat_by_mod = (
+            db.session.execute(
+                text(
+                    f"""
+            {timed_cte}
+            SELECT modality,
+                   ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY tat_min)::numeric, 1) AS median_tat_min,
+                   COUNT(*) AS cnt
+            FROM timed WHERE tat_min IS NOT NULL
+            GROUP BY 1 ORDER BY median_tat_min DESC
+        """
+                ),
+                tat_params,
+            )
+            .mappings()
+            .fetchall()
+        )
 
     # ── Daily study volume (time series for charts) ───────────────
-    daily_series = db.session.execute(text(f"""
+    daily_series = (
+        db.session.execute(
+            text(
+                f"""
         SELECT s.study_date::text AS date, COUNT(*) AS cnt
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
         GROUP BY s.study_date ORDER BY s.study_date
-    """), params).mappings().fetchall()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchall()
+    )
 
     # ── Studies per modality (full breakdown) ─────────────────────
-    modality_series = db.session.execute(text(f"""
+    modality_series = (
+        db.session.execute(
+            text(
+                f"""
         SELECT COALESCE(m.modality, s.study_modality, 'Unknown') AS modality,
                COUNT(*) AS cnt
         FROM etl_didb_studies s {mj} {pj} WHERE {where}
         GROUP BY 1 ORDER BY cnt DESC LIMIT 15
-    """), params).mappings().fetchall()
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchall()
+    )
 
     # ── Radiologist matrix: reports × modality / AE title / procedure ─
-    _RAD_BASE_SR = ("COALESCE(NULLIF(TRIM(CONCAT(s.signing_physician_first_name,' ',"
-                    "s.signing_physician_last_name)),''),s.rep_final_signed_by)")
-    _PAM_SR = ("LEFT JOIN physician_alias_map pam "
-               "ON pam.dismissed = false "
-               "AND pam.alias = COALESCE(NULLIF(TRIM(CONCAT(s.signing_physician_first_name,' ',"
-               "s.signing_physician_last_name)),''),s.rep_final_signed_by)")
-    _RAD = f"COALESCE(pam.canonical_name, {_RAD_BASE_SR})"
-    _RAD_OK = (f"{_RAD_BASE_SR} IS NOT NULL AND {_RAD} NOT IN ('','Unknown')"
-               f" AND s.rep_final_timestamp IS NOT NULL")
+    # CHN rule (utils/radiologist_sql.py): a report counts on the day it was FINALIZED, so the
+    # study-date bound of the page's WHERE is swapped for the final-date one; every other
+    # filter applies as on the rest of the page.
+    rad_where = where.replace("s.study_date BETWEEN :start AND :end", FINAL_IN_RANGE, 1)
+    _PAM_SR = ALIAS_JOIN
+    _RAD = RAD_NAME
+    _RAD_OK = "TRUE " + RAD_OK
 
-    rad_mod_rows = db.session.execute(text(f"""
+    rad_mod_rows = (
+        db.session.execute(
+            text(
+                f"""
         SELECT {_RAD} AS radiologist,
                COALESCE(m.modality, s.study_modality, 'Unknown') AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
         FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
-        WHERE {where} AND {_RAD_OK}
+        WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 3 DESC
-    """), params).mappings().fetchall()
+    """
+            ),
+            {**params, "rad_on": want("rad_matrix")},
+        )
+        .mappings()
+        .fetchall()
+    )
 
-    rad_ae_rows = db.session.execute(text(f"""
+    rad_ae_rows = (
+        db.session.execute(
+            text(
+                f"""
         SELECT {_RAD} AS radiologist,
-               COALESCE(s.original_storing_ae, 'Unknown') AS dim,
+               COALESCE(m.station_name, s.original_storing_ae, 'Unknown') AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
         FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
-        WHERE {where} AND {_RAD_OK}
+        WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 3 DESC
-    """), params).mappings().fetchall()
+    """
+            ),
+            {**params, "rad_on": want("rad_matrix")},
+        )
+        .mappings()
+        .fetchall()
+    )
 
-    rad_proc_rows = db.session.execute(text(f"""
+    rad_proc_rows = (
+        db.session.execute(
+            text(
+                f"""
         WITH top_procs AS (
             SELECT s.procedure_code
             FROM etl_didb_studies s {mj} {pj}
-            WHERE {where} AND s.rep_final_timestamp IS NOT NULL
+            WHERE {rad_where} AND :rad_on AND s.rep_final_timestamp IS NOT NULL
               AND s.procedure_code IS NOT NULL AND s.procedure_code != ''
             GROUP BY 1 ORDER BY COUNT(DISTINCT s.study_db_uid) DESC LIMIT 60
         )
         SELECT {_RAD} AS radiologist,
-               s.procedure_code AS proc,
+               COALESCE(NULLIF(TRIM(pm.procedure_name),''), s.procedure_code) AS proc,
                COUNT(DISTINCT s.study_db_uid) AS cnt
         FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
+        LEFT JOIN procedure_duration_map pm ON UPPER(TRIM(s.procedure_code)) = UPPER(TRIM(pm.procedure_code))
         JOIN top_procs tp ON tp.procedure_code = s.procedure_code
-        WHERE {where} AND {_RAD_OK}
+        WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 2, 3 DESC
-    """), params).mappings().fetchall()
+    """
+            ),
+            {**params, "rad_on": want("rad_matrix")},
+        )
+        .mappings()
+        .fetchall()
+    )
 
-    rad_month_rows = db.session.execute(text(f"""
+    rad_month_rows = (
+        db.session.execute(
+            text(
+                f"""
         SELECT {_RAD} AS radiologist,
-               TO_CHAR(s.study_date, 'YYYY-MM') AS dim,
+               TO_CHAR(s.rep_final_timestamp, 'YYYY-MM') AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
         FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
-        WHERE {where} AND {_RAD_OK}
+        WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 2
-    """), params).mappings().fetchall()
+    """
+            ),
+            {**params, "rad_on": want("rad_matrix")},
+        )
+        .mappings()
+        .fetchall()
+    )
 
     return {
-        "kpis":        dict(kpis),
-        "orders":      dict(orders),
-        "storage":     {**dict(storage), "by_modality": [dict(r) for r in storage_by_mod]},
-        "volume":      {
-            "avg_per_day":    dict(avg_day).get("avg_per_day", 0),
-            "peak_day":       dict(peak).get("peak_day") if peak else None,
-            "peak_count":     dict(peak).get("peak_count") if peak else 0,
+        "kpis": dict(kpis),
+        "orders": dict(orders),
+        "storage": {**dict(storage), "by_modality": [dict(r) for r in storage_by_mod]},
+        "volume": {
+            "avg_per_day": dict(avg_day).get("avg_per_day", 0),
+            "peak_day": dict(peak).get("peak_day") if peak else None,
+            "peak_count": dict(peak).get("peak_count") if peak else 0,
             "top_modalities": [dict(r) for r in top_mods],
         },
-        "physicians":    [dict(r) for r in physicians],
-        "demographics":  {**dict(demo), "pc_breakdown": [dict(r) for r in pc_breakdown]},
+        "physicians": [dict(r) for r in physicians],
+        "demographics": {**dict(demo), "pc_breakdown": [dict(r) for r in pc_breakdown]},
         "ae_ops": {
-            "busiest_ae":  ae_busy_row["aetitle"] if ae_busy_row else None,
+            "busiest_ae": (
+                (ae_busy_row["station_name"] or ae_busy_row["aetitle"])
+                if ae_busy_row
+                else None
+            ),
             "busiest_cnt": int(ae_busy_row["cnt"] or 0) if ae_busy_row else 0,
-            "idle_ae":     ae_idle_row["aetitle"] if ae_idle_row else None,
-            "idle_cnt":    int(ae_idle_row["cnt"] or 0) if ae_idle_row else 0,
-            "er_delayed":  er_delayed,
+            "idle_ae": (
+                (ae_idle_row["station_name"] or ae_idle_row["aetitle"])
+                if ae_idle_row
+                else None
+            ),
+            "idle_cnt": int(ae_idle_row["cnt"] or 0) if ae_idle_row else 0,
+            "er_delayed": er_delayed,
         },
         "tat": {
             "median_tat_min": float(tat.get("median_tat_min") or 0) if tat else 0,
             "reported_count": int(tat.get("reported_count") or 0) if tat else 0,
-            "by_modality":    [dict(r) for r in tat_by_mod],
+            "timed_count": int(tat.get("timed_count") or 0) if tat else 0,
+            "er_median_tat_min": float(tat.get("er_median_tat_min") or 0) if tat else 0,
+            "er_reported_count": int(tat.get("er_reported_count") or 0) if tat else 0,
+            "non_er_median_tat_min": (
+                float(tat.get("non_er_median_tat_min") or 0) if tat else 0
+            ),
+            "non_er_reported_count": (
+                int(tat.get("non_er_reported_count") or 0) if tat else 0
+            ),
+            "by_modality": [dict(r) for r in tat_by_mod],
         },
-        "daily_series":    [dict(r) for r in daily_series],
+        "daily_series": [dict(r) for r in daily_series],
         "modality_series": [dict(r) for r in modality_series],
         "rad_matrix": {
-            "by_modality":  [dict(r) for r in rad_mod_rows],
-            "by_aetitle":   [dict(r) for r in rad_ae_rows],
+            "by_modality": [dict(r) for r in rad_mod_rows],
+            "by_aetitle": [dict(r) for r in rad_ae_rows],
             "by_procedure": [dict(r) for r in rad_proc_rows],
-            "by_month":     [dict(r) for r in rad_month_rows],
+            "by_month": [dict(r) for r in rad_month_rows],
         },
     }
 
@@ -607,204 +1279,43 @@ def _collect_data(start, end, filters):
 #  RULE-BASED NARRATIVE
 # ─────────────────────────────────────────────
 
+
 def _fp(p):
-    if p is None: return None
-    return f"{'+'if p>=0 else ''}{p}%"
-
-def _trend(p):
-    # Bands derived from Intermedic operational experience: ±5% is day-to-day
-    # noise; ±20% marks a shift meaningful enough to warrant attention.
-    if p is None: return "unchanged"
-    if p > 20:   return "significantly up"
-    if p > 5:    return "up"
-    if p > 0:    return "slightly up"
-    if p < -20:  return "significantly down"
-    if p < -5:   return "down"
-    if p < 0:    return "slightly down"
-    return "flat"
+    """A change, rounded to one decimal by _pct, written as the page's badges write it (pct() in
+    static/js/super_report.js): +5% not +5.0%, +0% for a zero of either sign."""
+    if p is None:
+        return None
+    if p == 0:
+        p = 0.0
+    s = f"{p:.1f}".rstrip("0").rstrip(".")
+    return f"{'+' if p >= 0 else ''}{s}%"
 
 
-def _generate_narrative(cur, prev, start, end, cmp_start, cmp_end, delta):
-    current_kpis      = cur["kpis"]
-    prev_kpis         = prev["kpis"]
-    current_orders    = cur["orders"]
-    prev_orders       = prev["orders"]
-    current_storage   = cur["storage"]
-    prev_storage      = prev["storage"]
-    current_volume    = cur["volume"]
-    current_demo      = cur["demographics"]
-    current_physicians = cur["physicians"]
-    tat_data          = cur.get("tat", {})
+def _generate_narrative(cur, prev, start, end, cmp_start, cmp_end, cmp_days, blocks=None,
+                        crn_enabled=False):     # crn_enabled: kept for the email's call, unused
+    """The written analysis (item 42, utils/super_report_analysis.py), in the narrative's section
+    format the page draws, and the Clinical Insights signals for their card. Only the blocks
+    shown are written about. cmp_days: the length of the comparison window."""
+    from utils import super_report_blocks as sr_blocks
+    from utils.super_report_analysis import analyse
 
-    studies_chg  = _pct(current_kpis.get("total_studies"),  prev_kpis.get("total_studies"))
-    patients_chg = _pct(current_kpis.get("total_patients"), prev_kpis.get("total_patients"))
-    storage_chg  = _pct(current_storage.get("total_gb"),    prev_storage.get("total_gb"))
-    orders_chg   = _pct(current_orders.get("total"),        prev_orders.get("total"))
-    images_chg   = _pct(current_kpis.get("total_images"),   prev_kpis.get("total_images"))
+    blocks = sr_blocks.clean(blocks)
+    period = {"start": start, "end": end, "cmp_start": cmp_start, "cmp_end": cmp_end,
+              "cmp_days": cmp_days}
+    sections = analyse(cur, prev, period, blocks)
 
-    sections = []
-
-    # ── Overview ──────────────────────────────────────────────
-    overview = []
-    chg_str = f" ({_fp(studies_chg)} vs prior {delta}-day period)" if studies_chg is not None else ""
-    overview.append(
-        f"{_fmt(current_kpis.get('total_studies'))} studies completed between {start} and {end}{chg_str}"
-    )
-    overview.append(
-        f"{_fmt(current_kpis.get('total_patients'))} unique patients seen"
-        + (f", {_fp(patients_chg)} vs prior period" if patients_chg is not None else "")
-    )
-    overview.append(
-        f"{_fmt(current_kpis.get('total_images'))} images acquired across {_fmt(current_kpis.get('active_aes'))} active devices"
-        + (f" ({_fp(images_chg)})" if images_chg is not None else "")
-    )
-    fulfillment_pct = float(current_orders.get("fulfillment_pct") or 0)
-    overview.append(
-        f"{_fmt(current_orders.get('total'))} orders received — {fulfillment_pct:.1f}% fulfillment rate "
-        f"({_fmt(current_orders.get('fulfilled'))} completed)"
-    )
-    sections.append({"icon": "bi-bar-chart-line", "color": "#60a5fa", "title": "Overview", "bullets": overview})
-
-    # ── Volume & Modality ─────────────────────────────────────
-    volume_bullets = []
-    avg_day = float(current_volume.get("avg_per_day") or 0)
-    volume_bullets.append(f"Average throughput: {avg_day:.1f} studies per day")
-    if current_volume.get("peak_day"):
-        volume_bullets.append(f"Peak day: {current_volume['peak_day']} with {_fmt(current_volume['peak_count'])} studies")
-    mods = current_volume.get("top_modalities", [])
-    study_count = float(current_kpis.get("total_studies") or 1)
-    for m in mods:
-        pct_share = round(float(m["cnt"]) / study_count * 100, 1)
-        volume_bullets.append(f"{m['modality']}: {_fmt(m['cnt'])} studies ({pct_share}% of total)")
-    sections.append({"icon": "bi-graph-up", "color": "#34d399", "title": "Volume & Modality Mix", "bullets": volume_bullets})
-
-    # ── Physicians ────────────────────────────────────────────
-    if current_physicians:
-        phys_bullets = []
-        for i, p in enumerate(current_physicians[:5]):
-            share = round(float(p["cnt"]) / study_count * 100, 1)
-            prefix = ["Top referrer", "2nd", "3rd", "4th", "5th"][i]
-            phys_bullets.append(f"{prefix}: {p['physician']} — {_fmt(p['cnt'])} referrals ({share}%)")
-        sections.append({"icon": "bi-person-badge", "color": "#a78bfa", "title": "Top Referring Physicians", "bullets": phys_bullets})
-
-    # ── Demographics ──────────────────────────────────────────
-    demo_bullets = []
-    male   = float(current_demo.get("male") or 0)
-    female = float(current_demo.get("female") or 0)
-    inp    = float(current_demo.get("inpatient") or 0)
-    outp   = float(current_demo.get("outpatient") or 0)
-    tot_gen = male + female
-    if tot_gen > 0:
-        demo_bullets.append(f"Gender split: {round(male/tot_gen*100)}% male / {round(female/tot_gen*100)}% female")
-    tot_cls = inp + outp
-    if tot_cls > 0:
-        demo_bullets.append(f"Patient class: {round(inp/tot_cls*100)}% inpatient / {round(outp/tot_cls*100)}% outpatient")
-    avg_age = current_demo.get("avg_age")
-    if avg_age:
-        demo_bullets.append(f"Average patient age: {float(avg_age):.1f} years (range {int(current_demo.get('min_age') or 0)}–{int(current_demo.get('max_age') or 0)})")
-    if demo_bullets:
-        sections.append({"icon": "bi-people", "color": "#f472b6", "title": "Patient Demographics", "bullets": demo_bullets})
-
-    # ── TAT & Reporting ───────────────────────────────────────
-    tat_bullets = []
-    median_tat = float(tat_data.get("median_tat_min") or 0)
-    reported   = int(tat_data.get("reported_count") or 0)
-    total_st   = int(current_kpis.get("total_studies") or 1)
-    if median_tat > 0:
-        tat_h = median_tat / 60
-        # 1440 min = 24 h (industry-standard outpatient reporting target)
-        # 480 min  =  8 h (inpatient guideline per ACR/ESR recommendations)
-        if median_tat > 1440:
-            tat_bullets.append(f"Median TAT: {tat_h:.1f} hours — exceeds 24-hour reporting target ⚠")
-        elif median_tat > 480:
-            tat_bullets.append(f"Median TAT: {tat_h:.1f} hours — above the 8-hour inpatient guideline")
-        else:
-            tat_bullets.append(f"Median TAT: {median_tat:.0f} minutes — within acceptable benchmark")
-    if reported > 0:
-        cov = round(reported / total_st * 100, 1)
-        tat_bullets.append(
-            f"Reporting coverage: {cov}% ({_fmt(reported)} of {_fmt(total_st)} studies signed)"
-        )
-        if cov < 70:
-            tat_bullets.append("Coverage below 70% — significant reporting backlog detected ⚠")
-        elif cov < 90:
-            tat_bullets.append("Coverage below 90% target — minor backlog present")
-    for row in (tat_data.get("by_modality") or [])[:3]:
-        m_tat = float(row.get("median_tat_min") or 0)
-        if m_tat > 0:
-            tat_bullets.append(
-                f"{row['modality']}: median {m_tat/60:.1f}h TAT ({_fmt(row['cnt'])} studies)"
-            )
-    if not tat_bullets:
-        tat_bullets.append("TAT data not yet available — ETL reporting timestamps pending")
-    sections.append({"icon": "bi-clock-history", "color": "#f59e0b",
-                     "title": "TAT & Reporting", "bullets": tat_bullets})
-
-    # ── Storage ───────────────────────────────────────────────
-    storage_bullets = []
-    storage_bullets.append(
-        f"Total storage consumed: {float(current_storage.get('total_gb') or 0):.1f} GB"
-        + (f" ({_fp(storage_chg)} vs prior period)" if storage_chg is not None else "")
-    )
-    avg_gb = float(current_storage.get("avg_gb_per_day") or 0)
-    storage_bullets.append(f"Average daily intake: {avg_gb:.1f} GB/day")
-    for m in (current_storage.get("by_modality") or [])[:4]:
-        storage_bullets.append(f"{m['modality']}: {float(m['gb']):.1f} GB")
-    sections.append({"icon": "bi-hdd-stack", "color": "#2dd4bf", "title": "Storage", "bullets": storage_bullets})
-
-    # ── Period Comparison ─────────────────────────────────────
-    comp_bullets = []
-    if studies_chg  is not None: comp_bullets.append(f"Study volume: {_trend(studies_chg)} at {_fp(studies_chg)}")
-    if patients_chg is not None: comp_bullets.append(f"Unique patients: {_trend(patients_chg)} at {_fp(patients_chg)}")
-    if orders_chg   is not None: comp_bullets.append(f"Orders received: {_trend(orders_chg)} at {_fp(orders_chg)}")
-    if storage_chg  is not None: comp_bullets.append(f"Storage consumed: {_trend(storage_chg)} at {_fp(storage_chg)}")
-    if images_chg   is not None: comp_bullets.append(f"Images acquired: {_trend(images_chg)} at {_fp(images_chg)}")
-    if comp_bullets:
-        comp_bullets.insert(0, f"Comparing {start} → {end} against {cmp_start} → {cmp_end}")
-        sections.append({"icon": "bi-arrow-left-right", "color": "#fb923c", "title": "Period Comparison", "bullets": comp_bullets})
-
-    # ── Alerts ────────────────────────────────────────────────
-    alerts = []
-    if fulfillment_pct < 70:
-        unfulfilled = int(current_orders.get("total", 0) or 0) - int(current_orders.get("fulfilled", 0) or 0)
-        alerts.append(f"Order fulfillment critically low at {fulfillment_pct:.1f}% — {_fmt(unfulfilled)} orders not completed")
-    elif fulfillment_pct < 85:
-        alerts.append(f"Order fulfillment below 85% target — currently at {fulfillment_pct:.1f}%")
-    if avg_gb > 2:
-        alerts.append(f"Storage intake elevated at {avg_gb:.1f} GB/day — review archiving policy")
-    if storage_chg is not None and storage_chg > 30:
-        alerts.append(f"Storage grew {_fp(storage_chg)} vs prior period — capacity planning recommended")
-    if studies_chg is not None and studies_chg < -20:
-        alerts.append(f"Study volume fell {_fp(studies_chg)} — investigate scheduling gaps or cancellations")
-    if tot_gen > 0:
-        mp = round(male / tot_gen * 100)
-        if mp > 70:   alerts.append(f"Notable gender skew: {mp}% male — verify referral population")
-        elif mp < 30: alerts.append(f"Notable gender skew: {100-mp}% female — verify referral population")
-    if alerts:
-        sections.append({"icon": "bi-exclamation-triangle", "color": "#f87171", "title": "Alerts & Anomalies", "bullets": alerts})
-    else:
-        sections.append({"icon": "bi-check-circle", "color": "#34d399", "title": "Alerts & Anomalies", "bullets": ["No critical anomalies detected — all key metrics within normal ranges"]})
-
-    # ── Clinical Insights (statistical signal engine) ─────────────────
-    try:
-        dept_signals = run_dept_insights(cur, prev)
-        severity_order = {"critical": 0, "warning": 1, "info": 2}
-        dept_signals.sort(key=lambda s: severity_order.get(s.get("severity", "info"), 2))
-        if dept_signals:
-            insight_bullets = []
-            for s in dept_signals:
-                icon = {"critical": "⚠", "warning": "▲", "info": "ℹ"}.get(s.get("severity", "info"), "•")
-                insight_bullets.append(f"{icon} {s.get('message', '')}")
-        else:
-            insight_bullets = ["All department metrics within normal thresholds — no anomalies detected."]
-        sections.append({
-            "icon": "bi-lightbulb",
-            "color": "#fbbf24",
-            "title": "Clinical Insights",
-            "bullets": insight_bullets,
-            "signals": dept_signals,
-        })
-    except Exception as _ins_e:
-        logger.warning(f"Clinical insights error: {_ins_e}")
-
+    if "insights" in blocks:
+        try:
+            dept_signals = run_dept_insights(cur, prev)
+            severity_order = {"critical": 0, "warning": 1, "info": 2}
+            dept_signals.sort(key=lambda s: severity_order.get(s.get("severity", "info"), 2))
+            sections.append({
+                "icon": "bi-lightbulb",
+                "color": "#fbbf24",
+                "title": "Clinical Insights",
+                "bullets": [s.get("message", "") for s in dept_signals],
+                "signals": dept_signals,
+            })
+        except Exception as _ins_e:
+            logger.warning(f"Clinical insights error: {_ins_e}")
     return sections

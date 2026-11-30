@@ -1,3 +1,4 @@
+{% from '_report_filter_panel.html' import filter_panel_head, filter_panel %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,8 +7,6 @@
     <script src="{{ url_for('static', filename='js/tailwind.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="{{ url_for('static', filename='js/chart-explanations.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap-icons.css') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.min.css">
     <style>
@@ -21,6 +20,17 @@
         .sidebar-item.active { background: #1d2522; color: var(--accent); border-left: 4px solid var(--accent); }
 
         .card { background: var(--surface); border-radius: 1rem; border: 1px solid var(--border); }
+        /* Export buttons: hover and keyboard focus in CSS (review of 2026-11-20) */
+        .sr-export-btn { display:inline-flex; align-items:center; gap:4px; padding:4px 10px; background:transparent;
+                         border:1px solid #28332e; border-radius:6px; color:#94a3b8; font-size:9px; font-weight:900;
+                         text-transform:uppercase; letter-spacing:0.06em; cursor:pointer; }
+        .sr-export-btn.sm { padding:3px 9px; }
+        .sr-export-btn:hover, .sr-export-btn:focus-visible { border-color:#60a5fa; color:#60a5fa; outline:none; }
+        .sr-export-btn.pdf:hover, .sr-export-btn.pdf:focus-visible { border-color:#f87171; color:#f87171; }
+        body.light .sr-export-btn { color:#475569; border-color:#cbd5e1; }
+        /* Muted text: #94a3b8 on the dark page (6.6:1 on #181f1c; #475569 gave 2.2:1), slate on the light one */
+        .sr-muted { color:#94a3b8; }
+        body.light .sr-muted { color:#475569; }
 
         /* Filter panel */
         .f-label { font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 4px; display: block; }
@@ -30,6 +40,17 @@
         .f-multi:focus { border-color: var(--accent); }
         .chip { font-size: 9px; font-weight: 700; padding: 2px 7px; border-radius: 4px; background: rgba(96,165,250,0.12); color: #60a5fa; border: 1px solid rgba(96,165,250,0.2); display: inline-flex; align-items: center; gap: 3px; cursor: pointer; margin: 1px; }
         .chip:hover { background: rgba(96,165,250,0.25); }
+
+        /* Filter accordion groups */
+        .filter-group { border: 1px solid #28332e; border-radius: 8px; overflow: hidden; }
+        .filter-group-summary { list-style: none; cursor: pointer; padding: 8px 10px; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; background: #181f1c; display: flex; align-items: center; justify-content: space-between; user-select: none; }
+        .filter-group-summary::-webkit-details-marker { display: none; }
+        .filter-group-summary::after { content: "+"; font-size: 12px; color: #64748b; }
+        .filter-group[open] .filter-group-summary::after { content: "\2212"; }
+        .filter-group[open] .filter-group-summary { border-bottom: 1px solid #28332e; }
+        .filter-group-body { padding: 10px; display: flex; flex-direction: column; gap: 12px; }
+        body.light .filter-group { border-color: #e2e8f0 !important; }
+        body.light .filter-group-summary { background: #f8fafc !important; color: #475569 !important; }
 
         /* Searchable dropdown */
         .search-dropdown { position: relative; }
@@ -100,7 +121,52 @@
         body.light .sidebar-item { color: #4a5568 !important; }
         body.light .sidebar-item:hover, body.light .sidebar-item.active { background: #e2e8f0 !important; color: #2b6cb0 !important; }
         body.light aside, body.light header { background:#ffffff !important; border-color:#e2e8f0 !important; }
+        /* the blocks shown (item 43) */
+        .sr-hidden { display: none !important; }
+        .sr-dialog { background: #1d2522; color: #e2e8f0; border: 1px solid #28332e; border-radius: 14px; padding: 18px 20px; width: min(520px, 94vw); }
+        .sr-dialog::backdrop { background: rgba(0,0,0,0.55); }
+        .sr-dialog .section-head { font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: #60a5fa; margin-bottom: 6px; }
+        .sr-dialog-help { font-size: 11px; color: #94a3b8; line-height: 1.5; margin-bottom: 10px; }
+        .sr-blocks-list { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow-y: auto; border: 1px solid #28332e; border-radius: 10px; }
+        .sr-blocks-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #222c28; font-size: 12px; }
+        .sr-blocks-list li:last-child { border-bottom: none; }
+        .sr-blocks-list label { flex: 1; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+        .sr-blocks-list li.off label { color: #64748b; }
+        .sr-blocks-list button { background: transparent; border: 1px solid #28332e; color: #94a3b8; border-radius: 6px; width: 26px; height: 24px; cursor: pointer; }
+        .sr-blocks-list button:hover, .sr-blocks-list button:focus-visible { color: #fff; border-color: #60a5fa; }
+        .sr-blocks-list button:disabled { opacity: .3; cursor: default; }
+        .sr-dialog-msg { font-size: 11px; color: #34d399; min-height: 16px; margin: 8px 0 4px; }
+        .sr-dialog-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .sr-btn { background: #232b28; border: 1px solid #28332e; color: #e2e8f0; border-radius: 8px; padding: 6px 12px; font-size: 11px; font-weight: 800; cursor: pointer; }
+        .sr-btn:hover, .sr-btn:focus-visible { border-color: #60a5fa; color: #fff; }
+        .sr-btn.primary { background: #60a5fa; border-color: #60a5fa; color: #0a1020; }
+        .sr-btn.ghost { background: transparent; }
+        body.light .sr-dialog { background: #ffffff; color: #1e293b; border-color: #e2e8f0; }
+        body.light .sr-blocks-list, body.light .sr-blocks-list li { border-color: #e2e8f0; }
+        body.light .sr-btn { background: #f8fafc; color: #1e293b; border-color: #e2e8f0; }
+        body.light .sr-btn.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+        /* scheduled emails (item 43) */
+        .sr-dialog-wide { width: min(780px, 96vw); }
+        .sr-dialog .section-sub { grid-column: 1 / -1; font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; color: #94a3b8; margin: 4px 0 0; }
+        .sr-dialog-warn { font-size: 11px; color: #fbbf24; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.3); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; }
+        .sr-email-list { border: 1px solid #28332e; border-radius: 10px; margin-bottom: 12px; max-height: 32vh; overflow-y: auto; }
+        .sr-email-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid #222c28; font-size: 12px; }
+        .sr-email-row:last-child { border-bottom: none; }
+        .sr-email-row .what { flex: 1; min-width: 0; }
+        .sr-email-row .what b { color: #e2e8f0; }
+        .sr-email-row .sub { font-size: 10px; color: #94a3b8; }
+        .sr-email-row .st-sent { color: #34d399; } .sr-email-row .st-failed { color: #f87171; } .sr-email-row .st-partial { color: #fbbf24; }
+        .sr-email-form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; }
+        .sr-email-form label { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; display: flex; flex-direction: column; gap: 4px; }
+        .sr-email-form label.wide, .sr-email-form .wide { grid-column: 1 / -1; }
+        .sr-email-form label.tick { flex-direction: row; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font-size: 12px; color: #cbd5e1; }
+        .sr-email-form [hidden], .sr-dialog [hidden] { display: none !important; }   /* label's flex would show it */
+        @media (max-width: 640px) { .sr-email-form { grid-template-columns: 1fr; } }
+        body.light .sr-email-list, body.light .sr-email-row { border-color: #e2e8f0; }
+        body.light .sr-email-row .what b { color: #1e293b; }
     </style>
+    <script src="{{ url_for('static', filename='js/chart-explanations.js') }}" defer></script>
+    {{ filter_panel_head() }}
 </head>
 <body class="flex flex-col h-screen overflow-hidden">
 
@@ -110,99 +176,130 @@
     <div class="flex flex-1 overflow-hidden">
 
         <!-- Filter Sidebar -->
-        <aside id="filter-sidebar" class="shrink-0 flex-shrink-0 bg-[#1a2420] border-r border-[#28332e] flex flex-col transition-all duration-300 z-10" style="width:240px;">
-
-            <!-- Header -->
-            <div class="flex items-center justify-between px-4 py-3 border-b border-[#28332e] shrink-0">
-                <span class="text-[10px] font-black text-[#60a5fa] uppercase tracking-widest flex items-center gap-2">
-                    <i class="bi bi-funnel-fill"></i> <span id="filter-header-text">Filters</span>
-                </span>
-                <button onclick="toggleFilters()" class="text-slate-500 hover:text-white transition-colors">
-                    <i class="bi bi-layout-sidebar-reverse text-sm" id="filter-toggle-icon"></i>
+        {# the comparison period sits right under the date range it is compared with (2026-11-20) #}
+        {% set sr_cmp %}
+        <div>
+            <label class="rfp-label" for="cmp-start" style="display:flex;justify-content:space-between;">
+                Comparison period <span class="text-[9px] text-slate-600 normal-case font-normal" id="cmp-auto-label">auto</span>
+            </label>
+            <input type="date" id="cmp-start" class="rfp-input mb-2" aria-label="Comparison from">
+            <input type="date" id="cmp-end" class="rfp-input" aria-label="Comparison to">
+        </div>
+        {% endset %}
+        {% set sr_extra %}
+        <div>
+            <label class="rfp-label" for="age-min">Age range</label>
+            <div class="flex gap-2">
+                <input type="number" id="age-min" placeholder="Min" min="0" max="120" class="rfp-input" aria-label="Minimum age">
+                <input type="number" id="age-max" placeholder="Max" min="0" max="120" class="rfp-input" aria-label="Maximum age">
+            </div>
+        </div>
+        <div>
+            <label class="rfp-label" for="f-has_report">Has report</label>
+            <select id="f-has_report" class="rfp-input">
+                <option value="">All</option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+            </select>
+        </div>
+        {% endset %}
+        {% call filter_panel(start, end, panel, extra=sr_extra, after_dates=sr_cmp) %}
+        <div class="rfp-block" id="presets-section">
+            <div class="flex items-center justify-between mb-1">
+                <span class="rfp-label mb-0">Saved presets</span>
+                <button type="button" onclick="saveCurrentPreset()"
+                        class="text-[9px] font-black text-[#60a5fa] hover:text-white uppercase tracking-widest flex items-center gap-1 transition-colors">
+                    <i class="bi bi-floppy" aria-hidden="true"></i> Save
                 </button>
             </div>
-
-            <!-- Saved presets -->
-            <div class="px-3 py-2 border-b border-[#28332e] shrink-0" id="presets-section">
-                <div class="flex items-center justify-between mb-1">
-                    <span class="text-[9px] font-black text-slate-500 uppercase tracking-widest">Saved Presets</span>
-                    <button onclick="saveCurrentPreset()"
-                            class="text-[9px] font-black text-[#60a5fa] hover:text-white uppercase tracking-widest flex items-center gap-1 transition-colors">
-                        <i class="bi bi-floppy"></i> Save
-                    </button>
-                </div>
-                <div id="presets-list" class="space-y-1">
-                    <p class="text-[10px] text-slate-600 italic">Loading...</p>
-                </div>
+            <div id="presets-list" class="space-y-1">
+                <p class="text-[10px] text-slate-600 italic">Loading...</p>
             </div>
-
-            <!-- Scrollable body -->
-            <div class="flex-1 overflow-y-auto p-3 space-y-4" id="filter-body">
-
-                <!-- Main period -->
-                <div>
-                    <span class="f-label">Main Period</span>
-                    <input type="date" id="super-start" class="f-input mb-1">
-                    <input type="date" id="super-end"   class="f-input">
-                </div>
-
-                <!-- Comparison period -->
-                <div>
-                    <span class="f-label" style="display:flex;justify-content:space-between;">
-                        Comparison Period <span class="text-[8px] text-slate-600 normal-case font-normal" id="cmp-auto-label">auto</span>
-                    </span>
-                    <input type="date" id="cmp-start" class="f-input mb-1">
-                    <input type="date" id="cmp-end"   class="f-input">
-                </div>
-
-                <!-- Age range -->
-                <div>
-                    <span class="f-label">Age Range</span>
-                    <div class="flex gap-1">
-                        <input type="number" id="age-min" placeholder="Min" min="0" max="120" class="f-input">
-                        <input type="number" id="age-max" placeholder="Max" min="0" max="120" class="f-input">
-                    </div>
-                </div>
-
-                <!-- Has report -->
-                <div>
-                    <span class="f-label">Has Report</span>
-                    <select id="f-has_report" class="f-input">
-                        <option value="">All</option>
-                        <option value="Yes">Yes</option>
-                        <option value="No">No</option>
-                    </select>
-                </div>
-
-                <!-- Dynamic filters injected here -->
-                <div id="dynamic-filters"></div>
-
-            </div>
-
-            <!-- Actions -->
-            <div class="p-3 border-t border-[#28332e] shrink-0 space-y-2" id="filter-actions">
-                <button onclick="runSuperReport()" id="run-btn"
-                        class="w-full flex items-center justify-center gap-2 py-2.5 bg-[#60a5fa] text-[#0a1020] text-[10px] font-black uppercase tracking-widest rounded-xl hover:brightness-110 transition-all">
-                    <i class="bi bi-lightning-charge-fill"></i> Run Report
-                </button>
-                <button onclick="clearFilters()"
-                        class="w-full text-slate-600 hover:text-slate-400 text-[9px] font-bold uppercase tracking-widest transition-colors py-1">
-                    <i class="bi bi-x-circle mr-1"></i> Clear All
+            <button type="button" onclick="clearFilters()"
+                    class="w-full mt-3 text-slate-500 hover:text-slate-300 text-[9px] font-bold uppercase tracking-widest transition-colors py-1">
+                <i class="bi bi-x-circle mr-1" aria-hidden="true"></i> Clear all
+            </button>
+        </div>
+        {# the blocks shown, and their order (item 43) #}
+        <div class="rfp-block" id="sr-blocks-section">
+            <div class="flex items-center justify-between mb-1">
+                <span class="rfp-label mb-0">Blocks<i class="bi bi-info-circle chart-info-icon" data-explain="sr-blocks" role="button" tabindex="0" aria-label="About the blocks" title="About the blocks"></i></span>
+                <button type="button" onclick="srOpenBlocks()"
+                        class="text-[9px] font-black text-[#60a5fa] hover:text-white uppercase tracking-widest flex items-center gap-1 transition-colors">
+                    <i class="bi bi-ui-checks-grid" aria-hidden="true"></i> Choose
                 </button>
             </div>
-        </aside>
+            <p id="sr-blocks-label" class="text-[10px] text-slate-500">All blocks shown</p>
+        </div>
+        {% if current_user.role == 'admin' %}
+        {# the report by email on a schedule (item 43, migration 0080) #}
+        <div class="rfp-block" id="sr-email-section">
+            <div class="flex items-center justify-between mb-1">
+                <span class="rfp-label mb-0">Scheduled emails<i class="bi bi-info-circle chart-info-icon" data-explain="sr-emails" role="button" tabindex="0" aria-label="About scheduled emails" title="About scheduled emails"></i></span>
+                <button type="button" onclick="srOpenEmails()"
+                        class="text-[9px] font-black text-[#60a5fa] hover:text-white uppercase tracking-widest flex items-center gap-1 transition-colors">
+                    <i class="bi bi-envelope" aria-hidden="true"></i> Manage
+                </button>
+            </div>
+            <p class="text-[10px] text-slate-500">Send this report by email on a schedule</p>
+        </div>
+        {% endif %}
+        {% endcall %}
+
+        {% if current_user.role == 'admin' %}
+        <dialog id="sr-email-dialog" class="sr-dialog sr-dialog-wide" aria-labelledby="sr-email-title">
+            <p id="sr-email-title" class="section-head">Scheduled emails</p>
+            <p class="sr-dialog-help">A schedule sends the Super Report with the filters and blocks on the page when it is saved, for a period worked out on the day it goes out, compared with the period just before. The email holds the written analysis and the key figures; an Excel file has one sheet per block. It goes through the mail server of Administration &gt; Email Server, only to its allowed domains, from this hospital's figures.</p>
+            <p id="sr-email-warn" class="sr-dialog-warn" role="alert" hidden></p>
+            <div id="sr-email-list" class="sr-email-list"></div>
+            <form id="sr-email-form" class="sr-email-form" onsubmit="srSaveEmail(event)">
+                <input type="hidden" id="sre-id">
+                <p class="section-sub" id="sre-form-title">New schedule</p>
+                <label>Name<input id="sre-name" class="rfp-input" maxlength="120" required placeholder="Weekly radiology report"></label>
+                <label>Period<select id="sre-period" class="rfp-input"></select></label>
+                <label>How often<select id="sre-frequency" class="rfp-input" onchange="srEmailFreq()">
+                    <option value="weekly">Every week</option><option value="daily">Every day</option><option value="monthly">Every month</option></select></label>
+                <label id="sre-weekday-wrap">On<select id="sre-weekday" class="rfp-input">
+                    <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+                <label id="sre-monthday-wrap" hidden>Day of the month<input id="sre-monthday" type="number" min="1" max="31" value="1" class="rfp-input"></label>
+                <label>At<input id="sre-time" type="time" value="07:00" class="rfp-input" required></label>
+                <label class="wide">Recipients (comma or one per line)<textarea id="sre-recipients" class="rfp-input" rows="2" required></textarea></label>
+                <label class="tick"><input type="checkbox" id="sre-enabled" checked> On</label>
+                <label class="tick wide" id="sre-replace-wrap"><input type="checkbox" id="sre-replace" checked> Use the filters and blocks on the page now (<span id="sre-scope"></span>)</label>
+                <div class="sr-dialog-actions wide">
+                    <button type="submit" class="sr-btn primary">Save schedule</button>
+                    <button type="button" class="sr-btn" onclick="srNewEmail()">New</button>
+                    <button type="button" class="sr-btn ghost" onclick="document.getElementById('sr-email-dialog').close()">Close</button>
+                </div>
+            </form>
+            <p id="sr-email-msg" class="sr-dialog-msg" role="status"></p>
+        </dialog>
+        {% endif %}
+
+        <dialog id="sr-blocks-dialog" class="sr-dialog" aria-labelledby="sr-blocks-title">
+            <p id="sr-blocks-title" class="section-head">Choose the blocks and their order</p>
+            <p class="sr-dialog-help">Tick what to show; the arrows move a block up or down. Hidden blocks are not calculated, and the Executive Summary speaks only of the blocks shown. The same choice goes into a saved preset and its scheduled email.</p>
+            <ol id="sr-blocks-list" class="sr-blocks-list"></ol>
+            <p id="sr-blocks-msg" class="sr-dialog-msg" role="status"></p>
+            <div class="sr-dialog-actions">
+                <button type="button" class="sr-btn primary" onclick="srBlocksApply()">Show these</button>
+                <button type="button" class="sr-btn" onclick="srBlocksSave('me')">Save for me</button>
+                <button type="button" class="sr-btn" id="sr-blocks-everyone" onclick="srBlocksSave('everyone')" hidden>Save for everyone</button>
+                <button type="button" class="sr-btn" onclick="srBlocksReset()">Back to the default</button>
+                <button type="button" class="sr-btn ghost" onclick="document.getElementById('sr-blocks-dialog').close()">Close</button>
+            </div>
+        </dialog>
 
         <!-- Main content -->
         <main class="flex-1 overflow-y-auto p-6 bg-[#181f1c] space-y-5">
 
             <!-- Daily Briefing Card -->
-            <div class="card" id="daily-briefing-card">
+            <div class="card" id="daily-briefing-card" data-block="briefing">
                 <div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;">
                     <div style="display:flex;align-items:center;gap:8px;">
                         <i class="bi bi-lightning-charge-fill" style="color:#60a5fa;"></i>
-                        <span style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.12em;color:#60a5fa;">Daily Briefing</span>
-                        <i class="bi bi-info-circle chart-info-icon" data-explain="sr-briefing" role="button" tabindex="0" aria-label="About this card" title="About this card"></i>
-                        <span id="briefing-updated" style="font-size:9px;font-weight:700;color:#475569;margin-left:4px;"></span>
+                        <span style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.12em;color:#60a5fa;">Daily Briefing<i class="bi bi-info-circle chart-info-icon" data-explain="sr-briefing" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
+                        <span id="briefing-updated" class="sr-muted" style="font-size:9px;font-weight:700;margin-left:4px;"></span>
                     </div>
                     <div style="display:flex;gap:4px;" id="briefing-tabs">
                         <button onclick="showBriefing('last_30d')" id="tab-last_30d" class="tab-btn active">
@@ -217,17 +314,16 @@
                     </div>
                 </div>
                 <div id="briefing-body" style="padding:16px 18px;min-height:60px;">
-                    <p style="color:#475569;font-size:11px;font-style:italic;">Loading briefing...</p>
+                    <p class="sr-muted" style="font-size:11px;font-style:italic;">Loading briefing...</p>
                 </div>
             </div>
 
             <!-- Conflict Patients Card -->
-            <div class="card" style="border-left:3px solid #f59e0b;">
+            <div class="card" data-block="conflicts" style="border-left:3px solid #f59e0b;">
                 <div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;">
                     <div style="display:flex;align-items:center;gap:8px;">
                         <i class="bi bi-person-exclamation" style="color:#f59e0b;"></i>
-                        <span style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.12em;color:#f59e0b;">Conflict Patients</span>
-                        <i class="bi bi-info-circle chart-info-icon" data-explain="sr-conflicts" role="button" tabindex="0" aria-label="About this card" title="About this card"></i>
+                        <span style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.12em;color:#f59e0b;">Conflict Patients<i class="bi bi-info-circle chart-info-icon" data-explain="r23-conflicts" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
                         <span id="sr-conflict-badge"
                               style="font-size:9px;font-weight:900;padding:2px 10px;border-radius:999px;background:rgba(245,158,11,0.15);color:#f59e0b;border:1px solid rgba(245,158,11,0.3);">
                             Loading…
@@ -241,7 +337,7 @@
                 <div style="padding:12px 18px;font-size:12px;color:#64748b;font-style:italic;background:rgba(245,158,11,0.03);border-bottom:1px solid var(--border);">
                     Patients whose <code style="color:#fbbf24;background:rgba(251,191,36,0.1);padding:1px 5px;border-radius:3px;">fallback_id</code>
                     contains <code style="color:#fbbf24;background:rgba(251,191,36,0.1);padding:1px 5px;border-radius:3px;">$$$</code> —
-                    unresolved identity or merge conflict in PACS/RIS.
+                    unresolved identity or merge conflict in PACS.
                 </div>
                 <div id="sr-conflict-error" style="display:none;padding:8px 18px;color:#f87171;font-size:11px;font-weight:700;"></div>
             </div>
@@ -262,43 +358,47 @@
                 <!-- Filter Banner -->
                 <div id="filter-banner" class="filter-banner" style="display:none;"></div>
 
+                <!-- The result blocks (item 43): one grid, in the order chosen; a hidden block is
+                     neither queried nor shown (utils/super_report_blocks.py) -->
+                <div id="sr-blocks" class="grid grid-cols-1 md:grid-cols-6 gap-4">
+
                 <!-- Narrative -->
-                <div>
+                <div data-block="summary" class="md:col-span-6">
                     <div class="flex items-center gap-2 mb-2">
                         <i class="bi bi-file-earmark-text text-yellow-400"></i>
-                        <span class="text-[10px] font-black text-yellow-400 uppercase tracking-widest">Executive Summary</span>
-                        <i class="bi bi-info-circle chart-info-icon" data-explain="sr-summary" role="button" tabindex="0" aria-label="About this section" title="About this section"></i>
+                        <span class="text-[10px] font-black text-yellow-400 uppercase tracking-widest">Executive Summary<i class="bi bi-info-circle chart-info-icon" data-explain="sr-summary" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
                         <span class="text-[9px] text-slate-600 ml-auto" id="period-label"></span>
                     </div>
                     <div class="narrative-box" id="super-narrative"></div>
                 </div>
 
                 <!-- KPIs -->
-                <div id="super-kpis" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 gap-3"></div>
+                <div data-block="kpis" class="md:col-span-6"><div id="super-kpis" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 gap-3"></div></div>
 
-                <!-- Sections -->
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div class="card p-5">
-                        <h4 class="text-[#60a5fa] text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-graph-up-arrow"></i> Volume & Trends<i class="bi bi-info-circle chart-info-icon" data-explain="sr-volume" role="button" tabindex="0" aria-label="About this card" title="About this card"></i></h4>
+                    <div class="card p-5 md:col-span-3" data-block="volume">
+                        <h4 class="text-[#60a5fa] text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-graph-up-arrow"></i> Volume & Trends<i class="bi bi-info-circle chart-info-icon" data-explain="sr-volume" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></h4>
                         <div id="super-volume"></div>
                     </div>
-                    <div class="card p-5">
-                        <h4 class="text-emerald-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-hdd-stack"></i> Storage & Images<i class="bi bi-info-circle chart-info-icon" data-explain="sr-storage" role="button" tabindex="0" aria-label="About this card" title="About this card"></i></h4>
+                    <div class="card p-5 md:col-span-3" data-block="storage">
+                        <h4 class="text-emerald-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-hdd-stack"></i> Storage & Images<i class="bi bi-info-circle chart-info-icon" data-explain="sr-storage" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></h4>
                         <div id="super-storage"></div>
                     </div>
-                    <div class="card p-5">
-                        <h4 class="text-violet-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-person-badge"></i> Top Referring Physicians<i class="bi bi-info-circle chart-info-icon" data-explain="sr-physicians" role="button" tabindex="0" aria-label="About this card" title="About this card"></i></h4>
+                    <div class="card p-5 md:col-span-3" data-block="referrers">
+                        <h4 class="text-violet-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-person-badge"></i> Top Referring Physicians<i class="bi bi-info-circle chart-info-icon" data-explain="sr-physicians" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></h4>
                         <div id="super-physicians"></div>
                     </div>
-                    <div class="card p-5">
-                        <h4 class="text-orange-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-clipboard2-pulse"></i> Orders & Fulfillment<i class="bi bi-info-circle chart-info-icon" data-explain="sr-orders" role="button" tabindex="0" aria-label="About this card" title="About this card"></i></h4>
+                    <div class="card p-5 md:col-span-3" data-block="orders">
+                        <h4 class="text-orange-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-clipboard2-pulse"></i> Orders & Fulfillment<i class="bi bi-info-circle chart-info-icon" data-explain="sr-orders" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></h4>
                         <div id="super-orders"></div>
                     </div>
-                </div>
 
+                    <div class="card p-5 md:col-span-6" data-block="tat">
+                        <h4 class="text-amber-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-clock-history"></i> Turnaround Time<i class="bi bi-info-circle chart-info-icon" data-explain="sr-tat" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></h4>
+                        <div id="super-tat"></div>
+                    </div>
                 <!-- Demographics -->
-                <div class="card p-5">
-                    <h4 class="text-pink-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-people"></i> Patient Demographics<i class="bi bi-info-circle chart-info-icon" data-explain="sr-demographics" role="button" tabindex="0" aria-label="About this card" title="About this card"></i></h4>
+                <div class="card p-5 md:col-span-6" data-block="demographics">
+                    <h4 class="text-pink-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2"><i class="bi bi-people"></i> Patient Demographics<i class="bi bi-info-circle chart-info-icon" data-explain="sr-demographics" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></h4>
                     <div id="super-demographics" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
                     <p class="text-[9px] font-black uppercase tracking-widest text-slate-600 mb-2">All Patient Classes</p>
                     <div id="super-pc-breakdown" class="flex flex-col gap-1.5"></div>
@@ -306,20 +406,18 @@
                 </div>
 
                 <!-- Clinical Insights -->
-                <div class="card p-5" id="super-insights-card" style="display:none">
+                <div class="card p-5 md:col-span-6" id="super-insights-card" data-block="insights" style="display:none">
                     <h4 class="text-yellow-400 text-[10px] font-black uppercase tracking-widest mb-3 flex items-center gap-2">
-                        <i class="bi bi-lightbulb-fill"></i> Clinical Insights
-                        <i class="bi bi-info-circle chart-info-icon" data-explain="sr-insights" role="button" tabindex="0" aria-label="About this card" title="About this card"></i>
+                        <i class="bi bi-lightbulb-fill"></i> Clinical Insights<i class="bi bi-info-circle chart-info-icon" data-explain="sr-insights" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i>
                     </h4>
                     <div id="super-insights" class="space-y-2"></div>
                 </div>
 
                 <!-- Radiologist Workload Matrix -->
-                <div class="card p-5" id="super-rad-matrix-card" style="display:none">
+                <div class="card p-5 md:col-span-6" id="super-rad-matrix-card" data-block="radiologists" style="display:none">
                     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
                         <h4 class="text-[#60a5fa] text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
-                            <i class="bi bi-person-check"></i> Reports per Radiologist
-                            <i class="bi bi-info-circle chart-info-icon" data-explain="reports-per-radiologist" role="button" tabindex="0" aria-label="About this table" title="About this table"></i>
+                            <i class="bi bi-person-check"></i> Reports per Radiologist<i class="bi bi-info-circle chart-info-icon" data-explain="sr-rad-matrix" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i>
                         </h4>
                         <!-- Modality / AE Title toggle + export -->
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -332,15 +430,11 @@
                                     style="padding:4px 12px;background:transparent;color:#64748b;border:none;cursor:pointer;">By Month</button>
                             </div>
                             <button onclick="srExportCsv()" title="Export modality/AE table as CSV"
-                                style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:transparent;border:1px solid #28332e;border-radius:6px;color:#64748b;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;"
-                                onmouseover="this.style.borderColor='#60a5fa';this.style.color='#60a5fa';"
-                                onmouseout="this.style.borderColor='#28332e';this.style.color='#64748b';">
+                                class="sr-export-btn">
                                 <i class="bi bi-download"></i> CSV
                             </button>
                             <button onclick="_srExportElemPdf(document.getElementById('sr-rad-xtab'),'Reports per Radiologist','rad_matrix')"
-                                style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:transparent;border:1px solid #28332e;border-radius:6px;color:#64748b;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;"
-                                onmouseover="this.style.borderColor='#f87171';this.style.color='#f87171';"
-                                onmouseout="this.style.borderColor='#28332e';this.style.color='#64748b';">
+                                class="sr-export-btn pdf">
                                 <i class="bi bi-file-earmark-pdf"></i> PDF
                             </button>
                         </div>
@@ -362,15 +456,11 @@
                                 <option value="9999">All</option>
                             </select>
                             <button onclick="srExportProcCsv()" title="Export procedure table as CSV"
-                                style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;background:transparent;border:1px solid #28332e;border-radius:6px;color:#64748b;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;"
-                                onmouseover="this.style.borderColor='#60a5fa';this.style.color='#60a5fa';"
-                                onmouseout="this.style.borderColor='#28332e';this.style.color='#64748b';">
+                                class="sr-export-btn sm">
                                 <i class="bi bi-download"></i> CSV
                             </button>
                             <button onclick="_srExportElemPdf(document.getElementById('sr-proc-table')?.closest('div'),'Procedure Breakdown','rad_procedures')"
-                                style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;background:transparent;border:1px solid #28332e;border-radius:6px;color:#64748b;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;"
-                                onmouseover="this.style.borderColor='#f87171';this.style.color='#f87171';"
-                                onmouseout="this.style.borderColor='#28332e';this.style.color='#64748b';">
+                                class="sr-export-btn sm pdf">
                                 <i class="bi bi-file-earmark-pdf"></i> PDF
                             </button>
                         </div>
@@ -380,10 +470,11 @@
                                 <tbody id="sr-proc-tbody"></tbody>
                             </table>
                         </div>
-                        <p id="sr-proc-empty" style="font-size:10px;color:#475569;padding:8px 0;display:none;">No procedure data available for this period.</p>
+                        <p id="sr-proc-empty" class="sr-muted" style="font-size:10px;padding:8px 0;display:none;">No procedure data available for this period.</p>
                     </div>
                 </div>
 
+                </div><!-- #sr-blocks -->
             </div>
 
             <!-- Empty state -->
@@ -400,1165 +491,7 @@
         </main>
     </div>
 
-    <script>
-    // ── Filter definitions ────────────────────────────────────────────
-    // Multi-select listbox (hold Ctrl to pick multiple)
-    const MULTI_FILTERS = [
-        { key:'modality',         label:'Modality' },
-        { key:'original_storing_ae',       label:'AE Title' },
-        { key:'study_status',     label:'Study Status' },
-        { key:'patient_class',    label:'Patient Class' },
-        { key:'patient_location', label:'Patient Location' },
-        { key:'procedure_code',   label:'Procedure Code' },
-    ];
-
-    // Single-value dropdown (<select> with All option)
-    const SINGLE_FILTERS = [
-        { key:'report_status',     label:'Report Status' },
-        { key:'order_status',      label:'Order Status' },
-        { key:'sex',               label:'Sex' },
-        { key:'order_modality',    label:'Order Modality' },
-        { key:'signing_physician', label:'Signing Physician' },
-    ];
-
-    // Searchable type-to-filter dropdowns (select as chips)
-    const SEARCH_FILTERS = [
-        { key:'referring_physician', label:'Referring Physician', note:'type to search · comma-separated' },
-        { key:'body_part',           label:'Body Part' },
-        { key:'protocol_name',       label:'Protocol Name' },
-        { key:'body_part_series',    label:'Body Part (Series)' },
-    ];
-
-    // Stores all loaded filter data
-    window._fd = {};
-    // Stores selected values for search filters
-    window._searchSelected = {};
-
-    // ── Dates ─────────────────────────────────────────────────────────
-    const today = new Date();
-    const prior = new Date(); prior.setDate(today.getDate() - 30);
-    document.getElementById('super-end').value   = today.toISOString().split('T')[0];
-    document.getElementById('super-start').value = prior.toISOString().split('T')[0];
-    updateCmpDates();
-    ['super-start','super-end'].forEach(id =>
-        document.getElementById(id).addEventListener('change', updateCmpDates)
-    );
-
-    function updateCmpDates() {
-        const s = document.getElementById('super-start').value;
-        const e = document.getElementById('super-end').value;
-        if (!s || !e) return;
-        const ds = new Date(s), de = new Date(e);
-        const delta = Math.round((de - ds) / 86400000) + 1;
-        const ce = new Date(ds); ce.setDate(ce.getDate() - 1);
-        const cs = new Date(ce); cs.setDate(cs.getDate() - delta + 1);
-        document.getElementById('cmp-end').value   = ce.toISOString().split('T')[0];
-        document.getElementById('cmp-start').value = cs.toISOString().split('T')[0];
-        document.getElementById('cmp-auto-label').textContent = `auto · ${delta}d prior`;
-    }
-
-    // ── Filter sidebar toggle ─────────────────────────────────────────
-    let _filterOpen = true;
-    function toggleFilters() {
-        _filterOpen = !_filterOpen;
-        const sb = document.getElementById('filter-sidebar');
-        sb.style.width = _filterOpen ? '240px' : '42px';
-        document.getElementById('filter-body').classList.toggle('hidden', !_filterOpen);
-        document.getElementById('filter-actions').classList.toggle('hidden', !_filterOpen);
-        document.getElementById('filter-header-text').classList.toggle('hidden', !_filterOpen);
-        document.getElementById('filter-toggle-icon').className =
-            _filterOpen ? 'bi bi-layout-sidebar-reverse text-sm' : 'bi bi-layout-sidebar text-sm';
-    }
-
-    // ── Load filters from API ─────────────────────────────────────────
-    async function loadFilters() {
-        try {
-            const res  = await fetch('/viewer/super-report/filters');
-            const data = await res.json();
-            window._fd = data;
-            renderMultiFilters(data);
-            renderSingleFilters(data);
-            renderSearchFilters(data);
-        } catch(e) { console.error('Filter load failed', e); }
-    }
-
-    function renderMultiFilters(data) {
-        const container = document.getElementById('dynamic-filters');
-        const aeMap = data.ae_modality_map || {};
-        MULTI_FILTERS.forEach(fc => {
-            const vals = data[fc.key] || [];
-            if (!vals.length) return;
-            const isAE = fc.key === 'original_storing_ae';
-            const div = document.createElement('div');
-            div.innerHTML = `
-                <span class="f-label">${fc.label}</span>
-                <select multiple id="f-${fc.key}" class="f-multi">
-                    ${vals.map(v => {
-                        const label = isAE && aeMap[v] ? `${escHtml(v)} (${escHtml(aeMap[v])})` : escHtml(v);
-                        return `<option value="${escHtml(v)}">${label}</option>`;
-                    }).join('')}
-                </select>
-                <p class="text-[8px] text-slate-600 mt-0.5">Hold <kbd style="font-size:8px;padding:0 3px;border:1px solid #334155;border-radius:3px;background:#1e293b;">Ctrl</kbd> to select multiple</p>
-                <div class="mt-1" id="chips-${fc.key}"></div>
-            `;
-            container.appendChild(div);
-            document.getElementById(`f-${fc.key}`).addEventListener('change', function() {
-                const sel = Array.from(this.selectedOptions).map(o => o.value);
-                document.getElementById(`chips-${fc.key}`).innerHTML =
-                    sel.map(v => `<span class="chip" onclick="removeChip('${fc.key}','${escHtml(v)}')">${escHtml(v)} ×</span>`).join('');
-            });
-        });
-    }
-
-    function renderSingleFilters(data) {
-        const container = document.getElementById('dynamic-filters');
-        SINGLE_FILTERS.forEach(fc => {
-            const vals = data[fc.key] || [];
-            if (!vals.length) return;
-            const div = document.createElement('div');
-            div.innerHTML = `
-                <span class="f-label">${fc.label}</span>
-                <select id="f-${fc.key}" class="f-input">
-                    <option value="">All</option>
-                    ${vals.map(v => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join('')}
-                </select>
-            `;
-            container.appendChild(div);
-        });
-    }
-
-    function renderSearchFilters(data) {
-        const container = document.getElementById('dynamic-filters');
-        SEARCH_FILTERS.forEach(fc => {
-            const vals = data[fc.key] || [];
-            if (!vals.length) return;
-            window._searchSelected[fc.key] = [];
-            const noteHtml = fc.note
-                ? `<span class="text-[8px] text-slate-600 normal-case font-normal">(${fc.note})</span>`
-                : `<span class="text-[8px] text-slate-600 normal-case font-normal">(${vals.length} values)</span>`;
-            const div = document.createElement('div');
-            div.innerHTML = `
-                <span class="f-label">${fc.label} ${noteHtml}</span>
-                <div class="search-dropdown" id="sd-wrap-${fc.key}">
-                    <input type="text" class="f-input" id="sd-input-${fc.key}"
-                           placeholder="Search ${fc.label.toLowerCase()}..."
-                           autocomplete="off"
-                           oninput="filterDropdown('${fc.key}')"
-                           onfocus="openDropdown('${fc.key}')"
-                    >
-                    <div class="dropdown-list" id="sd-list-${fc.key}"></div>
-                </div>
-                <div class="mt-1" id="sd-chips-${fc.key}"></div>
-            `;
-            container.appendChild(div);
-            renderDropdownItems(fc.key, vals, '');
-        });
-
-        // Close dropdowns on outside click
-        document.addEventListener('click', e => {
-            SEARCH_FILTERS.forEach(fc => {
-                const wrap = document.getElementById(`sd-wrap-${fc.key}`);
-                if (wrap && !wrap.contains(e.target)) closeDropdown(fc.key);
-            });
-        });
-    }
-
-    function renderDropdownItems(key, vals, query) {
-        const list = document.getElementById(`sd-list-${key}`);
-        if (!list) return;
-        const sel  = window._searchSelected[key] || [];
-        const filtered = query
-            ? vals.filter(v => v.toLowerCase().includes(query.toLowerCase()))
-            : vals;
-        list.innerHTML = filtered.slice(0, 100).map(v => `
-            <div class="dropdown-item ${sel.includes(v)?'selected':''}"
-                 onclick="toggleSearchItem('${key}','${escJs(v)}')">
-                <input type="checkbox" ${sel.includes(v)?'checked':''} onclick="event.stopPropagation()">
-                ${escHtml(v)}
-            </div>`).join('');
-        if (filtered.length > 100) {
-            list.innerHTML += `<div class="dropdown-item" style="color:#64748b;cursor:default;">... ${filtered.length-100} more — type to narrow</div>`;
-        }
-    }
-
-    function filterDropdown(key) {
-        const q    = document.getElementById(`sd-input-${key}`).value;
-        const vals = window._fd[key] || [];
-        openDropdown(key);
-        renderDropdownItems(key, vals, q);
-    }
-
-    function openDropdown(key) {
-        document.getElementById(`sd-list-${key}`).classList.add('open');
-    }
-
-    function closeDropdown(key) {
-        document.getElementById(`sd-list-${key}`).classList.remove('open');
-    }
-
-    function toggleSearchItem(key, val) {
-        const sel = window._searchSelected[key] || [];
-        const idx = sel.indexOf(val);
-        if (idx >= 0) sel.splice(idx, 1); else sel.push(val);
-        window._searchSelected[key] = sel;
-        // Re-render dropdown
-        const q    = document.getElementById(`sd-input-${key}`).value;
-        const vals = window._fd[key] || [];
-        renderDropdownItems(key, vals, q);
-        // Update chips
-        document.getElementById(`sd-chips-${key}`).innerHTML =
-            sel.map(v => `<span class="chip" onclick="removeSearchItem('${key}','${escJs(v)}')">${escHtml(v)} ×</span>`).join('');
-    }
-
-    function removeSearchItem(key, val) { toggleSearchItem(key, val); }
-
-    function removeChip(key, val) {
-        const el = document.getElementById(`f-${key}`);
-        if (!el) return;
-        Array.from(el.options).forEach(o => { if (o.value === val) o.selected = false; });
-        el.dispatchEvent(new Event('change'));
-    }
-
-    function clearFilters() {
-        MULTI_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el) { Array.from(el.options).forEach(o => o.selected = false); el.dispatchEvent(new Event('change')); }
-        });
-        SINGLE_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el) el.value = '';
-        });
-        SEARCH_FILTERS.forEach(fc => {
-            window._searchSelected[fc.key] = [];
-            const chips = document.getElementById(`sd-chips-${fc.key}`);
-            const input = document.getElementById(`sd-input-${fc.key}`);
-            if (chips) chips.innerHTML = '';
-            if (input) input.value = '';
-            renderDropdownItems(fc.key, window._fd[fc.key]||[], '');
-        });
-        document.getElementById('f-has_report').value = '';
-        document.getElementById('age-min').value = '';
-        document.getElementById('age-max').value = '';
-    }
-
-    // ── Build query string ────────────────────────────────────────────
-    function buildQS() {
-        const p = new URLSearchParams();
-        p.set('start',     document.getElementById('super-start').value);
-        p.set('end',       document.getElementById('super-end').value);
-        p.set('cmp_start', document.getElementById('cmp-start').value);
-        p.set('cmp_end',   document.getElementById('cmp-end').value);
-
-        MULTI_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el) Array.from(el.selectedOptions).forEach(o => p.append(fc.key, o.value));
-        });
-        SINGLE_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el && el.value) p.append(fc.key, el.value);
-        });
-        SEARCH_FILTERS.forEach(fc => {
-            (window._searchSelected[fc.key]||[]).forEach(v => p.append(fc.key, v));
-        });
-
-        const hr   = document.getElementById('f-has_report').value;
-        const amin = document.getElementById('age-min').value;
-        const amax = document.getElementById('age-max').value;
-        if (hr)   p.set('has_report', hr);
-        if (amin) p.set('age_min', amin);
-        if (amax) p.set('age_max', amax);
-        return p.toString();
-    }
-
-    // ── Filter Banner ─────────────────────────────────────────────────
-    function renderFilterBanner() {
-        const el = document.getElementById('filter-banner');
-        if (!el) return;
-
-        const start   = document.getElementById('super-start').value;
-        const end     = document.getElementById('super-end').value;
-        const cmpS    = document.getElementById('cmp-start').value;
-        const cmpE    = document.getElementById('cmp-end').value;
-        const ageMin  = document.getElementById('age-min').value;
-        const ageMax  = document.getElementById('age-max').value;
-        const hasRep  = document.getElementById('f-has_report').value;
-
-        // Collect active filter chips
-        const chips = [];
-
-        MULTI_FILTERS.forEach(fc => {
-            const listEl = document.getElementById(`f-${fc.key}`);
-            if (!listEl) return;
-            const sel = Array.from(listEl.selectedOptions).map(o => o.value);
-            sel.forEach(v => chips.push({ label: fc.label, value: v }));
-        });
-
-        SINGLE_FILTERS.forEach(fc => {
-            const selEl = document.getElementById(`f-${fc.key}`);
-            if (selEl && selEl.value) chips.push({ label: fc.label, value: selEl.value });
-        });
-
-        SEARCH_FILTERS.forEach(fc => {
-            (window._searchSelected[fc.key] || []).forEach(v => chips.push({ label: fc.label, value: v }));
-        });
-
-        if (hasRep)   chips.push({ label: 'Report Status', value: hasRep === '1' ? 'Has Report' : 'No Report' });
-        if (ageMin)   chips.push({ label: 'Age ≥', value: ageMin });
-        if (ageMax)   chips.push({ label: 'Age ≤', value: ageMax });
-
-        const isFiltered = chips.length > 0;
-        el.className = 'filter-banner' + (isFiltered ? ' filtered' : '');
-
-        // Date row
-        let html = `<div class="fb-row">
-            <span class="fb-filter-label">Period</span>
-            <span class="fb-date">${start}</span>
-            <span class="fb-sep">→</span>
-            <span class="fb-date">${end}</span>`;
-        if (cmpS && cmpE) {
-            html += `<span class="fb-sep" style="margin-left:6px;">vs</span>
-            <span class="fb-cmp">${cmpS} → ${cmpE}</span>`;
-        }
-        html += `</div>`;
-
-        // Filter chips row
-        if (isFiltered) {
-            html += `<div class="fb-row">
-                <span class="fb-filter-label">Filters</span>`;
-            chips.forEach(c => {
-                html += `<span class="fb-chip" title="${c.label}: ${c.value}">${c.label}: ${c.value}</span>`;
-            });
-            html += `</div>`;
-            html += `<div class="fb-note warn">&#9888; Analysis scoped to the filters above — totals exclude data outside this selection.</div>`;
-        } else {
-            html += `<div class="fb-note">No filters applied — showing all data for the selected period.</div>`;
-        }
-
-        el.innerHTML = html;
-        el.style.display = '';
-    }
-
-    // ── Run ───────────────────────────────────────────────────────────
-    async function runSuperReport() {
-        const start = document.getElementById('super-start').value;
-        const end   = document.getElementById('super-end').value;
-        if (!start || !end) { alert('Select a date range'); return; }
-
-        document.getElementById('super-empty').classList.add('hidden');
-        document.getElementById('super-results').classList.add('hidden');
-        document.getElementById('super-loading').classList.remove('hidden');
-        document.getElementById('run-btn').disabled = true;
-
-        const steps = ['Querying database','Joining tables','Aggregating metrics','Writing summary'];
-        let si = 0;
-        const iv = setInterval(() => {
-            document.getElementById('loading-step').textContent = steps[si++ % steps.length];
-        }, 1600);
-
-        try {
-            const res  = await fetch(`/viewer/super-report?${buildQS()}`);
-            const data = await res.json();
-            clearInterval(iv);
-            document.getElementById('super-loading').classList.add('hidden');
-            if (data.error) {
-                alert('Error: ' + data.error);
-                document.getElementById('super-empty').classList.remove('hidden');
-            } else {
-                renderFilterBanner();
-                render(data);
-                document.getElementById('super-results').classList.remove('hidden');
-            }
-        } catch(e) {
-            clearInterval(iv);
-            document.getElementById('super-loading').classList.add('hidden');
-            document.getElementById('super-empty').classList.remove('hidden');
-            alert('Network error: ' + e.message);
-        }
-        document.getElementById('run-btn').disabled = false;
-    }
-
-    // ── Render ────────────────────────────────────────────────────────
-    function render(d) {
-        const cur = d.current, prev = d.previous;
-
-        document.getElementById('period-label').textContent =
-            `${d.delta_days} days · comparing to ${d.cmp_start} → ${d.cmp_end}`;
-
-        // Split Clinical Insights out of narrative before typewriter renders it
-        const insightsSection = (d.narrative || []).find(s => s.title === 'Clinical Insights');
-        const narrativeOnly   = (d.narrative || []).filter(s => s.title !== 'Clinical Insights');
-        renderNarrative(narrativeOnly);
-        renderInsights(insightsSection);
-
-        // KPIs
-        const ae  = (cur.ae_ops  || {});
-        const pae = (prev.ae_ops || {});
-        const kpis = [
-            {label:'Studies',    cur:cur.kpis.total_studies,  prev:prev.kpis.total_studies,  color:'#60a5fa', icon:'bi-journal-medical'},
-            {label:'Patients',   cur:cur.kpis.total_patients, prev:prev.kpis.total_patients, color:'#34d399', icon:'bi-people'},
-            {label:'Images',     cur:cur.kpis.total_images,   prev:prev.kpis.total_images,   color:'#a78bfa', icon:'bi-images'},
-            {label:'Storage GB', cur:cur.storage.total_gb,    prev:prev.storage.total_gb,    color:'#2dd4bf', icon:'bi-hdd-stack'},
-            {label:'Orders',     cur:cur.orders.total,        prev:prev.orders.total,        color:'#f97316', icon:'bi-clipboard2-pulse'},
-            {label:'Busiest AE', cur:ae.busiest_ae,           prev:null,                     color:'#818cf8', icon:'bi-broadcast',    isText:true, sub: ae.busiest_cnt ? fmt(ae.busiest_cnt)+' studies' : ''},
-            {label:'Idle AE',    cur:ae.idle_ae,              prev:null,                     color:'#f59e0b', icon:'bi-pause-circle', isText:true, sub: (ae.idle_cnt !== undefined && ae.idle_cnt !== null) ? fmt(ae.idle_cnt)+' studies' : ''},
-            {label:'ER Delayed', cur:ae.er_delayed,           prev:pae.er_delayed,           color:'#f87171', icon:'bi-activity',
-             title:'Non-ER studies with TAT above P75 on days with concurrent ER volume'},
-        ];
-        document.getElementById('super-kpis').innerHTML = kpis.map(k => {
-            let valHtml, badgeHtml;
-            if (k.isText) {
-                valHtml   = `<div class="text-sm font-black text-white truncate mt-1" title="${k.cur||''}">${escHtml(k.cur||'—')}</div>`;
-                badgeHtml = k.sub ? `<span style="font-size:9px;color:#64748b">${k.sub}</span>` : '';
-            } else {
-                const p = pct(k.cur, k.prev);
-                valHtml   = `<div class="text-xl font-black text-white font-mono">${fmt(k.cur)}</div>`;
-                badgeHtml = p !== null
-                    ? `<span style="font-size:9px;font-weight:700;color:${p>=0?'#34d399':'#f87171'}">${p>=0?'+':''}${p}%</span>`
-                    : '';
-            }
-            const titleAttr = k.title ? ` title="${escHtml(k.title)}"` : '';
-            return `<div class="card kpi-card p-4"${titleAttr} style="border-top-color:${k.color}">
-                <div class="flex items-center gap-2 mb-1">
-                    <i class="bi ${k.icon}" style="color:${k.color};font-size:12px;"></i>
-                    <span class="text-[9px] font-black uppercase tracking-widest text-slate-500">${k.label}</span>
-                </div>
-                ${valHtml}
-                <div class="mt-1">${badgeHtml}</div>
-            </div>`;
-        }).join('');
-
-        // Volume
-        const v = cur.volume, pv = prev.volume;
-        document.getElementById('super-volume').innerHTML =
-            row('Studies',   fmt(cur.kpis.total_studies), pct(cur.kpis.total_studies, prev.kpis.total_studies)) +
-            row('Avg/day',   fmtD(v.avg_per_day), pct(v.avg_per_day, pv.avg_per_day)) +
-            row('Peak day',  v.peak_day||'—', null) +
-            row('Peak count',fmt(v.peak_count), null) +
-            subSection('Top Modalities', (v.top_modalities||[]).map(m=>row(m.modality, fmt(m.cnt), null)).join(''));
-
-        // Storage
-        const s = cur.storage, ps = prev.storage;
-        document.getElementById('super-storage').innerHTML =
-            row('Total GB',     fmtD(s.total_gb), pct(s.total_gb, ps.total_gb)) +
-            row('Avg GB/day',   fmtD(s.avg_gb_per_day), pct(s.avg_gb_per_day, ps.avg_gb_per_day)) +
-            row('Total images', fmt(cur.kpis.total_images), pct(cur.kpis.total_images, prev.kpis.total_images)) +
-            subSection('By Modality', (s.by_modality||[]).map(m=>row(m.modality, fmtD(m.gb)+' GB', null)).join(''));
-
-        // Physicians
-        document.getElementById('super-physicians').innerHTML =
-            (cur.physicians||[]).map(p => row(p.physician, fmt(p.cnt), null)).join('') ||
-            '<p class="text-slate-600 text-xs">No data</p>';
-
-        // Orders
-        const o = cur.orders, po = prev.orders;
-        document.getElementById('super-orders').innerHTML =
-            row('Total', fmt(o.total), pct(o.total, po.total)) +
-            row('Fulfilled', fmt(o.fulfilled), null) +
-            rowWarn('Fulfillment %', fmtD(o.fulfillment_pct)+'%', parseFloat(o.fulfillment_pct||0) < 85) +
-            subSection('By Modality', (o.by_modality||[]).map(m=>row(m.modality, fmt(m.cnt), null)).join(''));
-
-        // Demographics
-        const dm = cur.demographics, pdm = prev.demographics;
-        document.getElementById('super-demographics').innerHTML = [
-            {label:'Male',       val:fmt(dm.male),       chg:pct(dm.male,pdm.male),       color:'#60a5fa'},
-            {label:'Female',     val:fmt(dm.female),     chg:pct(dm.female,pdm.female),   color:'#f472b6'},
-            {label:'Inpatient',  val:fmt(dm.inpatient),  chg:pct(dm.inpatient,pdm.inpatient),  color:'#f97316'},
-            {label:'Outpatient', val:fmt(dm.outpatient), chg:pct(dm.outpatient,pdm.outpatient),color:'#34d399'},
-        ].map(c=>`<div class="bg-[#141a17] rounded-xl p-4 border border-[#28332e]">
-            <p class="text-[10px] font-black uppercase tracking-widest mb-1" style="color:${c.color}">${c.label}</p>
-            <p class="text-2xl font-black text-white font-mono">${c.val}</p>
-            ${c.chg!==null?`<p style="font-size:9px;font-weight:700;color:${c.chg>=0?'#34d399':'#f87171'}">${c.chg>=0?'+':''}${c.chg}%</p>`:''}`
-        +`</div>`).join('');
-
-        // Patient class breakdown
-        const pcb = dm.pc_breakdown || [];
-        const pcTotal = pcb.reduce((s, r) => s + (r.cnt||0), 0);
-        document.getElementById('super-pc-breakdown').innerHTML = pcb.length
-          ? pcb.map(r => {
-              const pct_ = pcTotal ? Math.round(r.cnt / pcTotal * 100) : 0;
-              return `<div class="flex items-center gap-2 text-xs">
-                <span class="font-mono font-black text-white w-20 shrink-0">${escHtml(r.class)}</span>
-                <div class="flex-1 bg-[#28332e] rounded-full h-1.5">
-                  <div class="h-1.5 rounded-full bg-[#34d399]" style="width:${pct_}%"></div>
-                </div>
-                <span class="text-slate-400 w-16 text-right shrink-0">${fmt(r.cnt)} <span class="text-slate-600">(${pct_}%)</span></span>
-              </div>`;
-            }).join('')
-          : '<p class="text-slate-600 text-xs">No patient class data</p>';
-
-        // Radiologist matrix
-        srRadMatrixInit(cur.rad_matrix || {});
-    }
-
-    // ── Radiologist Matrix ────────────────────────────────────────────
-    let _srRadData = {}, _srRadMode = 'mod';
-
-    function srRadMatrixInit(radData) {
-        _srRadData = radData;
-        const card = document.getElementById('super-rad-matrix-card');
-        const hasMod  = (radData.by_modality  || []).length > 0;
-        const hasAe   = (radData.by_aetitle   || []).length > 0;
-        const hasProc = (radData.by_procedure || []).length > 0;
-        if (!hasMod && !hasAe && !hasProc) { card.style.display = 'none'; return; }
-        card.style.display = '';
-        srRadToggle('mod');
-        srBuildProcTable();
-    }
-
-    window.srRadToggle = function(mode) {
-        _srRadMode = mode;
-        const btnMod   = document.getElementById('sr-rad-toggle-mod');
-        const btnAe    = document.getElementById('sr-rad-toggle-ae');
-        const btnMonth = document.getElementById('sr-rad-toggle-month');
-        const active   = 'background:rgba(96,165,250,0.15);color:#60a5fa;';
-        const inactive = 'background:transparent;color:#64748b;';
-        btnMod.style.cssText   = (mode === 'mod'   ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
-        btnAe.style.cssText    = (mode === 'ae'    ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
-        if (btnMonth) btnMonth.style.cssText = (mode === 'month' ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
-        const rows = mode === 'mod'   ? (_srRadData.by_modality || [])
-                   : mode === 'ae'    ? (_srRadData.by_aetitle  || [])
-                   :                    (_srRadData.by_month     || []);
-        srDrawCrossTab(rows, mode === 'month');
-    };
-
-    function _srFmtMonth(ym) {
-        const [y, m] = ym.split('-');
-        return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(m,10)-1] + ' ' + y;
-    }
-
-    function srDrawCrossTab(rows, isMonth) {
-        const el = document.getElementById('sr-rad-xtab');
-        if (!rows.length) {
-            el.innerHTML = '<p style="font-size:10px;color:#475569;padding:8px 0;">No data for this period.</p>';
-            return;
-        }
-        const allRads = [...new Set(rows.map(r => r.radiologist))].sort();
-        const allDims = [...new Set(rows.map(r => r.dim))];
-        const dimTotals = {}, lookup = {};
-        rows.forEach(r => {
-            dimTotals[r.dim] = (dimTotals[r.dim] || 0) + r.cnt;
-            lookup[r.dim + '|' + r.radiologist] = r.cnt;
-        });
-        if (isMonth) { allDims.sort(); } else { allDims.sort((a, b) => (dimTotals[b] || 0) - (dimTotals[a] || 0)); }
-        const radMax = {};
-        allRads.forEach(rad => {
-            radMax[rad] = Math.max(...allDims.map(d => lookup[d + '|' + rad] || 0));
-        });
-        const headerCells = allRads.map(r =>
-            `<th style="padding:6px 8px;text-align:right;white-space:nowrap;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;">${escHtml(r)}</th>`
-        ).join('');
-        const bodyRows = allDims.map(dim => {
-            const total = dimTotals[dim] || 0;
-            const label = isMonth ? _srFmtMonth(dim) : dim;
-            const cells = allRads.map(rad => {
-                const cnt = lookup[dim + '|' + rad] || 0;
-                const intensity = radMax[rad] > 0 ? cnt / radMax[rad] : 0;
-                const bg = cnt > 0 ? `rgba(96,165,250,${0.08 + intensity * 0.45})` : 'transparent';
-                const fg = intensity > 0.6 ? '#e2e8f0' : (cnt > 0 ? '#93c5fd' : '#334155');
-                return `<td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:700;background:${bg};color:${fg};">${cnt || ''}</td>`;
-            }).join('');
-            return `<tr style="border-top:1px solid #1e2a26;">
-                <td style="padding:5px 8px;font-size:10px;color:#94a3b8;position:sticky;left:0;background:#181f1c;font-weight:600;min-width:100px;">${escHtml(label)}</td>
-                ${cells}
-                <td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#60a5fa;">${total}</td>
-            </tr>`;
-        }).join('');
-        const footCells = allRads.map(rad => {
-            const t = allDims.reduce((s, d) => s + (lookup[d + '|' + rad] || 0), 0);
-            return `<td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#f59e0b;border-top:2px solid #28332e;">${t}</td>`;
-        }).join('');
-        const grandTotal = allDims.reduce((s, d) => s + (dimTotals[d] || 0), 0);
-        el.innerHTML = `<div style="overflow-x:auto;max-height:280px;overflow-y:auto;border:1px solid #1e2a26;border-radius:8px;">
-            <table style="width:100%;border-collapse:collapse;font-size:10px;min-width:300px;">
-                <thead style="position:sticky;top:0;z-index:2;background:#1a2420;">
-                    <tr>
-                        <th style="padding:6px 8px;text-align:left;position:sticky;left:0;background:#1a2420;min-width:100px;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;"></th>
-                        ${headerCells}
-                        <th style="padding:6px 8px;text-align:right;color:#94a3b8;font-size:9px;font-weight:900;text-transform:uppercase;">Total</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${bodyRows}
-                    <tr style="background:rgba(96,165,250,0.04);">
-                        <td style="padding:5px 8px;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;position:sticky;left:0;background:rgba(24,31,28,0.95);border-top:2px solid #28332e;">TOTAL</td>
-                        ${footCells}
-                        <td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#60a5fa;border-top:2px solid #28332e;">${grandTotal}</td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>`;
-    }
-
-    function srBuildProcTable() {
-        const procRows = _srRadData.by_procedure || [];
-        const empty = document.getElementById('sr-proc-empty');
-        const tbl   = document.getElementById('sr-proc-table');
-        if (!procRows.length) { empty.style.display = ''; tbl.style.display = 'none'; return; }
-        empty.style.display = 'none'; tbl.style.display = '';
-
-        // Build pivot: procedures × radiologists
-        const allRads = [...new Set(procRows.map(r => r.radiologist))].sort();
-        const allProcs = [...new Set(procRows.map(r => r.proc))];
-        const procTotals = {};
-        const lookup = {};
-        procRows.forEach(r => {
-            procTotals[r.proc] = (procTotals[r.proc] || 0) + r.cnt;
-            lookup[r.proc + '|' + r.radiologist] = r.cnt;
-        });
-        allProcs.sort((a, b) => (procTotals[b] || 0) - (procTotals[a] || 0));
-
-        // Per-radiologist max for color scaling
-        const radMax = {};
-        allRads.forEach(rad => {
-            radMax[rad] = Math.max(...allProcs.map(p => lookup[p + '|' + rad] || 0));
-        });
-
-        // Store for filtering
-        window._srProcAllProcs = allProcs;
-        window._srProcAllRads  = allRads;
-        window._srProcTotals   = procTotals;
-        window._srProcLookup   = lookup;
-        window._srProcRadMax   = radMax;
-
-        // Build header
-        const thead = document.getElementById('sr-proc-thead');
-        thead.innerHTML = `<tr style="font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;">
-            <th style="padding:6px 8px;text-align:left;position:sticky;left:0;background:#1a2420;min-width:160px;">Procedure</th>
-            ${allRads.map(r => `<th style="padding:6px 8px;text-align:right;white-space:nowrap;">${escHtml(r)}</th>`).join('')}
-            <th style="padding:6px 8px;text-align:right;color:#94a3b8;">Total</th>
-        </tr>`;
-
-        srProcFilter();
-    }
-
-    window.srProcFilter = function() {
-        const search = (document.getElementById('sr-proc-search')?.value || '').toLowerCase();
-        const topN   = parseInt(document.getElementById('sr-proc-topn')?.value || '20');
-        const allProcs = window._srProcAllProcs || [];
-        const allRads  = window._srProcAllRads  || [];
-        const totals   = window._srProcTotals   || {};
-        const lookup   = window._srProcLookup   || {};
-        const radMax   = window._srProcRadMax   || {};
-
-        const filtered = allProcs
-            .filter(p => !search || p.toLowerCase().includes(search))
-            .slice(0, topN);
-
-        const tbody = document.getElementById('sr-proc-tbody');
-        if (!tbody) return;
-        tbody.innerHTML = filtered.map(proc => {
-            const total = totals[proc] || 0;
-            const cells = allRads.map(rad => {
-                const cnt = lookup[proc + '|' + rad] || 0;
-                const intensity = radMax[rad] > 0 ? cnt / radMax[rad] : 0;
-                const bg = cnt > 0 ? `rgba(96,165,250,${0.08 + intensity * 0.45})` : 'transparent';
-                const fg = intensity > 0.6 ? '#e2e8f0' : (cnt > 0 ? '#93c5fd' : '#334155');
-                return `<td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:700;background:${bg};color:${fg};">${cnt || ''}</td>`;
-            }).join('');
-            return `<tr style="border-top:1px solid #1e2a26;" data-proc="${escHtml(proc)}">
-                <td style="padding:5px 8px;font-size:10px;color:#94a3b8;position:sticky;left:0;background:#181f1c;font-weight:600;">${escHtml(proc)}</td>
-                ${cells}
-                <td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#60a5fa;">${total}</td>
-            </tr>`;
-        }).join('');
-
-        // Footer totals row
-        const footCells = allRads.map(rad => {
-            const t = (window._srProcAllProcs || []).reduce((s, p) => s + (lookup[p + '|' + rad] || 0), 0);
-            return `<td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#f59e0b;border-top:2px solid #28332e;">${t}</td>`;
-        }).join('');
-        const grandTotal = Object.values(window._srProcTotals || {}).reduce((s, v) => s + v, 0);
-        tbody.innerHTML += `<tr style="background:rgba(96,165,250,0.04);">
-            <td style="padding:5px 8px;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;position:sticky;left:0;background:rgba(24,31,28,0.95);border-top:2px solid #28332e;">TOTAL</td>
-            ${footCells}
-            <td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#60a5fa;border-top:2px solid #28332e;">${grandTotal}</td>
-        </tr>`;
-    };
-
-    // ── PDF export ───────────────────────────────────────────────────
-    function _srExportElemPdf(el, title, filename) {
-        if (!el) return;
-        const btn = event?.currentTarget;
-        if (btn) { btn.textContent = '…'; btn.disabled = true; }
-        // Strip scroll/clip constraints so html2canvas captures the full table
-        const clipped = [...el.querySelectorAll('*')].filter(n => n.style && (n.style.maxHeight || n.style.overflowY === 'auto' || n.style.overflowY === 'scroll'));
-        const saved = clipped.map(n => ({ n, mh: n.style.maxHeight, oy: n.style.overflowY, ox: n.style.overflowX }));
-        saved.forEach(s => { s.n.style.maxHeight = 'none'; s.n.style.overflowY = 'visible'; s.n.style.overflowX = 'visible'; });
-        html2canvas(el, { backgroundColor: '#181f1c', scale: 2, useCORS: true }).then(canvas => {
-            saved.forEach(s => { s.n.style.maxHeight = s.mh; s.n.style.overflowY = s.oy; s.n.style.overflowX = s.ox; });
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-            const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight(), mg = 12;
-            const usableW = pw - mg * 2;
-            const mmPerPx = usableW / canvas.width;
-            const fillBg = () => { doc.setFillColor(24,31,28); doc.rect(0,0,pw,ph,'F'); };
-            fillBg();
-            doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(226,232,240);
-            doc.text(title, mg, mg+5);
-            doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(100,116,139);
-            doc.text(`{{ data.date_from if data else '' }} – {{ data.date_to if data else '' }}`, mg, mg+10);
-            let srcY = 0, destY = mg + 14;
-            while (srcY < canvas.height) {
-                const availH = ph - destY - mg;
-                const slicePx = Math.min(Math.floor(availH / mmPerPx), canvas.height - srcY);
-                if (slicePx <= 0) break;
-                const tmp = document.createElement('canvas');
-                tmp.width = canvas.width; tmp.height = slicePx;
-                tmp.getContext('2d').drawImage(canvas, 0, srcY, canvas.width, slicePx, 0, 0, canvas.width, slicePx);
-                doc.addImage(tmp.toDataURL('image/png'), 'PNG', mg, destY, usableW, slicePx * mmPerPx);
-                srcY += slicePx;
-                if (srcY < canvas.height) { doc.addPage(); fillBg(); destY = mg; }
-            }
-            doc.save(`${filename}_${new Date().toISOString().slice(0,10)}.pdf`);
-            if (btn) { btn.innerHTML = '<i class="bi bi-file-earmark-pdf"></i> PDF'; btn.disabled = false; }
-        }).catch(() => {
-            saved.forEach(s => { s.n.style.maxHeight = s.mh; s.n.style.overflowY = s.oy; s.n.style.overflowX = s.ox; });
-            if (btn) { btn.innerHTML = '<i class="bi bi-file-earmark-pdf"></i> PDF'; btn.disabled = false; }
-        });
-    }
-
-    // ── Radiologist CSV export ────────────────────────────────────────
-    function _srDownloadCsv(csv, filename) {
-        const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-        const url  = URL.createObjectURL(blob);
-        const a    = document.createElement('a');
-        a.href = url; a.download = filename;
-        document.body.appendChild(a); a.click();
-        document.body.removeChild(a); URL.revokeObjectURL(url);
-    }
-
-    function _srCsvSection(rows, colHeader, isMonth) {
-        if (!rows.length) return [];
-        const q = v => '"' + String(v||'').replace(/"/g,'""') + '"';
-        const allRads = [...new Set(rows.map(r => r.radiologist))].sort();
-        const allDims = [...new Set(rows.map(r => r.dim))];
-        const dimTotals = {}, lookup = {};
-        rows.forEach(r => {
-            dimTotals[r.dim] = (dimTotals[r.dim]||0) + r.cnt;
-            lookup[r.dim+'|'+r.radiologist] = r.cnt;
-        });
-        if (isMonth) { allDims.sort(); } else { allDims.sort((a,b) => (dimTotals[b]||0)-(dimTotals[a]||0)); }
-        return [
-            [colHeader, ...allRads, 'Total'].map(q).join(','),
-            ...allDims.map(dim => {
-                const label = isMonth ? _srFmtMonth(dim) : dim;
-                return [label, ...allRads.map(rad => lookup[dim+'|'+rad]||0), dimTotals[dim]||0].map(q).join(',');
-            }),
-            ['TOTAL', ...allRads.map(rad => allDims.reduce((s,d)=>s+(lookup[d+'|'+rad]||0),0)),
-                allDims.reduce((s,d)=>s+(dimTotals[d]||0),0)].map(q).join(','),
-        ];
-    }
-
-    window.srExportCsv = function() {
-        const sections = [
-            ['=== By Modality ===', ..._srCsvSection(_srRadData.by_modality||[], 'Modality', false)],
-            [],
-            ['=== By AE Title ===', ..._srCsvSection(_srRadData.by_aetitle||[],  'AE Title', false)],
-            [],
-            ['=== By Month ===',    ..._srCsvSection(_srRadData.by_month||[],     'Month',    true)],
-        ];
-        const lines = sections.map(s => Array.isArray(s) ? s.join('\n') : s);
-        _srDownloadCsv(lines.join('\n'), `rad_matrix_${new Date().toISOString().slice(0,10)}.csv`);
-    };
-
-    window.srExportProcCsv = function() {
-        const allProcs = window._srProcAllProcs || [];
-        const allRads  = window._srProcAllRads  || [];
-        const totals   = window._srProcTotals   || {};
-        const lookup   = window._srProcLookup   || {};
-        if (!allProcs.length) return;
-        const topN  = parseInt(document.getElementById('sr-proc-topn')?.value || '20');
-        const search = (document.getElementById('sr-proc-search')?.value || '').toLowerCase();
-        const procs = allProcs.filter(p => !search || p.toLowerCase().includes(search)).slice(0, topN);
-        const q = v => '"' + String(v||'').replace(/"/g,'""') + '"';
-        const lines = [
-            ['Procedure', ...allRads, 'Total'].map(q).join(','),
-            ...procs.map(proc =>
-                [proc, ...allRads.map(rad => lookup[proc+'|'+rad]||0), totals[proc]||0].map(q).join(',')
-            ),
-            ['TOTAL', ...allRads.map(rad => allProcs.reduce((s,p)=>s+(lookup[p+'|'+rad]||0),0)),
-                Object.values(totals).reduce((s,v)=>s+v,0)].map(q).join(','),
-        ];
-        _srDownloadCsv(lines.join('\n'), `rad_by_procedure_${new Date().toISOString().slice(0,10)}.csv`);
-    };
-
-    // ── Narrative typewriter ──────────────────────────────────────────
-    function renderNarrative(sections) {
-        const box = document.getElementById('super-narrative');
-        box.innerHTML = '';
-        if (!Array.isArray(sections) || !sections.length) return;
-
-        // Build DOM skeleton — all sections empty to start
-        const sectionEls = sections.map(sec => {
-            const div = document.createElement('div');
-            div.className = 'narrative-section';
-            div.innerHTML = `
-                <p class="text-[9px] font-black uppercase tracking-widest mb-2 flex items-center gap-1"
-                   style="color:${escHtml(sec.color)}">
-                    <i class="bi ${escHtml(sec.icon)}"></i> ${escHtml(sec.title)}
-                </p>
-                <ul></ul>`;
-            box.appendChild(div);
-            return { ul: div.querySelector('ul'), bullets: sec.bullets || [] };
-        });
-
-        // Flatten all bullets into a queue: { ulEl, text }
-        const queue = [];
-        sectionEls.forEach(({ ul, bullets }) => {
-            bullets.forEach(text => queue.push({ ul, text }));
-        });
-
-        let qi = 0;
-        function typeNextBullet() {
-            if (qi >= queue.length) return;
-            const { ul, text } = queue[qi++];
-
-            const li  = document.createElement('li');
-            li.style.color = '#94a3b8';
-            const cursor = document.createElement('span');
-            cursor.className = 'narrative-cursor';
-            li.appendChild(cursor);
-            ul.appendChild(li);
-
-            let ci = 0;
-            const charDelay = 18;  // ms per character
-            const bulletDelay = 120; // pause between bullets
-
-            function typeChar() {
-                if (ci < text.length) {
-                    li.insertBefore(document.createTextNode(text[ci++]), cursor);
-                    setTimeout(typeChar, charDelay);
-                } else {
-                    cursor.remove();
-                    setTimeout(typeNextBullet, bulletDelay);
-                }
-            }
-            typeChar();
-        }
-        typeNextBullet();
-    }
-
-    // ── Clinical Insights renderer ────────────────────────────────────
-    function renderInsights(sec) {
-        const card = document.getElementById('super-insights-card');
-        const box  = document.getElementById('super-insights');
-        if (!sec || !sec.signals) { card.style.display = 'none'; return; }
-
-        const signals = sec.signals || [];
-        card.style.display = '';
-
-        if (!signals.length) {
-            box.innerHTML = `<div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                <i class="bi bi-check-circle-fill text-emerald-400 shrink-0"></i>
-                <p class="text-xs text-emerald-300">All department metrics within normal thresholds — no anomalies detected.</p>
-            </div>`;
-            return;
-        }
-
-        const sevMap = {
-            critical: { bg: 'bg-rose-500/10',   border: 'border-rose-500/25',   icon: 'bi-exclamation-triangle-fill text-rose-400',   label: 'text-rose-300' },
-            warning:  { bg: 'bg-amber-500/10',  border: 'border-amber-500/25',  icon: 'bi-exclamation-circle-fill text-amber-400',    label: 'text-amber-300' },
-            info:     { bg: 'bg-blue-500/10',   border: 'border-blue-500/20',   icon: 'bi-info-circle-fill text-blue-400',            label: 'text-blue-300' },
-        };
-
-        box.innerHTML = signals.map(s => {
-            const st = sevMap[s.severity] || sevMap.info;
-            return `<div class="flex items-start gap-2 px-3 py-2 rounded-lg ${st.bg} border ${st.border}">
-                <i class="bi ${st.icon} mt-0.5 shrink-0"></i>
-                <div>
-                    <p class="text-[10px] font-black ${st.label} uppercase">${escHtml(s.entity||'')}</p>
-                    <p class="text-xs text-zinc-300 leading-relaxed">${escHtml(s.message||'')}</p>
-                </div>
-            </div>`;
-        }).join('');
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────
-    function pct(a, b) {
-        a = parseFloat(a||0); b = parseFloat(b||0);
-        return b ? parseFloat(((a-b)/b*100).toFixed(1)) : null;
-    }
-    function fmt(n)  { try { return parseInt(n).toLocaleString(); }  catch(e) { return '—'; } }
-    function fmtD(n) { try { return parseFloat(n).toFixed(1); } catch(e) { return '—'; } }
-
-    function row(label, val, pctVal) {
-        const badge = pctVal !== null && pctVal !== undefined
-            ? ` <span style="font-size:9px;font-weight:700;color:${pctVal>=0?'#34d399':'#f87171'}">${pctVal>=0?'+':''}${pctVal}%</span>`
-            : '';
-        return `<div class="row-stat"><span class="lbl">${label}</span><span class="val">${val}${badge}</span></div>`;
-    }
-    function rowWarn(label, val, warn) {
-        return `<div class="row-stat"><span class="lbl">${label}</span><span class="val ${warn?'warn':''}">${val}</span></div>`;
-    }
-    function subSection(title, html) {
-        return `<div class="pt-2 mt-1 border-t border-[#1a2420]">
-            <p class="text-[9px] text-slate-600 font-bold uppercase tracking-widest mb-1">${title}</p>
-            ${html}
-        </div>`;
-    }
-    function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-    function escJs(s)   { return String(s).replace(/'/g,"\\'"); }
-
-    // ── Saved Presets ─────────────────────────────────────────────────
-
-    async function loadPresets() {
-        try {
-            const res  = await fetch('/viewer/super-report/saved');
-            const data = await res.json();
-            renderPresets(data);
-        } catch(e) {
-            document.getElementById('presets-list').innerHTML =
-                '<p class="text-[10px] text-slate-600 italic">Could not load</p>';
-        }
-    }
-
-    function renderPresets(presets) {
-        const el = document.getElementById('presets-list');
-        if (!presets.length) {
-            el.innerHTML = '<p class="text-[10px] text-slate-600 italic">No saved presets</p>';
-            return;
-        }
-        el.innerHTML = presets.map(p => `
-            <div class="flex items-center gap-1 group">
-                <button onclick="loadPreset(${p.id})"
-                        class="flex-1 text-left text-[10px] font-bold text-slate-400 hover:text-white truncate transition-colors py-1 px-2 rounded hover:bg-[#1d2522]"
-                        title="${escHtml(p.name)} · ${p.updated_at}">
-                    <i class="bi bi-bookmark-fill text-[#60a5fa] mr-1" style="font-size:8px;"></i>
-                    ${escHtml(p.name)}
-                </button>
-                <button onclick="deletePreset(${p.id}, this)"
-                        class="opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400 transition-all px-1 text-xs">
-                    <i class="bi bi-trash3"></i>
-                </button>
-            </div>
-        `).join('');
-    }
-
-    async function saveCurrentPreset() {
-        const name = prompt('Name this preset:');
-        if (!name || !name.trim()) return;
-
-        const filters = collectFilters();
-        try {
-            const res  = await fetch('/viewer/super-report/save', {
-                method:  'POST',
-                headers: {'Content-Type': 'application/json'},
-                body:    JSON.stringify({ name: name.trim(), filters })
-            });
-            const data = await res.json();
-            if (data.success) {
-                showToast(`Saved "${name.trim()}"`);
-                loadPresets();
-            } else {
-                alert('Save failed: ' + data.error);
-            }
-        } catch(e) {
-            alert('Network error: ' + e.message);
-        }
-    }
-
-    async function loadPreset(id) {
-        try {
-            const res  = await fetch('/viewer/super-report/saved');
-            const list = await res.json();
-            const preset = list.find(p => p.id === id);
-            if (!preset) return;
-            applyFilters(preset.filters);
-            showToast(`Loaded "${preset.name}"`);
-        } catch(e) {
-            alert('Could not load preset');
-        }
-    }
-
-    async function deletePreset(id, btn) {
-        if (!confirm('Delete this preset?')) return;
-        try {
-            const res = await fetch(`/viewer/super-report/saved/${id}`, { method: 'DELETE' });
-            const data = await res.json();
-            if (data.success) { loadPresets(); showToast('Deleted'); }
-            else alert('Delete failed: ' + data.error);
-        } catch(e) {
-            alert('Network error');
-        }
-    }
-
-    // Collect all current filter values into a plain object for saving
-    function collectFilters() {
-        const f = {
-            start:      document.getElementById('super-start').value,
-            end:        document.getElementById('super-end').value,
-            cmp_start:  document.getElementById('cmp-start').value,
-            cmp_end:    document.getElementById('cmp-end').value,
-            age_min:    document.getElementById('age-min').value,
-            age_max:    document.getElementById('age-max').value,
-            has_report: document.getElementById('f-has_report').value,
-        };
-        MULTI_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el) f[fc.key] = Array.from(el.selectedOptions).map(o => o.value);
-        });
-        SINGLE_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el) f[fc.key] = el.value || '';
-        });
-        SEARCH_FILTERS.forEach(fc => {
-            f[fc.key] = window._searchSelected[fc.key] || [];
-        });
-        return f;
-    }
-
-    // Apply a saved filter object back to the UI
-    function applyFilters(f) {
-        if (f.start)      document.getElementById('super-start').value = f.start;
-        if (f.end)        document.getElementById('super-end').value   = f.end;
-        if (f.cmp_start)  document.getElementById('cmp-start').value   = f.cmp_start;
-        if (f.cmp_end)    document.getElementById('cmp-end').value     = f.cmp_end;
-        if (f.age_min)    document.getElementById('age-min').value     = f.age_min;
-        if (f.age_max)    document.getElementById('age-max').value     = f.age_max;
-        if (f.has_report !== undefined)
-            document.getElementById('f-has_report').value = f.has_report;
-
-        MULTI_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (!el || !f[fc.key]) return;
-            Array.from(el.options).forEach(o => {
-                o.selected = f[fc.key].includes(o.value);
-            });
-            el.dispatchEvent(new Event('change'));
-        });
-
-        SINGLE_FILTERS.forEach(fc => {
-            const el = document.getElementById(`f-${fc.key}`);
-            if (el && f[fc.key] !== undefined) el.value = f[fc.key] || '';
-        });
-
-        SEARCH_FILTERS.forEach(fc => {
-            if (!f[fc.key]) return;
-            window._searchSelected[fc.key] = f[fc.key];
-            const chips = document.getElementById(`sd-chips-${fc.key}`);
-            if (chips) chips.innerHTML = f[fc.key].map(v =>
-                `<span class="chip" onclick="removeSearchItem('${fc.key}','${escJs(v)}')">${escHtml(v)} ×</span>`
-            ).join('');
-            renderDropdownItems(fc.key, window._fd[fc.key]||[], '');
-        });
-
-        updateCmpDates();
-    }
-
-    // Simple toast
-    function showToast(msg) {
-        let t = document.getElementById('_toast');
-        if (!t) {
-            t = document.createElement('div');
-            t.id = '_toast';
-            t.style.cssText = 'position:fixed;bottom:24px;right:24px;background:#064e3b;color:#6ee7b7;border:1px solid #065f46;padding:10px 18px;border-radius:10px;font-size:12px;font-weight:700;z-index:9999;transition:opacity 0.3s;';
-            document.body.appendChild(t);
-        }
-        t.textContent = msg;
-        t.style.opacity = '1';
-        clearTimeout(t._to);
-        t._to = setTimeout(() => t.style.opacity = '0', 2500);
-    }
-
-    // ── Daily Briefing ────────────────────────────────────────────────
-    window._briefings = {};
-
-    async function loadBriefings() {
-        try {
-            const rows = await fetch('/viewer/super-report/snapshots').then(r => r.json());
-            if (rows.error || !Array.isArray(rows) || !rows.length) {
-                document.getElementById('briefing-body').innerHTML =
-                    '<p style="color:#475569;font-size:11px;font-style:italic;">No briefing available yet — runs nightly at 05:15.</p>';
-                return;
-            }
-            rows.forEach(r => { window._briefings[r.period_label] = r; });
-
-            // Show first available tab
-            const order = ['last_30d','last_90d','ytd'];
-            const first = order.find(k => window._briefings[k]) || rows[0].period_label;
-            showBriefing(first);
-        } catch(e) {
-            document.getElementById('briefing-body').innerHTML =
-                '<p style="color:#f87171;font-size:11px;">Could not load briefing.</p>';
-        }
-    }
-
-    function showBriefing(label) {
-        // Update tab styles
-        ['last_30d','last_90d','ytd'].forEach(k => {
-            const t = document.getElementById(`tab-${k}`);
-            if (t) t.classList.toggle('active', k === label);
-        });
-
-        const snap = window._briefings[label];
-        const body = document.getElementById('briefing-body');
-        const upd  = document.getElementById('briefing-updated');
-
-        if (!snap) {
-            body.innerHTML = '<p style="color:#475569;font-size:11px;font-style:italic;">No snapshot for this period yet.</p>';
-            upd.textContent = '';
-            return;
-        }
-
-        upd.textContent = snap.computed_at ? `Updated ${snap.computed_at}` : '';
-
-        // Render narrative as styled pre block, highlight ALERTS section
-        const lines = (snap.narrative || '').split('\n');
-        let html = '';
-        let inAlerts = false;
-        lines.forEach(line => {
-            if (line.startsWith('ALERTS')) {
-                inAlerts = true;
-                html += `<div class="briefing-section-head" style="margin-top:10px;">${escHtml(line)}</div>`;
-            } else if (line.startsWith('DAILY BRIEFING')) {
-                html += `<div style="font-size:11px;font-weight:900;color:#e2e8f0;margin-bottom:8px;">${escHtml(line)}</div>`;
-                inAlerts = false;
-            } else if (inAlerts && line.startsWith('—')) {
-                html += `<div class="briefing-alert" style="font-size:12px;padding:1px 0;">${escHtml(line)}</div>`;
-            } else if (line === '') {
-                html += '<div style="height:6px;"></div>';
-            } else {
-                html += `<div class="briefing-pre">${escHtml(line)}</div>`;
-            }
-        });
-        body.innerHTML = html || '<p style="color:#475569;font-size:11px;font-style:italic;">Empty briefing.</p>';
-    }
-
-    // ── Init ──────────────────────────────────────────────────────────
-    loadFilters();
-    loadPresets();
-    loadBriefings();
-
-    // ── Theme toggle ───────────────────────────────────────────────────
-    function toggleTheme() {
-        document.body.classList.toggle('light');
-        const icon = document.getElementById('theme-icon');
-        if (icon) icon.className = document.body.classList.contains('light') ? 'bi bi-sun-fill' : 'bi bi-moon-fill';
-        fetch('/user/theme', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({theme: document.body.classList.contains('light') ? 'light' : 'dark'}) });
-    }
-    // Apply saved theme on load
-    fetch('/user/theme').then(r => r.json()).then(d => {
-        if (d.theme === 'light') { document.body.classList.add('light'); const i = document.getElementById('theme-icon'); if(i) i.className = 'bi bi-sun-fill'; }
-    }).catch(() => {});
-
-    // Auto-load conflict patients card
-    (async function() {
-        const badge = document.getElementById('sr-conflict-badge');
-        const errEl = document.getElementById('sr-conflict-error');
-        try {
-            const d = await fetch('/patients/conflicts').then(r => r.json());
-            if (d.error) throw new Error(d.error);
-            badge.textContent = d.count.toLocaleString() + ' conflict' + (d.count !== 1 ? 's' : '');
-            badge.style.background  = d.count > 0 ? 'rgba(244,63,94,0.15)'  : 'rgba(34,197,94,0.15)';
-            badge.style.color       = d.count > 0 ? '#f43f5e'               : '#22c55e';
-            badge.style.borderColor = d.count > 0 ? 'rgba(244,63,94,0.3)'  : 'rgba(34,197,94,0.3)';
-        } catch(e) {
-            badge.textContent = 'Error';
-            errEl.textContent = 'Could not load conflict data.';
-            errEl.style.display = 'block';
-        }
-    })();
-    </script>
+    <script src="{{ url_for('static', filename='js/super_report.js') }}" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {

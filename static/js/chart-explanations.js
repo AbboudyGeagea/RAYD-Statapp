@@ -285,9 +285,33 @@ const ChartExplanations = {
     },
     'sr-summary': {
       title: 'Executive Summary',
-      purpose: 'A plain-language summary of the report for the selected period and filters.',
-      valueMeaning: 'Written from the same numbers as the cards below: volume, orders, referrers, demographics, TAT, storage, the comparison with the earlier period, and alerts. If no comparison period is set, it is the same number of days just before the selected period.',
-      interpretation: 'Alerts follow fixed rules: order fulfillment under 85%, storage above 2 GB per day or up more than 30%, study volume down more than 20%, or a gender split beyond 70/30.'
+      purpose: 'A written analysis of the blocks shown, for the dates and filters chosen: three lines first, then one part per subject (volume, referring physicians, reporting, radiologists, orders, storage, patients), then what to act on this week.',
+      valueMeaning: 'Every figure is compared with the comparison period (by default the same number of days just before): the count first, then the change, e.g. "1,358 studies (+207, +18 %)". A change of 10 % or more is named, up or down; a figure that started under 10 shows the difference in counts ("+37"). Each change says what drives it (the modality, referring physicians or radiologists behind it). The sentences come from fixed rules in RAYD, not from AI; nothing leaves the server.',
+      interpretation: 'Start with "To act on this week". Compare periods of the same length and kind: a week with a holiday against one without shows a drop that is not a trend.'
+    },
+    'sr-emails': {
+      title: 'Scheduled emails',
+      purpose: 'Send the Super Report by email on a schedule (every day, week or month at a set time), for administrators.',
+      valueMeaning: 'A schedule keeps the filters and blocks on the page when it is saved. Its period is worked out on the day it goes out: yesterday, the last 7 days, last week (Monday to Sunday) or last month, each compared with the period just before. The email holds the written analysis and the key figures; an Excel file has one sheet per block. It goes through the mail server of Administration > Email Server, only to the allowed domains.',
+      interpretation: '"Send now" sends it at once to check it. The list shows each schedule\'s last send: Sent, Partial (the mail server refused some addresses) or Failed, with the reason.'
+    },
+    'sr-blocks': {
+      title: 'Blocks',
+      purpose: 'Choose which blocks of the Super Report are shown, and in what order.',
+      valueMeaning: 'Tick a block to show it; the arrows move it up or down. "Show these" applies the choice now; "Save for me" keeps it for your account; "Save for everyone" (administrators) is used by anyone who has not saved their own. A saved preset keeps its own choice, and a scheduled email sends the blocks it was saved with.',
+      interpretation: 'Hidden blocks are not calculated, so a short list opens faster, and the Executive Summary speaks only of the blocks shown.'
+    },
+    'sr-tat': {
+      title: 'Turnaround Time',
+      purpose: 'Median time from the first open of a study by a radiologist to its final report, for the period’s studies.',
+      valueMeaning: 'First open = the first time a radiologist displayed the images or locked the study for reading, from the PACS audit trail (the same clock as Report 36). Reported = studies with a final report; Timed = those whose first open is in the audit copy. A report with no radiologist open before the final is counted, never given a guessed start. ER and non-ER are split by the patient class codes in the setting pc_emergency. Slowest modalities = the 5 with the highest median.',
+      interpretation: 'The median is the middle study, so a few very late reports do not move it. If ER median shows —, no study in the period carries one of the ER class codes.'
+    },
+    'sr-rad-matrix': {
+      title: 'Reports per Radiologist',
+      purpose: 'Final reports per radiologist, by modality, AE title or month, with a procedure breakdown.',
+      valueMeaning: 'A report counts on the day it was finalized, not the study day, as on Report 36. Radiologist = the PACS signing physician’s name, else the final signer, merged through the physician aliases. Cell = distinct studies. The procedure table covers the 60 most frequent procedures.',
+      interpretation: 'Reports with no radiologist name are left out, so totals can be below the study count.'
     },
     'sr-volume': {
       title: 'Volume & Trends',
