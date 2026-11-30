@@ -190,8 +190,10 @@
                             <tbody>
                             {% for g in ua.assigned + ([ua.not_assigned] if ua.not_assigned else []) %}
                             {% set is_na = g.assignee is none %}
-                            <tr class="border-t border-white/5 hover:bg-white/[0.02] transition-colors">
-                                <td class="py-2 pr-4 text-xs font-bold {{ 'text-zinc-500 italic' if is_na else 'text-zinc-200' }}">{{ 'Not assigned' if is_na else g.assignee }}</td>
+                            <tr class="ua-row border-t border-white/5 hover:bg-white/[0.04] transition-colors cursor-pointer"
+                                data-assignee="{{ '' if is_na else g.assignee }}" data-na="{{ '1' if is_na else '0' }}" data-total="{{ g.total }}"
+                                tabindex="0" role="button" title="Show the {{ g.total }} unread studies">
+                                <td class="py-2 pr-4 text-xs font-bold {{ 'text-zinc-500 italic' if is_na else 'text-zinc-200' }}"><i class="bi bi-chevron-right text-[9px] text-zinc-600 mr-1"></i>{{ 'Not assigned' if is_na else g.assignee }}</td>
                                 <td class="py-2 pr-4 text-right text-xs font-black font-mono {{ 'text-zinc-400' if is_na else 'text-amber-400' }}">{{ g.total }}</td>
                                 <td class="py-2 pr-4">
                                     <div class="flex flex-wrap gap-1">
@@ -208,6 +210,114 @@
                             </tbody>
                         </table>
                     </div>
+                    <p class="text-[10px] text-zinc-600 mt-2"><i class="bi bi-hand-index"></i> Click a row to list its studies (accession, MRN, patient, procedure).</p>
+                    <script>
+                    (function () {
+                        // Row click → the unread studies behind that row, with the page's filters
+                        let seq = 0;
+                        const esc = s => { const d = document.createElement('div'); d.textContent = String(s ?? ''); return d.innerHTML; };
+                        const pname = s => String(s || '').replace(/\^+/g, ' ').trim();
+
+                        function open(row) {
+                            document.getElementById('ua-overlay')?.remove();
+                            const my = ++seq;
+                            const na = row.dataset.na === '1';
+                            const who = na ? 'Not assigned' : row.dataset.assignee;
+                            const total = +row.dataset.total;
+                            const ov = document.createElement('div');
+                            ov.id = 'ua-overlay';
+                            ov.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:16px;';
+                            ov.innerHTML = `
+                                <div role="dialog" aria-modal="true" style="background:#18181b;border:1px solid #3f3f46;border-radius:12px;width:100%;max-width:1000px;max-height:85vh;display:flex;flex-direction:column;">
+                                    <div style="display:flex;align-items:flex-start;gap:8px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.06);">
+                                        <div style="flex:1;min-width:0;">
+                                            <p style="font-size:12px;font-weight:900;color:#e4e4e7;text-transform:uppercase;letter-spacing:0.04em;">${esc(who)}</p>
+                                            <p style="font-size:11px;color:#71717a;margin-top:2px;">${total} unread stud${total !== 1 ? 'ies' : 'y'} · oldest first</p>
+                                        </div>
+                                        <button id="ua-copy" disabled title="Copy accessions" style="font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;padding:4px 9px;border:1px solid #3f3f46;border-radius:6px;color:#71717a;background:transparent;cursor:pointer;"><i class="bi bi-clipboard"></i> Copy</button>
+                                        <button id="ua-csv" disabled title="Download CSV" style="font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;padding:4px 9px;border:1px solid #3f3f46;border-radius:6px;color:#71717a;background:transparent;cursor:pointer;"><i class="bi bi-filetype-csv"></i> CSV</button>
+                                        <button id="ua-close" title="Close" aria-label="Close" style="color:#71717a;background:transparent;border:none;font-size:18px;line-height:1;cursor:pointer;">&times;</button>
+                                    </div>
+                                    <div id="ua-body" style="overflow:auto;padding:8px 16px 16px;font-size:11px;color:#a1a1aa;">Loading…</div>
+                                </div>`;
+                            document.body.appendChild(ov);
+
+                            const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); row.focus(); };
+                            const onKey = e => { if (e.key === 'Escape') close(); };
+                            document.addEventListener('keydown', onKey);
+                            ov.addEventListener('click', e => { if (e.target === ov) close(); });
+                            ov.querySelector('#ua-close').onclick = close;
+                            ov.querySelector('#ua-close').focus();
+
+                            const form = document.getElementById('mainForm');
+                            const qs = new URLSearchParams(location.search.includes('start_date') ? location.search : new FormData(form));
+                            if (na) qs.set('na', '1'); else qs.set('assignee', row.dataset.assignee);
+
+                            fetch('/report/36/unread-studies?' + qs.toString())
+                                .then(r => r.ok ? r.json() : Promise.reject(r.status))
+                                .then(res => {
+                                    if (my !== seq) return;
+                                    const rows = res.rows || [];
+                                    const body = ov.querySelector('#ua-body');
+                                    if (!rows.length) { body.textContent = 'No studies found (the status may have changed since the page was loaded).'; return; }
+                                    const th = 'text-align:left;padding:6px 8px;white-space:nowrap;';
+                                    const td = 'padding:4px 8px;vertical-align:top;';
+                                    body.innerHTML = `
+                                        <table style="width:100%;border-collapse:collapse;">
+                                            <thead style="position:sticky;top:0;background:#18181b;">
+                                                <tr style="font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;color:#71717a;">
+                                                    <th style="${th}">Accession</th><th style="${th}">MRN</th><th style="${th}">Patient</th>
+                                                    <th style="${th}">Study Date</th><th style="${th}text-align:right;">Waiting</th>
+                                                    <th style="${th}">Mod</th><th style="${th}">Procedure</th><th style="${th}">Class / Loc</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>${rows.map(r => `
+                                                <tr style="border-top:1px solid rgba(255,255,255,0.04);">
+                                                    <td style="${td}font-family:monospace;font-weight:700;color:#e4e4e7;white-space:nowrap;">${esc(r.accession)}</td>
+                                                    <td style="${td}font-family:monospace;color:#e4e4e7;white-space:nowrap;">${esc(r.mrn)}</td>
+                                                    <td style="${td}color:#d4d4d8;">${esc(pname(r.patient))}</td>
+                                                    <td style="${td}font-family:monospace;white-space:nowrap;">${esc(r.study_date)}</td>
+                                                    <td style="${td}font-family:monospace;text-align:right;color:${r.days >= 3 ? '#fb7185' : '#a1a1aa'};">${r.days == null ? '' : r.days + 'd'}</td>
+                                                    <td style="${td}color:#93c5fd;">${esc(r.modality)}</td>
+                                                    <td style="${td}">${esc(r.procedure)}</td>
+                                                    <td style="${td}white-space:nowrap;">${esc([r.class, r.location].filter(Boolean).join(' / '))}</td>
+                                                </tr>`).join('')}
+                                            </tbody>
+                                        </table>`;
+
+                                    const copyBtn = ov.querySelector('#ua-copy');
+                                    copyBtn.disabled = false;
+                                    copyBtn.onclick = () => {
+                                        const txt = rows.map(r => r.accession).join('\n');
+                                        const done = () => { copyBtn.innerHTML = '<i class="bi bi-check2"></i> Copied'; };
+                                        if (navigator.clipboard) { navigator.clipboard.writeText(txt).then(done); return; }
+                                        const ta = document.createElement('textarea');   // plain-HTTP fallback
+                                        ta.value = txt; ov.appendChild(ta); ta.select();
+                                        document.execCommand('copy'); ta.remove(); done();
+                                    };
+
+                                    const csvBtn = ov.querySelector('#ua-csv');
+                                    csvBtn.disabled = false;
+                                    csvBtn.onclick = () => {
+                                        const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+                                        const lines = [['Assigned To', 'Accession', 'MRN', 'Patient', 'Study Date', 'Days Waiting', 'Modality', 'Procedure', 'Patient Class', 'Location'].map(q).join(',')]
+                                            .concat(rows.map(r => [who, r.accession, r.mrn, pname(r.patient), r.study_date, r.days, r.modality, r.procedure, r.class, r.location].map(q).join(',')));
+                                        const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                                        const a = document.createElement('a');
+                                        a.href = URL.createObjectURL(blob);
+                                        a.download = `unread_${who.replace(/[^\w]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
+                                        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
+                                    };
+                                })
+                                .catch(() => { if (my === seq) ov.querySelector('#ua-body').textContent = 'Could not load the studies.'; });
+                        }
+
+                        document.querySelectorAll('#unread-assign-card .ua-row').forEach(row => {
+                            row.addEventListener('click', () => open(row));
+                            row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(row); } });
+                        });
+                    })();
+                    </script>
                     {% else %}
                     <p class="text-sm text-zinc-500 italic">No unread studies dated in this period.</p>
                     {% endif %}

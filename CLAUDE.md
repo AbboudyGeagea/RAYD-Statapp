@@ -67,8 +67,9 @@ etl_didb_studies
   assign_to_doctor TEXT (PACS "assign to radiologist" login, e.g. DBUSTROS@DN; NULL = not assigned)
 
 etl_patient_view
-  patient_db_uid BIGINT PK, patient_id TEXT, patient_name TEXT, dob DATE, sex TEXT,
-  patient_class TEXT, patient_location TEXT
+  patient_db_uid BIGINT PK, id TEXT (PACS patient ID = MRN), fallback_id TEXT, birth_date DATE,
+  sex TEXT, gender VARCHAR, mdl_patient_dbid TEXT, age_group TEXT
+  (no patient name in the PACS copy: hl7_orders.patient_name by accession has it)
 
 etl_orders
   order_dbid BIGINT PK, patient_dbid TEXT, study_db_uid BIGINT,

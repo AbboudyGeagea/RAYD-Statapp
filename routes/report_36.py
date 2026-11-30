@@ -299,6 +299,43 @@ def _shift_patterns(params, sec):
     return shift_patterns, ts_rows
 
 
+def _unread_cte(sec):
+    """CTEs ending in `unread_resolved`: one row per unread study of the period with its
+    resolved assignee display name (NULL = not assigned). Shared by the backlog table and
+    its row drill-down so the list always matches the row's count."""
+    return f"""
+        login_names AS (
+            -- compared without the domain on both sides (DBUSTROS@DN = dbustros), as
+            -- utils/tat_first_open.py does: the assignee side drops it below
+            SELECT UPPER(SPLIT_PART(BTRIM(s.rep_final_signed_by), '@', 1)) AS login,
+                   MODE() WITHIN GROUP (ORDER BY {RAD_NAME}) AS rad_name
+            FROM etl_didb_studies s {ALIAS_JOIN}
+            WHERE s.rep_final_signed_by IS NOT NULL
+              AND s.rep_final_timestamp >= CURRENT_DATE - 365
+              {RAD_OK}
+            GROUP BY 1
+        ),
+        unread AS (
+            SELECT s.study_db_uid, s.patient_db_uid, s.accession_number,
+                   s.study_date, s.study_description, s.procedure_code,
+                   s.patient_class, s.patient_location,
+                   s.assign_to_doctor AS raw_assignee,
+                   NULLIF(UPPER(TRIM(SPLIT_PART(s.assign_to_doctor, '@', 1))), '') AS login,
+                   COALESCE(UPPER(m.modality), UPPER(s.study_modality), 'Unknown') AS modality
+            FROM etl_didb_studies s {MOD_JOIN}
+            WHERE s.study_status ILIKE '%unread%'
+              AND s.study_date BETWEEN CAST(:start AS date) AND CAST(:end AS date)
+              AND {NOT_SR}
+              {sec}
+        ),
+        unread_resolved AS (
+            SELECT u.*, COALESCE(pa.canonical_name, ln.rad_name, u.login) AS assignee
+            FROM unread u
+            LEFT JOIN physician_alias_map pa ON pa.dismissed = false AND pa.alias = u.raw_assignee
+            LEFT JOIN login_names ln ON ln.login = u.login
+        )"""
+
+
 def _unread_by_assignee(params, sec):
     """Unread studies of the selected period, grouped by the PACS "assign to radiologist" value.
 
@@ -312,33 +349,11 @@ def _unread_by_assignee(params, sec):
     (ETL_JOBS/etl_didb_studies.py), so a study read later than that keeps "unread" here.
     """
     rows = db.session.execute(text(f"""
-        WITH login_names AS (
-            SELECT UPPER(TRIM(s.rep_final_signed_by)) AS login,
-                   MODE() WITHIN GROUP (ORDER BY {RAD_NAME}) AS rad_name
-            FROM etl_didb_studies s {ALIAS_JOIN}
-            WHERE s.rep_final_signed_by IS NOT NULL
-              AND s.rep_final_timestamp >= CURRENT_DATE - 365
-              {RAD_OK}
-            GROUP BY 1
-        ),
-        unread AS (
-            SELECT s.assign_to_doctor AS raw_assignee,
-                   NULLIF(UPPER(TRIM(SPLIT_PART(s.assign_to_doctor, '@', 1))), '') AS login,
-                   COALESCE(UPPER(m.modality), UPPER(s.study_modality), 'Unknown') AS modality,
-                   s.study_date
-            FROM etl_didb_studies s {MOD_JOIN}
-            WHERE s.study_status ILIKE '%unread%'
-              AND s.study_date BETWEEN CAST(:start AS date) AND CAST(:end AS date)
-              AND {NOT_SR}
-              {sec}
-        )
-        SELECT COALESCE(pa.canonical_name, ln.rad_name, u.login) AS assignee,
-               u.modality,
-               COUNT(*)          AS cnt,
-               MIN(u.study_date) AS oldest
-        FROM unread u
-        LEFT JOIN physician_alias_map pa ON pa.dismissed = false AND pa.alias = u.raw_assignee
-        LEFT JOIN login_names ln ON ln.login = u.login
+        WITH {_unread_cte(sec)}
+        SELECT assignee, modality,
+               COUNT(*)        AS cnt,
+               MIN(study_date) AS oldest
+        FROM unread_resolved
         GROUP BY 1, 2
     """), params).mappings().all()
 
@@ -484,6 +499,55 @@ def cadence_cell():
         "accession": r.accession_number or "—",
         "signed":    r.rep_final_timestamp.strftime("%Y-%m-%d %H:%M"),
         "modality":  r.modality,
+    } for r in rows]})
+
+
+@report_36_bp.route("/report/36/unread-studies")
+@login_required
+def unread_studies():
+    """Studies behind one row of the Unread Backlog by Assigned Radiologist table:
+    accession, MRN, patient, study date, modality, procedure, class/location, days waiting.
+    MRN = the PACS patient ID (else its fallback ID); the name comes from the accession's HL7
+    order, blank when CHN received none.
+    `assignee` is the row's display name; `na=1` asks for the Not assigned row.
+    Same CTE and filters as _unread_by_assignee, so the list length equals the row count."""
+    not_assigned = request.args.get("na") == "1"
+    assignee = (request.args.get("assignee") or "").strip()
+    if not not_assigned and not assignee:
+        return jsonify({"error": "assignee is required"}), 400
+
+    _, _, params, sec = _filters(request.args)
+    who = "r.assignee IS NULL" if not_assigned else "r.assignee = :assignee"
+    rows = db.session.execute(text(f"""
+        WITH {_unread_cte(sec)}
+        SELECT r.accession_number, r.study_date, r.modality, r.procedure_code,
+               r.study_description, r.patient_class, r.patient_location,
+               COALESCE(NULLIF(BTRIM(p.id), ''), NULLIF(BTRIM(p.fallback_id), '')) AS patient_id,
+               ho.patient_name
+        FROM unread_resolved r
+        LEFT JOIN etl_patient_view p ON p.patient_db_uid = r.patient_db_uid
+        -- the PACS copy holds no patient name: the latest HL7 order of the accession has it
+        LEFT JOIN LATERAL (
+            SELECT NULLIF(BTRIM(h.patient_name), '') AS patient_name
+            FROM hl7_orders h
+            WHERE h.accession_number = r.accession_number
+            ORDER BY h.id DESC LIMIT 1
+        ) ho ON TRUE
+        WHERE {who}
+        ORDER BY r.study_date, r.accession_number
+    """), {**params, "assignee": assignee}).fetchall()
+    today = date.today()
+    return jsonify({"rows": [{
+        "accession":   r.accession_number or "—",
+        "mrn":         r.patient_id or "—",
+        "patient":     r.patient_name or "",
+        "study_date":  str(r.study_date) if r.study_date else "",
+        "days":        (today - r.study_date).days if r.study_date else None,
+        "modality":    r.modality,
+        "procedure":   " — ".join(x for x in ((r.procedure_code or "").strip(),
+                                              (r.study_description or "").strip()) if x),
+        "class":       r.patient_class or "",
+        "location":    r.patient_location or "",
     } for r in rows]})
 
 
