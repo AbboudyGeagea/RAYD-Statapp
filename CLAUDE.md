@@ -115,6 +115,7 @@ settings                — key/value store for app config and license
   key TEXT PK, value TEXT
   Notable keys: license (JSON), demo_mode, demo_start, demo_end, demo_user,
                 shift_morning_start/end, shift_afternoon_start/end, shift_night_start/end,
+                report_start_date (every report's default start, ETL Control Room),
                 oru_crit:<keyword> (custom critical NLP terms)
 
 go_live_config          — ETL minimum date; ETL ignores studies before this date

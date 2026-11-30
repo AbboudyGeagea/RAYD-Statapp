@@ -6,7 +6,7 @@ from datetime import date
 from flask import Blueprint, render_template, request, Response
 from flask_login import login_required
 from sqlalchemy import text
-from db import db
+from db import db, get_report_start_date
 
 report_23_bp = Blueprint('report_23', __name__)
 
@@ -21,8 +21,8 @@ def get_report_config(form):
             "o.patient_dbid = p.patient_db_uid", "o.patient_dbid::text = p.patient_db_uid::text"
         )
 
-    gl_query = text("SELECT go_live_date FROM go_live_config LIMIT 1")
-    db_gl = db.session.execute(gl_query).scalar()
+    # every report starts on the report start date (settings, migration 0076)
+    db_gl = get_report_start_date()
 
     default_start = db_gl.strftime('%Y-%m-%d') if db_gl else "2024-01-01"
     default_end = date.today().strftime('%Y-%m-%d')

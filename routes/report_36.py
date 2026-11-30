@@ -32,7 +32,7 @@ from flask import Blueprint, jsonify, render_template, request
 from flask_login import login_required
 from sqlalchemy import text
 
-from db import db, get_etl_cutoff_date
+from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
 from routes.insights_engine import run_rad_insights
 from utils.radiologist_sql import MOD_JOIN, ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE, NOT_SR
@@ -45,7 +45,7 @@ report_36_bp = Blueprint("report_36", __name__)
 
 def _filters(form_data):
     """Date range + sidebar filters → (start, end, params, sql fragment on `s`/`m`)."""
-    go_live = get_etl_cutoff_date()
+    go_live = get_report_start_date()
     start = form_data.get("start_date") or (go_live.strftime("%Y-%m-%d") if go_live else "2024-01-01")
     end = form_data.get("end_date") or date.today().strftime("%Y-%m-%d")
     params = {"start": start, "end": end}
@@ -439,7 +439,7 @@ def get_radiology_data(form_data):
 @login_required
 def report_36():
     run_report = 'start_date' in request.values
-    go_live = get_etl_cutoff_date()
+    go_live = get_report_start_date()
     display_start = go_live.strftime("%Y-%m-%d") if go_live else "2024-01-01"
     display_end   = date.today().strftime("%Y-%m-%d")
     data = None
