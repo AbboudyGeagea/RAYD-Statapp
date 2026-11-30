@@ -551,7 +551,7 @@ const ChartExplanations = {
     'r36-procedures': {
       title: 'Procedure Breakdown',
       purpose: 'The 60 procedures with the most final reports in the period, and who reported them.',
-      valueMeaning: 'Each procedure is shown by its name from the order table (the most common order text for its code); a code with no order text keeps its code. Codes that share one name are counted as one row. Cells = final reports signed by that radiologist; shading is relative to each radiologist’s own busiest procedure. Search filters by name; Show top limits the rows; the CSV and PDF follow your search and limit.',
+      valueMeaning: 'Each procedure is shown as its code followed by its name from the order table (the most common order text for that code); a code with no order text shows the code alone. One row per code. Cells = final reports signed by that radiologist; shading is relative to each radiologist’s own busiest procedure. Search filters by code or name; Show top limits the rows; the CSV (code and description in separate columns) and PDF follow your search and limit.',
       interpretation: 'Shows sub-specialisation: who reads the mammograms, the cardiac CTs, the MSK MRs. A procedure read by only one person is a cover risk when that person is away.'
     },
     'r36-cadence': {

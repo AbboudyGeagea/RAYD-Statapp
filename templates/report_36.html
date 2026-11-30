@@ -314,7 +314,7 @@
                 (function(){
                     const RAD_VOL = {{ data.rad_volume_matrix | tojson }};
                     let _r25Mode = 'mod';
-                    let _r25ProcAllProcs = [], _r25ProcAllRads = [], _r25ProcTotals = {}, _r25ProcLookup = {}, _r25ProcRadMax = {};
+                    let _r25ProcAllProcs = [], _r25ProcAllRads = [], _r25ProcTotals = {}, _r25ProcLookup = {}, _r25ProcRadMax = {}, _r25ProcMeta = {};
 
                     function escH(s) { const d = document.createElement('div'); d.textContent = String(s||''); return d.innerHTML; }
 
@@ -414,7 +414,9 @@
                         const allRads  = [...new Set(procRows.map(r=>r.radiologist))].sort();
                         const allProcs = [...new Set(procRows.map(r=>r.proc))];
                         const procTotals = {}, lookup = {};
+                        _r25ProcMeta = {};
                         procRows.forEach(r => {
+                            _r25ProcMeta[r.proc] = {code: r.code || r.proc, descr: r.descr || ''};
                             procTotals[r.proc] = (procTotals[r.proc]||0) + r.cnt;
                             lookup[r.proc+'|'+r.radiologist] = r.cnt;
                         });
@@ -451,7 +453,7 @@
                                 return `<td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:700;background:${bg};color:${fg};">${cnt||''}</td>`;
                             }).join('');
                             return `<tr style="border-top:1px solid rgba(255,255,255,0.04);">
-                                <td style="padding:5px 8px;font-size:10px;color:#a1a1aa;position:sticky;left:0;background:#18181b;font-weight:600;">${escH(proc)}</td>
+                                <td style="padding:5px 8px;font-size:10px;color:#a1a1aa;position:sticky;left:0;background:#18181b;font-weight:600;"><span style="font-family:monospace;font-weight:900;color:#e4e4e7;">${escH((_r25ProcMeta[proc]||{}).code||proc)}</span>${(_r25ProcMeta[proc]||{}).descr ? ` <span style="color:#71717a;">—</span> ${escH(_r25ProcMeta[proc].descr)}` : ''}</td>
                                 ${cells}
                                 <td style="padding:5px 8px;text-align:right;font-family:monospace;font-weight:900;color:#60a5fa;">${total}</td>
                             </tr>`;
@@ -520,11 +522,12 @@
                         const procs  = _r25ProcAllProcs.filter(p=>!search||p.toLowerCase().includes(search)).slice(0,topN);
                         const q = v => '"' + String(v||'').replace(/"/g,'""') + '"';
                         const lines = [
-                            ['Procedure', ..._r25ProcAllRads, 'Total'].map(q).join(','),
+                            ['Procedure Code', 'Description', ..._r25ProcAllRads, 'Total'].map(q).join(','),
                             ...procs.map(proc =>
-                                [proc, ..._r25ProcAllRads.map(rad => _r25ProcLookup[proc+'|'+rad]||0), _r25ProcTotals[proc]||0].map(q).join(',')
+                                [(_r25ProcMeta[proc]||{}).code||proc, (_r25ProcMeta[proc]||{}).descr||'',
+                                 ..._r25ProcAllRads.map(rad => _r25ProcLookup[proc+'|'+rad]||0), _r25ProcTotals[proc]||0].map(q).join(',')
                             ),
-                            ['TOTAL', ..._r25ProcAllRads.map(rad => _r25ProcAllProcs.reduce((s,p)=>s+(_r25ProcLookup[p+'|'+rad]||0),0)),
+                            ['TOTAL', '', ..._r25ProcAllRads.map(rad => _r25ProcAllProcs.reduce((s,p)=>s+(_r25ProcLookup[p+'|'+rad]||0),0)),
                                 Object.values(_r25ProcTotals).reduce((s,v)=>s+v,0)].map(q).join(','),
                         ];
                         _r25DownloadCsv(lines.join('\n'), `rad_by_procedure_${new Date().toISOString().slice(0,10)}.csv`);

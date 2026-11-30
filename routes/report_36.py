@@ -174,9 +174,9 @@ def _volume_matrix(params, sec):
               {sec} {RAD_OK}
             GROUP BY 1, 2 ORDER BY 1, 3 DESC
         """),
-        # Procedures are shown by their description from the order table (the most
-        # common etl_orders.proc_text for the code); codes with no order text keep
-        # the code. Codes sharing one description count as one row.
+        # Procedures are shown as "CODE — description" (customer, 2026-11-30: both),
+        # the description being the most common etl_orders.proc_text for the code;
+        # codes with no order text show the code alone. One row per code.
         "by_procedure": q(f"""
             WITH proc_desc AS MATERIALIZED (
                 SELECT UPPER(TRIM(proc_id)) AS code,
@@ -188,7 +188,9 @@ def _volume_matrix(params, sec):
             ),
             reported AS (
                 SELECT {RAD_NAME} AS radiologist,
-                       COALESCE(pd.descr, TRIM(s.procedure_code)) AS proc,
+                       UPPER(TRIM(s.procedure_code)) || COALESCE(' — ' || pd.descr, '') AS proc,
+                       UPPER(TRIM(s.procedure_code)) AS code,
+                       pd.descr,
                        s.study_db_uid
                 FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
                 LEFT JOIN proc_desc pd ON pd.code = UPPER(TRIM(s.procedure_code))
@@ -201,10 +203,10 @@ def _volume_matrix(params, sec):
                 SELECT proc FROM reported
                 GROUP BY 1 ORDER BY COUNT(DISTINCT study_db_uid) DESC LIMIT 60
             )
-            SELECT r.radiologist, r.proc, COUNT(DISTINCT r.study_db_uid) AS cnt
+            SELECT r.radiologist, r.proc, r.code, r.descr, COUNT(DISTINCT r.study_db_uid) AS cnt
             FROM reported r
             JOIN top_procs USING (proc)
-            GROUP BY 1, 2 ORDER BY 2, 3 DESC
+            GROUP BY 1, 2, 3, 4 ORDER BY 2, 5 DESC
         """),
         "by_month": q(f"""
             SELECT {RAD_NAME} AS radiologist,
