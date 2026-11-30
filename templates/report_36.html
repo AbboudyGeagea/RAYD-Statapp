@@ -804,7 +804,23 @@
                     const maxTat = Math.max(...heatData.map(d => d[2]));
 
                     const el = document.getElementById('chart-rad-tat-heatmap');
-                    if (!el || !heatData.length) return;
+                    if (!el) return;
+                    if (!heatData.length) {
+                        // No timed study at all: say why instead of leaving an empty box
+                        const TS = {{ data.tat_summary | tojson }};
+                        const span = TS && TS.audit ? `${TS.audit.from} → ${TS.audit.until}` : '';
+                        let why;
+                        if (!TS)                                why = 'TAT could not be computed for this period (query error, see the server log).';
+                        else if (!TS.audit)                     why = 'The PACS audit trail has not been copied yet, so no report can be timed. The copy runs at the end of each data sync (every 5 hours, first one 5 minutes after a restart).';
+                        else if (TS.outside_audit === TS.reports) why = `None of this period’s ${TS.reports} final reports is inside the audit copy yet (it holds ${span}). The copy catches up with each sync.`;
+                        else                                    why = `No report in this period could be timed: ${TS.not_opened} had no radiologist open before the final, ${TS.outside_audit} are outside the audit copy (${span}).`;
+                        el.style.height = 'auto';
+                        el.innerHTML = `<div class="text-center py-10 text-zinc-500">
+                            <i class="bi bi-hourglass-split text-2xl block mb-2 opacity-50"></i>
+                            <p class="text-sm font-black text-zinc-400">No TAT to show yet</p>
+                            <p class="text-xs mt-1 mx-auto" style="max-width:560px;">${why}</p></div>`;
+                        return;
+                    }
                     const c = echarts.init(el, null, {renderer:'canvas'});
                     window._radTatHeatmap = c;
                     c.setOption({
