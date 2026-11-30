@@ -41,6 +41,11 @@ routes/
   bitnet_service.py             — Qwen2.5-7B AI assistant proxy (ChatML format)
   hl7_orders_route.py           — HL7 order analytics
   report_cache.py               — shared cache/dropdown helpers
+  worklists.py                  — Report Composer (ported from LAUMC; replaces Custom Reports)
+  email_server.py               — Administration > Email Server (SMTP / Microsoft 365)
+utils/
+  worklist_catalog.py / worklist_engine.py — composer catalog + compiler; SQL runs as rpt_<db>
+  worklist_email.py             — mail server + composer scheduled emails (every minute)
 ETL_JOBS/
   etl_job.py                    — Oracle → PostgreSQL ETL pipeline
   etl_analytics_refresh.py      — analytics snapshot rollup (runs nightly at 05:30)
@@ -117,6 +122,7 @@ settings                — key/value store for app config and license
   Notable keys: license (JSON), demo_mode, demo_start, demo_end, demo_user,
                 shift_morning_start/end, shift_afternoon_start/end, shift_night_start/end,
                 report_start_date (every report's default start, ETL Control Room),
+                smtp_* (Email Server), worklist_db_role/_password (composer sandbox role),
                 oru_crit:<keyword> (custom critical NLP terms)
 
 go_live_config          — ETL minimum date; ETL ignores studies before this date

@@ -35,7 +35,11 @@ from routes.referring_intel  import referring_intel_bp
 from routes.financial_config    import financial_config_bp
 from routes.financial_dashboard import financial_dashboard_bp
 from routes.groups_route        import groups_bp
-from routes.custom_reports      import custom_reports_bp
+# Report Composer (ported from LAUMC) replaces Custom Reports: same licence key and page
+# permission ('custom_reports'), /reports/custom redirects to it. routes/custom_reports.py is
+# no longer registered.
+from routes.worklists           import worklists_bp
+from routes.email_server        import email_server_bp
 from routes.cd_print_log        import cd_print_bp
 from routes.health_bp           import health_bp
 from routes.resource_monitor    import resource_monitor_bp
@@ -266,6 +270,7 @@ def register_blueprints(app):
     app.register_blueprint(etl_gear_bp)
     app.register_blueprint(financial_config_bp)   # admin config — always on
     app.register_blueprint(groups_bp)
+    app.register_blueprint(email_server_bp)       # Administration > Email Server, admin only
 
     # ── Licensed reports (auto-discovered from report_registry) ─
     licensed_reports = lic.get('reports', [])
@@ -285,7 +290,8 @@ def register_blueprints(app):
         # ── Tier 2: Professional ─────────────────────────────
         'hl7_orders':      (hl7_orders_bp,       {}, [('/hl7/orders',                  'HL7 Orders')]),
         'oru_analytics':   (oru_bp,              {}, [('/oru',                         'Report Intelligence')]),
-        'custom_reports':  (custom_reports_bp,   {}, [('/reports/custom',              'Custom Reports')]),
+        'custom_reports':  (worklists_bp,        {}, [('/report-composer',             'Report Composer'),
+                                                      ('/reports/custom',              'Report Composer')]),
         'cd_print':        (cd_print_bp,         {}, [('/cd-print-log',               'Patient CD Log')]),
         'er_dashboard':    (er_bp,               {}, [('/er',                          'ER Dashboard')]),
         'capacity_ladder': (capacity_ladder_bp,  {}, [('/viewer/capacity-ladder',      'Capacity Ladder')]),
