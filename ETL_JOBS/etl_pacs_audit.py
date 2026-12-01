@@ -20,11 +20,13 @@ and find the login).
 
 Each night reads from the end of the last copy, less a day (a row committed late, a clock
 change), up to now; rows already copied are left as they are. The first night starts at
-settings pacs_audit_since (default 2026-10-01, the first month of Report 37's monthly
-workbook) and copies at most _MAX_DAYS_PER_RUN days, so a long backfill spreads over nights.
-Progress is saved after every day, so a run that dies keeps what it copied. When this file
-copies new kinds (AUDIT_VERSION), the next night starts again at pacs_audit_since, once, so
-the days already copied get them.
+settings pacs_audit_since (default 2026-01-01, operator 2026-12-01; was 2026-10-01) and copies
+at most _MAX_DAYS_PER_RUN days, so a long backfill spreads over nights. Progress is saved
+after every day, so a run that dies keeps what it copied. When this file copies new kinds
+(AUDIT_VERSION), the next night starts again at pacs_audit_since, once, so the days already
+copied get them. When pacs_audit_since moves before the copy's first day, the copy is kept:
+after tonight's new rows, the missing days are read newest first, up to _MAX_DAYS_PER_RUN a
+night, and the copy's first day moves back after each one, so what reports trust never shrinks.
 
 RAYD's PACS account must be able to read AUDITING.AUDIT_LOG (at LAUMC it signs in as SYS).
 Without it the query fails, this step is recorded as failed and the rest of the ETL goes on;
@@ -37,7 +39,7 @@ from sqlalchemy import text
 
 from db import OracleConnector
 
-DEFAULT_SINCE = date(2026, 10, 1)
+DEFAULT_SINCE = date(2026, 1, 1)
 SINCE_KEY = 'pacs_audit_since'
 FROM_KEY = 'pacs_audit_copied_from'
 UNTIL_KEY = 'pacs_audit_copied_until'
@@ -118,16 +120,30 @@ def coverage(conn):
 
 
 def _plan(pg_engine, now):
-    """(start, end, fresh): what tonight reads. Fresh = the copy starts over at `since`."""
+    """(start, end, fresh, back): what tonight reads. Fresh = the copy starts over at `since`.
+    back = (first, last) of the days before the copy still to read, newest first, or None."""
     with pg_engine.connect() as conn:
         since = _as_date(_setting(conn, SINCE_KEY)) or DEFAULT_SINCE
         copied_from, copied_until = _as_date(_setting(conn, FROM_KEY)), _as_ts(_setting(conn, UNTIL_KEY))
         version = _setting(conn, VERSION_KEY)
-    fresh = (copied_from is None or copied_until is None or since < copied_from
-             or str(version) != str(AUDIT_VERSION))
+    fresh = copied_from is None or copied_until is None or str(version) != str(AUDIT_VERSION)
     start = datetime.combine(since, time.min) if fresh else copied_until - _OVERLAP
     end = min(now, start + timedelta(days=_MAX_DAYS_PER_RUN))
-    return start, end, fresh
+    back = None
+    if not fresh and since < copied_from:
+        back_end = datetime.combine(copied_from, time.min)
+        back = (max(datetime.combine(since, time.min), back_end - timedelta(days=_MAX_DAYS_PER_RUN)), back_end)
+    return start, end, fresh, back
+
+
+def _read_day(cursor, since, until):
+    cursor.execute(AUDIT_QUERY, {'since': since.strftime(_FMT), 'until': until.strftime(_FMT)})
+    rows = []
+    while True:
+        batch = cursor.fetchmany(_FETCH_BATCH)
+        if not batch:
+            return rows
+        rows.extend(_row(r) for r in batch if r[3])     # no login: not kept
 
 
 def _row(r):
@@ -152,20 +168,14 @@ def run_pacs_audit_etl(pg_engine, oracle_source, now=None):
     except Exception as e:
         logging.error(f"PACS audit ETL log error: {e}")
 
-    start, end, fresh = _plan(pg_engine, now)
+    start, end, fresh, back = _plan(pg_engine, now)
     ora_conn = OracleConnector.get_connection(oracle_source)
     cursor = ora_conn.cursor()
     try:
         day = start
         while day < end:
             until = min(day + timedelta(days=1), end)
-            cursor.execute(AUDIT_QUERY, {'since': day.strftime(_FMT), 'until': until.strftime(_FMT)})
-            rows = []
-            while True:
-                batch = cursor.fetchmany(_FETCH_BATCH)
-                if not batch:
-                    break
-                rows.extend(_row(r) for r in batch if r[3])     # no login: not kept
+            rows = _read_day(cursor, day, until)
             with pg_engine.begin() as conn:
                 if rows:
                     conn.execute(_INSERT_SQL, rows)
@@ -176,6 +186,17 @@ def run_pacs_audit_etl(pg_engine, oracle_source, now=None):
                 conn.execute(_SET_SQL, {'k': UNTIL_KEY, 'v': until.strftime(_FMT)})
             total += len(rows)
             day = until
+        if back:                                            # the days before the copy, newest first
+            back_start, day_end = back
+            while day_end > back_start:
+                day = max(day_end - timedelta(days=1), back_start)
+                rows = _read_day(cursor, day, day_end)
+                with pg_engine.begin() as conn:
+                    if rows:
+                        conn.execute(_INSERT_SQL, rows)
+                    conn.execute(_SET_SQL, {'k': FROM_KEY, 'v': day.date().isoformat()})
+                total += len(rows)
+                day_end = day
         status = "SUCCESS"
         logging.info(f"PACS audit opens ETL complete: {total:,} rows, {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M}")
     except Exception as e:

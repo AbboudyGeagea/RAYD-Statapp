@@ -101,11 +101,11 @@ def test_the_first_night_copies_from_the_start_day_by_day(engine, monkeypatch):
     assert setting(engine, audit.UNTIL_KEY) == '2026-11-18 05:00:00'
 
 
-def test_with_no_start_set_the_copy_begins_on_1_october(engine, monkeypatch):
+def test_with_no_start_set_the_copy_begins_on_1_january(engine, monkeypatch):
     pacs = FakeOracle()
     run(engine, monkeypatch, pacs)
-    assert pacs.queries[0][1]['since'] == '2026-10-01 00:00:00'
-    assert setting(engine, audit.FROM_KEY) == '2026-10-01'
+    assert pacs.queries[0][1]['since'] == '2026-01-01 00:00:00'
+    assert setting(engine, audit.FROM_KEY) == '2026-01-01'
 
 
 def test_each_query_reads_one_day_through_the_date_index_and_no_patient_data(engine, monkeypatch):
@@ -196,7 +196,7 @@ def test_a_failed_night_keeps_the_days_it_copied(engine, monkeypatch):
     assert status == 'FAILED'
 
 
-def test_moving_the_start_earlier_starts_the_copy_over(engine, monkeypatch):
+def test_moving_the_start_earlier_keeps_the_copy_and_reads_the_days_before_it(engine, monkeypatch):
     setting(engine, audit.SINCE_KEY, '2026-11-16')
     run(engine, monkeypatch, FakeOracle(one_open_per_day))
     setting(engine, audit.SINCE_KEY, '2026-11-14')
@@ -204,9 +204,38 @@ def test_moving_the_start_earlier_starts_the_copy_over(engine, monkeypatch):
 
     run(engine, monkeypatch, pacs, now=NOW + timedelta(hours=1))
 
-    assert pacs.queries[0][1]['since'] == '2026-11-14 00:00:00'
+    days = [(p['since'], p['until']) for _, p in pacs.queries]
+    assert days == [('2026-11-17 05:00:00', '2026-11-18 05:00:00'), ('2026-11-18 05:00:00', '2026-11-18 06:00:00'),
+                    ('2026-11-15 00:00:00', '2026-11-16 00:00:00'), ('2026-11-14 00:00:00', '2026-11-15 00:00:00')]
     assert setting(engine, audit.FROM_KEY) == '2026-11-14'
+    assert setting(engine, audit.UNTIL_KEY) == '2026-11-18 06:00:00'
     assert [r.event_at.day for r in copied(engine)] == [14, 15, 16, 17]
+
+
+def test_an_earlier_start_spreads_over_nights_and_the_copy_never_shrinks(engine, monkeypatch):
+    setting(engine, audit.SINCE_KEY, '2026-10-01')
+    setting(engine, audit.FROM_KEY, '2026-10-01')
+    setting(engine, audit.UNTIL_KEY, '2026-11-18 04:00:00')
+    setting(engine, audit.VERSION_KEY, str(audit.AUDIT_VERSION))
+    setting(engine, audit.SINCE_KEY, '2026-01-01')
+    pacs = FakeOracle(fail_on=4)                                 # 2 new days, then 1 back, then fails
+
+    with pytest.raises(RuntimeError):
+        run(engine, monkeypatch, pacs)
+    assert setting(engine, audit.FROM_KEY) == '2026-09-30'      # the day read before the failure stays
+    assert setting(engine, audit.UNTIL_KEY) == '2026-11-18 05:00:00'
+
+    pacs = FakeOracle()
+    run(engine, monkeypatch, pacs, now=NOW + timedelta(days=1))
+    back = [p['since'] for _, p in pacs.queries if p['since'] < '2026-11-01']
+    assert back[0] == '2026-09-29 00:00:00' and len(back) == 62
+    assert setting(engine, audit.FROM_KEY) == '2026-07-30'
+    for night in range(2, 6):
+        run(engine, monkeypatch, FakeOracle(), now=NOW + timedelta(days=night))
+    assert setting(engine, audit.FROM_KEY) == '2026-01-01'
+    pacs = FakeOracle()
+    run(engine, monkeypatch, pacs, now=NOW + timedelta(days=6))
+    assert [p['since'] for _, p in pacs.queries] == ['2026-11-22 05:00:00', '2026-11-23 05:00:00']
 
 
 def test_coverage_is_what_the_copy_holds(engine, monkeypatch):

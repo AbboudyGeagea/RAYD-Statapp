@@ -1279,7 +1279,9 @@ read; radiologists approve or finalise (check both).
    **Built 2026-11-17** (not deployed): migration 0155 `etl_pacs_audit_opens`; nightly step
    `ETL_JOBS/etl_pacs_audit.py` after the sticky notes (one day per query through
    `AUDIT_EVENT_DATE_INX`, dates as text, never names/IDs/description; first night backfills
-   from `settings.pacs_audit_since`, default 2026-10-01, at most 62 days a night); Report 37
+   from `settings.pacs_audit_since`, default 2026-10-01, at most 62 days a night; **moved to
+   2026-01-01 on 2026-12-01**, migration 0185: the copy is kept and January–September are read
+   newest first, 62 days a night after the new rows, ~5 nights); Report 37
    takes the first open or lock by a resident or radiologist (`utils/pacs_roles`) for every
    study the copy covers, the nightly snapshot for earlier ones. Tests:
    `tests/test_pacs_audit_etl.py`, `tests/test_report_37_audit_open.py`.
