@@ -12,11 +12,18 @@ Datasets are the rpt.* views of migration 0136. A field lives on every dataset
 whose view has its column (same name everywhere, by construction of the views).
 
 Field types and the filters they take:
-    date    none | quick | relative (prev/next N hours/days) | fixed (from–to)
+    date    none | quick | relative (prev/next N hours/days) | fixed (from–to), and days and
+            times: windows of days of the week, each with an optional from → to time that
+            may run through midnight (worklist_engine._windows_sql). Every HL7 time carries
+            its time of day, so no field here needs 'time_known' or 'day_only' (the keys the
+            engine reads for a date that may hold a day only)
     multi   pick values (a picker of the values actually present, or a fixed list)
     text    contains | equals | starts with | does not contain
     yesno   any | yes | no
     range   from / to, numbers
+
+A dataset's 'pinned' fields lead the editor's "add a condition" list as "Most used";
+'default_measure' is what a new report counts.
 """
 
 TABS = [
@@ -36,8 +43,10 @@ DATASETS = {
                 'latest exam event); shift and hour use the start.',
         'count_label': 'Exams',
         'default_date': 'exam_at',
+        'default_measure': 'count',
         'list_default': ['exam_at', 'accession', 'patient_id', 'modality', 'procedure',
                          'device', 'status', 'technician'],
+        'pinned': ['modality', 'device', 'room', 'technician', 'radiologist', 'patient_type', 'status'],
     },
     'orders': {
         'label': 'HIS orders',
@@ -46,8 +55,10 @@ DATASETS = {
                 'order number — including orders the RIS never scheduled.',
         'count_label': 'Orders',
         'default_date': 'ordered_at',
+        'default_measure': 'count',
         'list_default': ['ordered_at', 'placer_order_number', 'patient_id', 'procedure',
                          'modality', 'referring', 'status'],
+        'pinned': ['modality', 'procedure', 'status', 'patient_type', 'patient_location'],
     },
     'reports': {
         'label': 'Reports',
@@ -56,8 +67,10 @@ DATASETS = {
                 'completion.',
         'count_label': 'Reports',
         'default_date': 'report_at',
+        'default_measure': 'count',
         'list_default': ['report_at', 'accession', 'radiologist', 'modality', 'procedure',
                          'signature', 'report_tat_hours'],
+        'pinned': ['modality', 'radiologist', 'signature', 'procedure', 'patient_type'],
     },
     'findings': {
         'label': 'NLP findings',
@@ -66,8 +79,10 @@ DATASETS = {
                 'removed, benign findings left out).',
         'count_label': 'Findings',
         'default_date': 'report_at',
+        'default_measure': 'count',
         'list_default': ['report_at', 'accession', 'finding', 'modality', 'procedure',
                          'radiologist'],
+        'pinned': ['finding', 'modality', 'radiologist', 'procedure'],
     },
 }
 
@@ -142,7 +157,7 @@ FIELDS = [
      'hint': 'Who the Started event names (else the Completed one).'},
     {'id': 'shift', 'label': 'Shift', 'tab': 'exam', 'type': 'multi', 'col': 'shift',
      'datasets': {E}, 'options': 'distinct', 'group': True,
-     'hint': 'From the shift hours (Shift hours button), by the hour the exam started.'},
+     'hint': 'From the shift hours (More → Shift hours), by the hour the exam started.'},
     {'id': 'week_of_month', 'label': 'Week of month', 'tab': 'exam', 'type': 'multi',
      'col': 'week_of_month', 'datasets': {E},
      'options': [(1, '1 (days 1–7)'), (2, '2'), (3, '3'), (4, '4'), (5, '5')], 'group': True},
@@ -534,7 +549,9 @@ def as_json():
                      for k, d in DATASETS.items()},
         'fields': [{'id': f['id'], 'label': f['label'], 'tab': f['tab'], 'type': f['type'],
                     'col': f['col'], 'datasets': sorted(f['datasets']),
-                    'options': opts(f), 'hint': f.get('hint'), 'unit': f.get('unit')}
+                    'options': opts(f), 'hint': f.get('hint'), 'unit': f.get('unit'),
+                    'day_only': sorted(f.get('day_only') or ()),
+                    'time_known': sorted(f.get('time_known') or {})}
                    for f in FIELDS],
         'quick_dates': [{'id': q, 'label': l} for q, l in QUICK_DATES],
         'additive': [k for k, m in MEASURES.items() if m['additive']],

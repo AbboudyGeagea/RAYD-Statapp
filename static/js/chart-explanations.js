@@ -142,6 +142,31 @@ const ChartExplanations = {
       purpose: 'Shows which procedure codes have the highest abnormal finding rates.',
       valueMeaning: 'Count of abnormal findings per procedure and percentage of that procedure type with findings.',
       interpretation: 'Procedure codes with high abnormal rates may indicate specific disease patterns or patient risk factors. Use for resource allocation.'
+    },
+    // ── Report Composer (/report-composer) ──────────────────────────────────────
+    'rc-start': {
+      title: 'Report Composer',
+      purpose: 'Make your own report on the data RAYD receives over HL7, without writing SQL. Pick what to count (exams, HIS orders, reports, findings) or one of the questions under a tile: an answer comes straight away.',
+      valueMeaning: 'Every report counts as the numbered reports do: structured reports (SR) are left out, the modality comes from the device mapping, times are hospital time. Below the tiles: the reports saved, those shared with everyone first, then your own.',
+      interpretation: 'Start from the closest question, then change it: every blue word in the sentence is clicked to change it. Save keeps it; More (…) shares it or copies it.'
+    },
+    'rc-report': {
+      title: 'This report',
+      purpose: 'Its name (click to change it), whether it is saved, and what you can do with it: Save, Download the answer as a file Excel opens, and More (…): save a copy, name, folder and who can open it, earlier versions, shift hours, the SQL it runs, delete.',
+      valueMeaning: '“Only me”: in your saved reports only. “Everyone”: everyone who can open the Report Composer can open it and save a copy; only su, implementation or an administrator can share or change a shared report. Every save is kept as a version.',
+      interpretation: 'All reports (top left) goes back to the start. A shared report you cannot change says “Save a copy”: your copy is yours to change.'
+    },
+    'rc-sentence': {
+      title: 'The sentence',
+      purpose: 'The report, read as one sentence. Click any blue word to change it. Show: what is counted or timed (+ another number puts a second one next to it). For each: what the numbers are broken down by, up to 4 (device, then month …). During: the period, and the days and times (weekdays, weekends, after hours, or your own). Where: the conditions (only CT and MR, only emergency patients …).',
+      valueMeaning: 'Several values in one condition count any of them (CT or MR); several conditions all apply together (CT or MR, and on device CT1). (blank) = the value is missing. A window of days and times keeps what falls inside it: “Sat 13:00 → 07:00 next day” is Saturday 13:00 to Sunday 07:00, the start included, the end not. After hours = Monday to Friday 19:00 → 07:00, and Saturday 13:00 → Monday 07:00. “Using the … date” picks which date the period is on (ordered, scheduled, exam, signed …).',
+      interpretation: 'The × takes a word out. A condition marked “asked” is asked for each time the report is opened or run again, its saved value first. Without a period the report reads all the data, which is slow.'
+    },
+    'rc-result': {
+      title: 'The answer',
+      purpose: 'The sentence above, answered from the data RAYD holds (every HL7 order, exam step and report received, as screened by BRAYN), updated each time the sentence changes. Show it as a table, bars, stacked bars, a line, a pie, a heatmap, or the list itself (one line per exam, order …).',
+      valueMeaning: 'A count counts the kind of data chosen: an exam is one accession, an order one HIS order. Turnarounds and waits are in the unit their name says (minutes or hours). The table adds a subtotal and a Total where the number adds up (counts; not medians or averages). Bars and lines colour by the last “for each”; a heatmap puts it across the top. The page shows the first 2,000 lines; Download holds up to 100,000.',
+      interpretation: 'Click a column title to sort; click any number, bar, slice or cell to list the exams or orders behind it. Messages arrive as they happen, so today is up to date as far as the RIS and PACS have sent it.'
     }
   },
 
@@ -189,6 +214,25 @@ const ChartExplanations = {
     });
   }
 };
+
+// An icon marked data-explain="<key>" opens its explanation (the Report Composer's icons).
+// Capture phase, so an icon inside a clickable header opens its explanation without also
+// triggering the header.
+document.addEventListener('click', function (e) {
+  const icon = e.target.closest && e.target.closest('[data-explain]');
+  if (!icon) return;
+  e.preventDefault();
+  e.stopPropagation();
+  ChartExplanations.show(icon.dataset.explain);
+}, true);
+
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const icon = e.target.closest && e.target.closest('[data-explain]');
+  if (!icon) return;
+  e.preventDefault();
+  ChartExplanations.show(icon.dataset.explain);
+});
 
 // Add global styles for SweetAlert2 if not already present
 function initChartExplanationStyles() {

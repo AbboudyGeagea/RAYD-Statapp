@@ -4,9 +4,18 @@ routes/worklists.py — Report Composer (RAYD V2.0), replacing Custom Reports.
 What people read says Report Composer and "report". The code keeps the word worklist
 (tables, modules, API paths): renaming those would change nothing anyone sees.
 
-    /report-composer           the editor (saved tree · definition · SQL & results)
+    /report-composer           the editor, written as a sentence (rebuilt 2026-12-01 on the
+                               editor LAUMC made of this one, on HL7's own rpt views: no
+                               Oracle, no RIS database; the RIS's side is what its HL7
+                               messages carry): a start screen (one tile per kind of data,
+                               the saved reports), then the report as "Show [number of
+                               exams] for each [room] during [last month, after hours]
+                               where [...]", each word clicked to change it, the answer
+                               below, any number opened to the rows behind it; the SQL
+                               opens from More, in a drawer.
+                               Page script: static/js/report_composer.js
     /worklists/api/...         catalog, list, load, save, delete, versions,
-                               compile, run, csv, options, shifts
+                               compile, run, drill, csv, options, sql-reference, shifts
     /worklists, /reports/custom[/...]   earlier addresses, now redirects here
 
 ACCESS
@@ -112,7 +121,19 @@ def api_catalog():
     out = cat.as_json()
     out['me'] = {'id': current_user.id, 'role': current_user.role,
                  'can_write_sql': _can_write_sql(),
-                 'can_edit_shared': current_user.role in EDITOR_ROLES}
+                 'can_edit_shared': current_user.role in EDITOR_ROLES,
+                 'can_edit_shifts': current_user.role in EDITOR_ROLES}
+    # "Fixed dates" starts on the first day the reports hold (there is no go-live date
+    # on this branch: get_etl_cutoff_date() is the earliest projected study).
+    try:
+        from db import get_etl_cutoff_date
+        start = get_etl_cutoff_date()
+        out['report_start_date'] = start.isoformat()[:10] if start else None
+    except Exception:
+        db.session.rollback()
+        out['report_start_date'] = None
+    # A dropdown holding this many values may have more: what is typed asks the server.
+    out['options_cap'] = engine.OPTIONS_CAP
     return jsonify(out)
 
 
@@ -121,8 +142,8 @@ def api_catalog():
 def api_list():
     _require_access()
     rows = db.session.execute(text("""
-        SELECT w.id, w.name, w.folder, w.visibility, w.dataset, w.version, w.owner_id,
-               w.updated_at, u.username AS owner_name
+        SELECT w.id, w.name, w.description, w.folder, w.visibility, w.dataset, w.version,
+               w.owner_id, w.updated_at, u.username AS owner_name
           FROM worklists w
           LEFT JOIN users u ON u.id = w.owner_id
          WHERE w.visibility = 'shared' OR w.owner_id = :me OR :su
@@ -284,9 +305,31 @@ def api_run():
         return _error(e)
     res.update({'kind': 'list' if hand else compiled['kind'],
                 'dims': [] if hand else compiled['dims'],
+                'row_dims': [] if hand else compiled['rows'],
+                'col_dim': None if hand else compiled['col'],
                 'measures': [] if hand else compiled['measures'],
                 'column_labels': None if hand else compiled['columns'],
                 'hand_sql': bool(hand), 'cap': engine.ROW_CAP})
+    return jsonify(res)
+
+
+@worklists_bp.route('/worklists/api/drill', methods=['POST'])
+@login_required
+def api_drill():
+    """The rows behind one cell of a table or chart: the same criteria plus the cell's
+    groupings, listed with the report's list columns."""
+    _require_access()
+    b = _body()
+    defn, cell = b.get('definition'), b.get('cell')
+    if _hand_sql(defn):
+        return _error('a report written in SQL has no cells to open')
+    try:
+        compiled = engine.compile_definition(defn, drill=cell if cell is not None else {})
+        res = engine.run(compiled=compiled)
+    except WorklistError as e:
+        return _error(e)
+    res.update({'kind': 'list', 'dims': [], 'measures': [], 'column_labels': compiled['columns'],
+                'hand_sql': False, 'cap': engine.ROW_CAP})
     return jsonify(res)
 
 
@@ -306,12 +349,17 @@ def api_csv():
         res = engine.run(compiled=compiled, hand_sql=hand, cap=engine.CSV_CAP)
     except WorklistError as e:
         return _error(e)
+    # the names people read, as on the page: groupings and measures, or the list's columns
+    headers = res['columns']
+    if compiled and compiled['kind'] == 'list':
+        headers = [c['label'] for c in compiled['columns']]
+    elif compiled:
+        headers = [d['label'] for d in compiled['dims']] + [m['label'] for m in compiled['measures']]
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(res['columns'])
+    w.writerow(headers)
     w.writerows(res['rows'])
-    name = ''.join(ch if ch.isalnum() or ch in '-_ ' else '_'
-                   for ch in (b.get('name') or 'report')).strip() or 'report'
+    name = engine.file_name(b.get('name'))
     return Response('﻿' + buf.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': f'attachment; filename="{name}.csv"',
                              'X-Truncated': '1' if res['truncated'] else '0'})
@@ -397,7 +445,8 @@ def api_sql_reference():
 def api_options():
     _require_access()
     try:
-        return jsonify(engine.options(request.args.get('dataset'), request.args.get('field')))
+        return jsonify(engine.options(request.args.get('dataset'), request.args.get('field'),
+                                      q=request.args.get('q')))
     except WorklistError as e:
         return _error(e)
 

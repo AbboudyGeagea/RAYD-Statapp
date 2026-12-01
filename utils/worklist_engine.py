@@ -5,7 +5,7 @@ Report Composer: definition → SQL → rows.
 
     definition (JSON) ──compile()──▶ SQL + bound parameters ──run()──▶ rows
                                                     │
-                       hand-written SQL (IT users) ─┘   on the rpt_<db> role only
+                        hand-written SQL (admins) ──┘   on the rpt_<db> role only
 
 THE COMPILER TRUSTS NOTHING IN THE DEFINITION BUT ITS SHAPE. Every identifier —
 dataset, column, grouping, measure — is looked up in utils/worklist_catalog and
@@ -21,7 +21,6 @@ wrapped in an outer LIMIT so a runaway query cannot fill the app's memory either
 Quick dates are resolved here, at run time, on the hospital clock — "last month" in
 a saved worklist means last month on the day it runs.
 """
-import calendar
 import json
 import logging
 import re
@@ -40,6 +39,7 @@ ROW_CAP = 2000            # rows a Run shows
 CSV_CAP = 100_000         # rows an export may hold
 STATEMENT_TIMEOUT_MS = 20_000
 OPTIONS_CAP = 300
+OPTIONS_DAYS = 365        # a picker offers the values of the last year (and the month ahead)
 
 
 class WorklistError(ValueError):
@@ -156,16 +156,91 @@ def _dimension(ds, dim_id):
     return f"COALESCE({_col(f['col'])}::text, '{_BLANK}')", offered[dim_id]
 
 
-def _criterion(f, c, params, now):
+_TIME = re.compile(r'([01]\d|2[0-3]):[0-5]\d')
+MAX_WINDOWS = 10
+_DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+
+def _windows_sql(ds, f, windows, params):
+    """
+    The days and times of a date criterion (operator, 2026-11-20: "specific day of the
+    week" and "from time → to time", for the customer's after-hours report: Monday to
+    Friday 19:00 → 07:00, Saturday 13:00 → Sunday 07:00, Sunday 07:00 → Monday 07:00).
+
+    windows: [{'days': [1..7] (ISO, 1 = Monday), 'from': 'HH:MM' or '', 'to': 'HH:MM' or ''}]
+    A row matches when its time falls in ANY window. A window with no times is the whole of
+    each day named. With times, it starts on a day named at 'from' (included) and ends at
+    'to' (left out); when 'to' is not later than 'from' it ends the next day, so
+    {Sat, 13:00, 07:00} is Saturday 13:00 to Sunday 07:00 and {Sun, 07:00, 07:00} is the 24
+    hours from Sunday 07:00. A missing 'from' is 00:00, a missing 'to' is midnight.
+
+    A field whose time of day is not always known names, per dataset, a column that is NULL
+    then (catalog 'time_known': a study PACS sent without a time sits at 00:00 in study_at):
+    a window with times leaves such a row out instead of counting it at midnight. A field
+    that holds a day only (catalog 'day_only') takes days, not times.
+    """
+    if windows in (None, []):
+        return None
+    if not isinstance(windows, list) or len(windows) > MAX_WINDOWS:
+        raise WorklistError(f'{f["label"]}: at most {MAX_WINDOWS} time windows')
+    col, pid = _col(f['col']), f['id']
+    known = (f.get('time_known') or {}).get(ds)
+    dow = f'CAST(extract(isodow FROM {col}) AS int)'
+    tod = f'CAST({col} AS time)'
+    parts = []
+    for i, w in enumerate(windows):
+        if not isinstance(w, dict):
+            raise WorklistError(f'{f["label"]}: a time window is an object')
+        days = w.get('days')
+        if (not isinstance(days, list) or not days
+                or any(isinstance(d, bool) or not isinstance(d, int) or not 1 <= d <= 7 for d in days)):
+            raise WorklistError(f'{f["label"]}: pick at least one day for each time window')
+        start, end = (str(w.get(k) or '').strip() for k in ('from', 'to'))
+        for v in (start, end):
+            if v and not _TIME.fullmatch(v):
+                raise WorklistError(f'{f["label"]}: {v!r} is not a time (HH:MM)')
+        k = f'{pid}_w{i}'
+        params[f'{k}_days'] = sorted(set(days))
+        if not start and not end:
+            parts.append(f'{dow} = ANY(:{k}_days)')
+            continue
+        if ds in (f.get('day_only') or ()):
+            raise WorklistError(f'{f["label"]} holds a day, not a time: a window can name days only')
+        params[f'{k}_from'], params[f'{k}_to'] = start or '00:00', end or '00:00'
+        is_known = f'{_col(known)} IS NOT NULL AND ' if known else ''
+        after = f'{tod} >= CAST(:{k}_from AS time)'
+        before = f'{tod} < CAST(:{k}_to AS time)'
+        if (start or '00:00') < (end or '00:00'):
+            parts.append(f'({is_known}{dow} = ANY(:{k}_days) AND {after} AND {before})')
+        else:
+            # Through midnight: from 'from' on a day named, until 'to' the next morning.
+            prev = f"CAST(extract(isodow FROM {col} - INTERVAL '1 day') AS int)"
+            parts.append(f'({is_known}(({dow} = ANY(:{k}_days) AND {after}) '
+                         f'OR ({prev} = ANY(:{k}_days) AND {before})))')
+    return '(' + ' OR '.join(parts) + ')'
+
+
+def _criterion(ds, f, c, params, now):
     """SQL for one criterion (or None when it filters nothing), filling params."""
     col, pid = _col(f['col']), f['id']
     t = f['type']
     if t == 'date':
+        parts = []
         bounds = date_bounds(c, now)
-        if not bounds:
-            return None
-        params[f'{pid}_from'], params[f'{pid}_to'] = bounds
-        return f'{col} >= :{pid}_from AND {col} < :{pid}_to'
+        if bounds:
+            params[f'{pid}_from'], params[f'{pid}_to'] = bounds
+            sql = f'{col} >= :{pid}_from AND {col} < :{pid}_to'
+            day = (f.get('date_col') or {}).get(ds)
+            if day:
+                # The same rows, through the indexed date column: the time of day can never
+                # move a study to another day, so this bound only lets the planner use it.
+                sql = (f'{_col(day)} >= CAST(:{pid}_from AS date) '
+                       f'AND {_col(day)} <= CAST(:{pid}_to AS date) AND {sql}')
+            parts.append(sql)
+        windows = _windows_sql(ds, f, c.get('windows'), params)
+        if windows:
+            parts.append(windows)
+        return ' AND '.join(parts) or None
     if t == 'multi':
         values = [v for v in (c.get('values') or []) if v is not None]
         if not values:
@@ -227,10 +302,36 @@ def _criterion(f, c, params, now):
     raise WorklistError(f'unknown field type {t!r}')
 
 
-def compile_definition(defn, now=None):
+MAX_ROW_DIMS = 4
+CHART_TYPES = ('bar', 'stacked', 'line', 'pie', 'heatmap')
+
+
+def _row_dims(out):
+    """output.rows: a list of groupings (the pivot builder, 2026-11-21), or one as a string (saved
+    before it)."""
+    rows = out.get('rows')
+    if rows in (None, ''):
+        return []
+    if isinstance(rows, str):
+        return [rows]
+    if not isinstance(rows, list) or not all(isinstance(r, str) and r for r in rows):
+        raise WorklistError('rows must be a list of groupings')
+    if len(rows) > MAX_ROW_DIMS:
+        raise WorklistError(f'at most {MAX_ROW_DIMS} groupings in rows')
+    if len(set(rows)) != len(rows):
+        raise WorklistError('a grouping is in rows twice')
+    return rows
+
+
+def compile_definition(defn, now=None, drill=None):
     """
-    Returns {'sql', 'params', 'kind', 'dims', 'measures', 'columns'}.
+    Returns {'sql', 'params', 'kind', 'dims', 'rows', 'col', 'measures', 'columns'}: dims is
+    every grouping in order (rows, then the column split), rows and col say which is which.
     Raises WorklistError for anything the catalog does not offer.
+
+    drill: {grouping id: value as the result shows it} — the rows behind one cell of a table
+    or chart (the pivot builder's drill-down): the same criteria, plus each grouping's own
+    expression equal to the cell's value, listed with the report's list columns.
     """
     if not isinstance(defn, dict):
         raise WorklistError('a report definition is an object')
@@ -246,12 +347,20 @@ def compile_definition(defn, now=None):
         f = cat.FIELD.get(fid)
         if not f or ds not in f['datasets']:
             raise WorklistError(f'{fid!r} is not a field of {cat.DATASETS[ds]["label"]}')
-        sql = _criterion(f, c or {}, params, now)
+        sql = _criterion(ds, f, c or {}, params, now)
         if sql:
             where.append(sql)
 
     out = defn.get('output') or {}
     kind = out.get('kind') or 'list'
+    if drill is not None:
+        if not isinstance(drill, dict) or len(drill) > MAX_ROW_DIMS + 1:
+            raise WorklistError('a drill-down names the groupings of one cell')
+        for i, (dim_id, value) in enumerate(drill.items()):
+            expr, _ = _dimension(ds, dim_id)
+            params[f'drill_{i}'] = str(value)
+            where.append(f'{expr} = :drill_{i}')
+        kind = 'list'
     view = cat.DATASETS[ds]['view']
     where_sql = ('\nWHERE ' + '\n  AND '.join(where)) if where else ''
     columns_offered = dict(cat.COLUMNS[ds])
@@ -270,25 +379,34 @@ def compile_definition(defn, now=None):
         sql = (f'SELECT {", ".join(_col(c) + " AS " + chr(34) + c + chr(34) for c in cols)}'
                f'\nFROM {view} d{where_sql}'
                f'\nORDER BY {_col(sort)} {direction} NULLS LAST')
-        return {'sql': sql, 'params': params, 'kind': kind, 'dims': [], 'measures': [],
-                'columns': [{'id': c, 'label': columns_offered[c]} for c in cols]}
+        return {'sql': sql, 'params': params, 'kind': kind, 'dims': [], 'rows': [], 'col': None,
+                'measures': [], 'columns': [{'id': c, 'label': columns_offered[c]} for c in cols]}
 
     if kind not in ('table', 'chart'):
         raise WorklistError(f'unknown output {kind!r}')
-    dims = [d for d in (out.get('rows'), out.get('cols')) if d]
-    measures = out.get('measures') or ['count']
+    if kind == 'chart' and (out.get('chart') or 'bar') not in CHART_TYPES:
+        raise WorklistError(f'unknown chart {out.get("chart")!r}')
+    rows = _row_dims(out)
+    col = out.get('cols') or None
+    if col is not None and not isinstance(col, str):
+        raise WorklistError('the column split is one grouping')
+    if col in rows:
+        raise WorklistError('a grouping cannot be in rows and columns at once')
+    dims = rows + ([col] if col else [])
+    measures = out.get('measures') or [cat.DATASETS[ds]['default_measure']]
     if not isinstance(measures, list):
         raise WorklistError('measures must be a list')
     offered_m = dict(cat.measures_for(ds))
     for m in measures:
         if m not in offered_m:
             raise WorklistError(f'{m!r} is not a measure of {cat.DATASETS[ds]["label"]}')
-    if len(dims) == 2:
+    if col:
         measures = measures[:1]     # a split by columns shows one measure across them
     sel, dim_meta = [], []
     for i, dim_id in enumerate(dims):
         expr, label = _dimension(ds, dim_id)
-        sel.append(f'{expr} AS "{("row", "col")[i]}"')
+        alias = 'col' if col and i == len(dims) - 1 else ('row' if i == 0 else f'row{i + 1}')
+        sel.append(f'{expr} AS "{alias}"')
         dim_meta.append({'id': dim_id, 'label': label})
     sel += [f'{cat.MEASURES[m]["sql"]} AS "{m}"' for m in measures]
     sql = f'SELECT {", ".join(sel)}\nFROM {view} d{where_sql}'
@@ -296,6 +414,7 @@ def compile_definition(defn, now=None):
         idx = ', '.join(str(i + 1) for i in range(len(dims)))
         sql += f'\nGROUP BY {idx}\nORDER BY {idx}'
     return {'sql': sql, 'params': params, 'kind': kind, 'dims': dim_meta,
+            'rows': dim_meta[:len(rows)], 'col': dim_meta[-1] if col else None,
             'measures': [{'id': m, 'label': offered_m[m],
                           'additive': cat.MEASURES[m]['additive']} for m in measures],
             'columns': None}
@@ -348,6 +467,8 @@ def _credentials():
 
 
 def _report_engine():
+    """The read-only reporting role's engine on the app's database (its own login, migration
+    0136), on the hospital clock like every other session (db.pg_connect_options)."""
     role, password = _credentials()
     key = (str(db.engine.url), role, password)
     if _engine['key'] != key:
@@ -393,6 +514,16 @@ def check_hand_sql(sql):
     return sql
 
 
+def view_names():
+    return ', '.join(d['view'] for d in cat.DATASETS.values())
+
+
+def file_name(name):
+    """A report's name as a safe file name, without its extension."""
+    return ''.join(ch if ch.isalnum() or ch in '-_ ' else '_'
+                   for ch in (name or 'report')).strip() or 'report'
+
+
 def run(compiled=None, hand_sql=None, cap=ROW_CAP):
     """
     Execute generated (compiled) or hand-written SQL in the sandbox.
@@ -426,8 +557,7 @@ def run(compiled=None, hand_sql=None, cap=ROW_CAP):
         if 'statement timeout' in msg:
             msg = f'the query ran longer than {STATEMENT_TIMEOUT_MS // 1000} s and was stopped'
         elif 'permission denied' in msg:
-            msg += (' — reports can read the rpt views only ('
-                    + ', '.join(d['view'] for d in cat.DATASETS.values()) + ')')
+            msg += f' — reports can read the rpt views only ({view_names()})'
         logger.info("worklist query refused or failed: %s", msg)
         raise WorklistError(msg)
     truncated = len(rows) > cap
@@ -437,17 +567,39 @@ def run(compiled=None, hand_sql=None, cap=ROW_CAP):
             'elapsed_ms': round((time.monotonic() - started) * 1000)}
 
 
-def options(dataset, field_id, limit=OPTIONS_CAP):
-    """The values a 'distinct' picker offers, from the data itself."""
+def options(dataset, field_id, limit=OPTIONS_CAP, now=None, q=None):
+    """
+    The values a 'distinct' picker offers, from the data itself: those of the last
+    OPTIONS_DAYS by the dataset's default date, and of the month ahead (appointments).
+    Bounded because a view of every exam, each with its lookups, grows without end
+    and a picker must open inside the statement timeout; a year is what people pick from.
+
+    Each value comes with n, its rows in that same year, most frequent first (the
+    dropdown shows "CT · 41,203"): the same rows the DISTINCT read, counted. A field
+    with more values than the cap offers its most frequent ones; q (what was typed in
+    the dropdown) finds the others, as a case-blind "contains". A fixed list keeps its
+    own order and has no count.
+    """
     f = cat.FIELD.get(field_id)
     if dataset not in cat.DATASETS or not f or dataset not in f['datasets']:
         raise WorklistError('unknown field')
     if isinstance(f.get('options'), list):
         return [{'value': v, 'label': l} for v, l in f['options']]
-    compiled = {'sql': f'SELECT DISTINCT {_col(f["col"])} AS v FROM {cat.DATASETS[dataset]["view"]} d '
-                       f'WHERE {_col(f["col"])} IS NOT NULL ORDER BY 1', 'params': {}}
+    col = _col(f['col'])
+    params, where = {}, [f'{col} IS NOT NULL']
+    day = cat.FIELD[cat.DATASETS[dataset]['default_date']]
+    today = (now or datetime.now()).date()
+    where.append(_criterion(dataset, day, {'mode': 'fixed',
+                                           'from': str(today - timedelta(OPTIONS_DAYS)),
+                                           'to': str(today + timedelta(31))}, params, now))
+    q = str(q or '').strip()[:100]
+    if q:
+        params['q'] = '%' + _like_escape(q) + '%'
+        where.append(f"{col}::text ILIKE :q ESCAPE '\\'")
+    compiled = {'sql': f'SELECT {col} AS v, COUNT(*) AS n FROM {cat.DATASETS[dataset]["view"]} d '
+                       f'WHERE {" AND ".join(where)} GROUP BY 1 ORDER BY 2 DESC, 1', 'params': params}
     res = run(compiled, cap=limit)
-    return [{'value': r[0], 'label': str(r[0])} for r in res['rows']]
+    return [{'value': r[0], 'label': str(r[0]), 'n': r[1]} for r in res['rows']]
 
 
 def validate_for_save(defn):

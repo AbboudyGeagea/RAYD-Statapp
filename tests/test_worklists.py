@@ -283,12 +283,12 @@ def test_findings_view_is_readable_in_the_sandbox(app, one_study):
 
 
 def test_hidden_editor_parts_stay_hidden():
-    """The editor's CSS gives .seg and .sql-edit a display; [hidden] must still win, or
+    """The editor's CSS gives .rc-seg and .sql-edit a display; [hidden] must still win, or
     the SQL editor shows in generated mode and non-SQL users see the SQL switch."""
     import os
     page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                              'templates', 'worklists.html'), encoding='utf-8').read()
-    assert re.search(r'\.wl \[hidden\] \{ display: none !important; \}', page)
+    assert re.search(r'^\s*\[hidden\] \{ display: none !important; \}', page, re.M)
 
 
 # ── criteria do what they say ─────────────────────────────────────────────────
@@ -694,7 +694,13 @@ def test_csv_export(client, two):
     assert r.status_code == 200 and r.mimetype == 'text/csv'
     assert 'My list.csv' in r.headers['Content-Disposition']
     rows = list(csv.reader(io.StringIO(r.data.decode('utf-8-sig'))))
-    assert rows[0] == ['accession', 'exam_at'] and len(rows) == 3
+    # the names people read, as on the page
+    assert rows[0] == ['Accession', 'Exam date'] and len(rows) == 3
+    grouped = {'dataset': 'exams', 'criteria': {},
+               'output': {'kind': 'table', 'rows': ['modality'], 'measures': ['count']}}
+    r = h(client, 'post', '/worklists/api/csv', json={'definition': grouped, 'name': 'a/b'})
+    head = list(csv.reader(io.StringIO(r.data.decode('utf-8-sig'))))[0]
+    assert head == ['Modality', 'Exams'] and 'a_b.csv' in r.headers['Content-Disposition']
 
 
 def test_options_endpoint(client, two):
@@ -749,21 +755,309 @@ def test_a_hundred_studies_aggregate_quickly(app, pipe):
     assert rows == [{'row': 'CT', 'count': 100}] and time.time() - t0 < 3
 
 
-# ── the page: Save at the bottom, a new worklist empty (operator, 2026-10-25) ──
+# ── the page: a start screen, then the report as a sentence (rebuilt 2026-12-01) ──
 
-def test_page_has_save_in_the_bottom_bar_only(client):
-    body = h(client, 'get', '/report-composer').data.decode('utf-8')
-    bar = body.split('id="actionbar"', 1)[1].split('</div>', 1)[0]
-    assert 'id="btn-save"' in bar and 'id="btn-run2"' in bar
-    assert body.count('id="btn-save"') == 1
-    assert 'position: sticky; bottom: 0' in body
+def _page_files():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(root, 'templates', 'worklists.html'), encoding='utf-8').read()
+    js = open(os.path.join(root, 'static', 'js', 'report_composer.js'), encoding='utf-8').read()
+    return src, js
 
 
-def test_page_marks_the_required_fields(client):
-    body = h(client, 'get', '/report-composer').data.decode('utf-8')
-    for wrapper in ('id="fw-name"', 'id="fw-ds"'):
-        assert wrapper in body
-    assert body.count('class="req-tag">Required') >= 2
+def test_page_is_a_sentence_with_a_start_screen(client):
+    html = h(client, 'get', '/report-composer').get_data(as_text=True)
+    assert 'What do you want to know?' in html and 'id="rc-tiles"' in html and 'id="rc-saved"' in html
+    for slot in ('what', 'by', 'when', 'where'):
+        assert f'id="s-{slot}"' in html, slot
+    for word in ('>Show<', '>for each<', '>during<', '>where<'):
+        assert word in html, word
+    assert 'id="rc-views"' in html and 'id="results"' in html and 'select2' in html
+    assert html.index('id="rc-sentence"') < html.index('id="rc-result-card"')
+    assert re.search(r'<div id="sql-drawer" hidden>', html) and 'id="sql-view"' in html
+    assert html.count('id="btn-save"') == 1 and 'id="btn-more"' in html
+    assert 'js/report_composer.js" defer></script>' in html
+    for key in ('rc-start', 'rc-report', 'rc-sentence', 'rc-result'):
+        assert f'data-explain="{key}"' in html, key
+
+
+def test_page_has_no_email_and_no_external_database():
+    """The HL7 branch has no mail server and no RIS database: nothing on the page may
+    reach for either (the editor came by way of LAUMC, which has both)."""
+    src, js = _page_files()
+    for text_ in (src, js):
+        for gone in ('/worklists/api/schedules', 'email_server', 'mailUrl', 'can_schedule',
+                     'Scheduled emails', 'rpt.studies', 'rpt.series', 'rpt.storage', 'rpt.crn'):
+            assert gone not in text_, gone
+
+
+def test_page_script_names_only_what_the_catalog_has():
+    """Every dataset, grouping and measure the script's start tiles and words name exists in
+    this branch's catalog, and every dataset has its tile."""
+    import json
+    _, js = _page_files()
+    order = json.loads(re.search(r"const DS_ORDER = (\[.*?\]);", js).group(1).replace("'", '"'))
+    assert sorted(order) == sorted(cat.DATASETS)
+    starts = js.split('const STARTS = {', 1)[1].split('\n};', 1)[0]
+    for ds, block in re.findall(r"\n  (\w+): (\[.*?\]\]),?(?=\n  \w+:|\Z)", starts + '\n', re.S):
+        assert ds in cat.DATASETS, ds
+        dims = {d for d, _ in cat.dimensions_for(ds)}
+        measures = {m for m, _ in cat.measures_for(ds)}
+        for rows in re.findall(r"rows: \[([^\]]*)\]", block):
+            for d in re.findall(r"'([\w:]+)'", rows):
+                assert d in dims, (ds, d)
+        for col in re.findall(r"cols: '([\w:]+)'", block):
+            assert col in dims, (ds, col)
+        for ms in re.findall(r"measures: \[([^\]]*)\]", block):
+            for m in re.findall(r"'(\w+)'", ms):
+                assert m in measures, (ds, m)
+    phrase = js.split('const PHRASE = {', 1)[1].split('\n};', 1)[0]
+    for m in re.findall(r"\b(\w+):", phrase):
+        assert m in cat.MEASURES, m
+    for ds in cat.DATASETS:
+        assert re.search(rf"\n  {ds}: +\{{icon: 'bi-", js), ds
+
+
+def test_page_template_parses_and_its_script_is_valid_js():
+    import jinja2
+    import shutil
+    import subprocess
+    src, js = _page_files()
+    jinja2.Environment().parse(src)
+    for text_ in (src, js):
+        assert not re.search(r'\b(alert|confirm|prompt)\(', text_.replace('window.confirm(', '')), \
+            'use SweetAlert2 (askYesNo / toast), not the browser dialogs'
+    page_ids = set(re.findall(r'\bid="([^"{}]+)"', src))
+    made_by_script = set(re.findall(r'\bid="([^"$]+)"', js))
+    wanted = set(re.findall(r"\$\('([a-z0-9-]+)'\)", js))
+    assert wanted - page_ids - made_by_script == set()
+    if not shutil.which('node'):
+        pytest.skip('node not installed')
+    import tempfile, os
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8') as f:
+        f.write(js)
+    try:
+        assert subprocess.run(['node', '--check', f.name], capture_output=True).returncode == 0
+    finally:
+        os.unlink(f.name)
+
+
+def test_page_script_offers_after_hours_the_engine_accepts(app):
+    import json
+    _, js = _page_files()
+    m = re.search(r"id: 'after_hours'.*?wins: (\[.*?\])\}", js, re.S)
+    wins = json.loads(re.sub(r'\b(days|from|to):', r'"\1":', m.group(1)).replace("'", '"'))
+    assert wins == [{'days': [1, 2, 3, 4, 5], 'from': '19:00', 'to': '07:00'},
+                    {'days': [6], 'from': '13:00', 'to': '07:00'},
+                    {'days': [7], 'from': '07:00', 'to': '07:00'}]
+    with app.app_context():
+        sql = eng.compile_definition({'dataset': 'exams', 'criteria': {
+            'exam_at': {'mode': 'quick', 'quick': 'last_month', 'windows': wins}}})['sql']
+    assert 'isodow' in sql
+
+
+def test_explanations_cover_the_page():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    js = open(os.path.join(root, 'static', 'js', 'chart-explanations.js'), encoding='utf-8').read()
+    for key in ('rc-start', 'rc-report', 'rc-sentence', 'rc-result'):
+        assert f"'{key}': {{" in js, key
+    assert "closest('[data-explain]')" in js
+
+
+def test_catalog_carries_what_the_page_reads(client):
+    r = h(client, 'get', '/worklists/api/catalog').get_json()
+    assert r['options_cap'] == eng.OPTIONS_CAP and 'report_start_date' in r
+    assert r['me']['can_edit_shifts'] is True
+    for k_, d in r['datasets'].items():
+        assert d['default_measure'] in {m['id'] for m in d['measures']}, k_
+        fields = {f['id'] for f in r['fields'] if k_ in f['datasets']}
+        assert set(d['pinned']) <= fields, k_
+    assert all('day_only' in f and 'time_known' in f for f in r['fields'])
+    plain = h(client, 'get', '/worklists/api/catalog', role='user', uid=OTHER)
+    assert plain.status_code in (200, 403)
+    if plain.status_code == 200:
+        assert plain.get_json()['me']['can_edit_shifts'] is False
+
+
+# ── days and times (after hours), several groupings, drill-down ───────────────
+
+AFTER_HOURS = [{'days': [1, 2, 3, 4, 5], 'from': '19:00', 'to': '07:00'},
+               {'days': [6], 'from': '13:00', 'to': '07:00'},
+               {'days': [7], 'from': '07:00', 'to': '07:00'}]
+
+
+def done_at(pipe, acc, when, **kw):
+    """An exam completed at exactly `when` (exam_at = the Completed time)."""
+    for i, code in enumerate(('SC', 'AR', 'IP')):
+        pipe.send(k.status(code, acc, k.hl7(when - timedelta(minutes=30 - 10 * i)), **kw))
+    pipe.send(k.status('CM', acc, k.hl7(when), **kw))
+
+
+def test_days_and_times_after_hours(app, pipe):
+    """The week of Monday 16 Nov 2026: each exam in or out of the three windows."""
+    cases = [  # (completed at, inside)
+        (datetime(2026, 11, 16, 5, 0), True),     # Monday before 07:00: Sunday's 24 hours
+        (datetime(2026, 11, 16, 7, 0), False),    # 07:00 itself: a window's end is left out
+        (datetime(2026, 11, 16, 18, 59), False),
+        (datetime(2026, 11, 16, 19, 0), True),    # Monday evening: a window's start is in
+        (datetime(2026, 11, 17, 3, 0), True),     # Monday's night, into Tuesday
+        (datetime(2026, 11, 17, 10, 0), False),   # Tuesday, working hours
+        (datetime(2026, 11, 21, 3, 0), True),     # Friday's night, into Saturday
+        (datetime(2026, 11, 21, 10, 0), False),   # Saturday morning is working hours
+        (datetime(2026, 11, 21, 13, 0), True),    # Saturday from 13:00
+        (datetime(2026, 11, 22, 12, 0), True),    # Sunday
+        (datetime(2026, 11, 23, 6, 59), True),    # Sunday's 24 hours end Monday 07:00
+        (datetime(2026, 11, 23, 8, 0), False),
+    ]
+    for i, (when, _) in enumerate(cases):
+        done_at(pipe, f'W{i:02d}', when, pat=f'PW{i:02d}')
+    got = accs(run(app, ex({'exam_at': {'mode': 'fixed', 'from': '2026-11-16', 'to': '2026-11-23',
+                                        'windows': AFTER_HOURS}})))
+    assert got == sorted(f'W{i:02d}' for i, (_, inside) in enumerate(cases) if inside)
+
+
+def test_days_without_times_are_whole_days(app, pipe):
+    done_at(pipe, 'SAT', datetime(2026, 11, 21, 23, 59), pat='PS')
+    done_at(pipe, 'SUN', datetime(2026, 11, 22, 0, 30), pat='PU')
+    done_at(pipe, 'MON', datetime(2026, 11, 23, 0, 0), pat='PM')
+    assert accs(run(app, ex({'exam_at': {'windows': [{'days': [6, 7], 'from': '', 'to': ''}]}}))) \
+        == ['SAT', 'SUN']
+    assert accs(run(app, ex({'exam_at': {'windows': [{'days': [6], 'from': '19:00', 'to': ''}]}}))) \
+        == ['SAT']
+    assert accs(run(app, ex({'exam_at': {'windows': [{'days': [1], 'from': '', 'to': '06:00'}]}}))) \
+        == ['MON']
+
+
+@pytest.mark.parametrize('windows, msg', [
+    ([{'days': [], 'from': '19:00', 'to': '07:00'}], 'pick at least one day'),
+    ([{'days': [8]}], 'pick at least one day'),
+    ([{'days': ['1']}], 'pick at least one day'),
+    ([{'days': [True]}], 'pick at least one day'),
+    ([{'days': [1], 'from': '25:00'}], 'is not a time'),
+    ([{'days': [1], 'from': "19:00'; DROP TABLE x; --"}], 'is not a time'),
+    ([{'days': [1]}] * 11, 'at most'),
+    ('Mon', 'at most'),
+])
+def test_days_and_times_refuse(windows, msg):
+    with pytest.raises(WorklistError, match=msg):
+        eng.compile_definition({'dataset': 'exams', 'criteria': {'exam_at': {'windows': windows}}})
+
+
+def test_days_and_times_are_bound_and_the_editable_sql_runs(app, pipe):
+    done_at(pipe, 'MON-EVE', datetime(2026, 11, 16, 20, 0), pat='PE')
+    defn = {'dataset': 'exams', 'criteria': {'exam_at': {'windows': AFTER_HOURS}},
+            'output': {'kind': 'list', 'columns': ['accession']}}
+    with app.app_context():
+        compiled = eng.compile_definition(defn)
+        assert '19:00' not in compiled['sql'] and ':exam_at_w0_from' in compiled['sql']
+        assert compiled['params']['exam_at_w0_days'] == [1, 2, 3, 4, 5]
+        assert eng.run(hand_sql=eng.inline_sql(compiled))['rows'] == [['MON-EVE']]
+
+
+def test_every_date_field_takes_days_and_times(app, pipe):
+    exam(pipe, 'A1')
+    for f in cat.FIELDS:
+        if f['type'] != 'date':
+            continue
+        for ds in f['datasets']:
+            run(app, {'dataset': ds, 'criteria': {f['id']: {'windows': AFTER_HOURS}},
+                      'output': {'kind': 'list'}})
+
+
+def test_rows_take_several_groupings_and_a_column_split(app, two):
+    out = {'kind': 'table', 'rows': ['modality', 'device'], 'measures': ['count']}
+    with app.app_context():
+        compiled = eng.compile_definition({'dataset': 'exams', 'output': out})
+    assert [d['id'] for d in compiled['rows']] == ['modality', 'device'] and compiled['col'] is None
+    assert '"row"' in compiled['sql'] and '"row2"' in compiled['sql']
+    assert run(app, {'dataset': 'exams', 'output': out}) == [
+        {'row': 'CT', 'row2': 'CT64_RH', 'count': 1}, {'row': 'MR', 'row2': 'MR1', 'count': 1}]
+    split = {**out, 'cols': 'patient_type'}
+    rows = run(app, {'dataset': 'exams', 'output': split})
+    assert [list(r) for r in rows][0] == ['row', 'row2', 'col', 'count']
+    with app.app_context():
+        assert eng.compile_definition({'dataset': 'exams', 'output': split})['col']['id'] == 'patient_type'
+        # saved before the rebuild: one grouping as a string, still the same
+        old = eng.compile_definition({'dataset': 'exams', 'output': {
+            'kind': 'table', 'rows': 'modality', 'cols': 'device'}})
+    assert [d['id'] for d in old['dims']] == ['modality', 'device'] and old['col']['id'] == 'device'
+    for chart in eng.CHART_TYPES:
+        run(app, {'dataset': 'exams', 'output': {**split, 'kind': 'chart', 'chart': chart}})
+
+
+@pytest.mark.parametrize('out,msg', [
+    ({'rows': ['modality', 'room', 'device', 'technician', 'shift']}, 'at most 4'),
+    ({'rows': ['modality', 'modality']}, 'twice'),
+    ({'rows': ['modality'], 'cols': 'modality'}, 'rows and columns'),
+    ({'rows': 'modality', 'cols': ['room']}, 'one grouping'),
+    ({'rows': [1]}, 'list of groupings'),
+    ({'rows': ['finding']}, 'cannot group'),
+    ({'kind': 'chart', 'chart': 'radar'}, 'unknown chart'),
+])
+def test_the_builder_refuses(out, msg):
+    with pytest.raises(WorklistError, match=msg):
+        eng.compile_definition({'dataset': 'exams', 'output': {'kind': 'table', **out}})
+
+
+def test_drill_lists_the_rows_behind_a_cell(app, two):
+    defn = {'dataset': 'exams', 'output': {'kind': 'table', 'rows': ['modality', 'device'],
+                                           'cols': 'patient_type', 'columns': ['accession', 'modality']}}
+
+    def drill(cell):
+        with app.app_context():
+            return eng.run(eng.compile_definition(defn, drill=cell))
+
+    got = drill({'modality': 'CT', 'device': 'CT64_RH', 'patient_type': 'Outpatient'})
+    assert got['columns'] == ['accession', 'modality'] and got['rows'] == [['CT1', 'CT']]
+    assert [r[0] for r in drill({'modality': 'MR'})['rows']] == ['MR1']        # a subtotal
+    assert len(drill({})['rows']) == 2                                          # the total
+    assert [r[0] for r in drill({'radiologist': '(blank)'})['rows']] == ['MR1']   # no report
+    assert len(drill({'exam_at:month': BASE.strftime('%Y-%m')})['rows']) >= 1
+    with app.app_context():
+        compiled = eng.compile_definition(defn, drill={'modality': "CT' OR 1=1 --"})
+        assert 'OR 1=1' not in compiled['sql'] and eng.run(compiled)['rows'] == []
+        with pytest.raises(WorklistError, match='cannot group'):
+            eng.compile_definition(defn, drill={'finding': 'x'})
+
+
+def test_drill_endpoint_and_the_run_say_which_groupings_are_rows(client, two):
+    defn = {'dataset': 'exams', 'criteria': {},
+            'output': {'kind': 'table', 'rows': ['modality', 'patient_type'], 'measures': ['count'],
+                       'columns': ['accession']}}
+    res = h(client, 'post', '/worklists/api/run', json={'definition': defn}).get_json()
+    assert [d['id'] for d in res['row_dims']] == ['modality', 'patient_type'] and res['col_dim'] is None
+    got = h(client, 'post', '/worklists/api/drill',
+            json={'definition': defn, 'cell': {'modality': 'CT', 'patient_type': 'Outpatient'}}).get_json()
+    assert got['kind'] == 'list' and [r[0] for r in got['rows']] == ['CT1']
+    assert got['column_labels'] == [{'id': 'accession', 'label': dict(cat.COLUMNS['exams'])['accession']}]
+    assert h(client, 'post', '/worklists/api/drill',
+             json={'definition': defn, 'cell': {'nope': 'x'}}).status_code == 400
+    assert h(client, 'post', '/worklists/api/drill',
+             json={'definition': {'sql': 'SELECT 1'}, 'cell': {}}).status_code == 400
+    assert client.post('/worklists/api/drill', json={'definition': defn, 'cell': {}}).status_code in (302, 401)
+
+
+def test_options_count_their_rows_most_frequent_first(app, pipe):
+    exam(pipe, 'C1', pat='PC1', mod='CT', report=False)
+    exam(pipe, 'M1', pat='PM1', ae='MR1', mod='MR', report=False)
+    exam(pipe, 'M2', pat='PM2', ae='MR1', mod='MR', report=False)
+    with app.app_context():
+        assert eng.options('exams', 'modality') == [{'value': 'MR', 'label': 'MR', 'n': 2},
+                                                    {'value': 'CT', 'label': 'CT', 'n': 1}]
+        assert 'n' not in eng.options('exams', 'weekday')[0]
+
+
+def test_options_find_what_was_typed_beyond_the_cap(app, pipe, client):
+    for i, ae in enumerate(('CT_MAIN', 'CT_ER', 'MR_1', 'US%2')):
+        exam(pipe, f'D{i}', pat=f'PD{i}', ae=ae, report=False)
+    with app.app_context():
+        assert len(eng.options('exams', 'device', limit=1)) == 1
+        assert [o['value'] for o in eng.options('exams', 'device', q='ct_m')] == ['CT_MAIN']
+        assert [o['value'] for o in eng.options('exams', 'device', q='%')] == ['US%2']
+        assert eng.options('exams', 'device', q='nothing like it') == []
+    r = h(client, 'get', '/worklists/api/options?dataset=exams&field=device&q=ct_er').get_json()
+    assert [o['value'] for o in r] == ['CT_ER']
 
 
 def test_generated_sql_is_read_only_and_writing_is_a_separate_mode(client):

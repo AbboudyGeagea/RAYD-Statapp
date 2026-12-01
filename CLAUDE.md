@@ -92,7 +92,14 @@ routes/
   cd_log_ui.py            — CD burn log screens; Report 30 reads cd_burn_log
   report_22.py … report_36.py, super_report.py, er_dashboard.py — reports (read etl_*)
   worklists.py            — Report Composer (RAYD V2.0 report editor; replaced Custom
-                            Reports, same licence key + page permission `custom_reports`)
+                            Reports, same licence key + page permission `custom_reports`).
+                            Page: the report as a sentence ("Show … for each … during …
+                            where …"), days/times windows, up to 4 groupings, drill-down;
+                            script in static/js/report_composer.js. ONE-OFF EXCEPTION
+                            (operator, 2026-12-01): this editor UI and its engine changes
+                            came from LAUMC, rebuilt on HL7's own rpt views — no Oracle, no
+                            RIS database, no scheduled emails, HL7's own shift hours. Not a
+                            precedent: the no-port rule above still holds
   department_board.py     — Live Department board (/viewer/department): per device, the study
                             in progress + expected finish, who waits and how long, what is
                             coming, utilization so far. Reads brayn_study_state only; data in
