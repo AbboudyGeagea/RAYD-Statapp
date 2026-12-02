@@ -1,13 +1,19 @@
 # LAUMC — To do
 
-Updated 2026-11-26. This file holds only what is still open. What was built is in the commit
+Updated 2026-12-02. This file holds only what is still open. What was built is in the commit
 messages, and the July version of this file (history, punch list round 2) is in git history.
 Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 `LAUMC_OPEN_QUESTIONS.md` (vendor questions), `LAUMC_DATA_REQUEST.md` (discovery record).
 
 ---
 
-## Where we stopped (2026-11-26, evening) — START HERE in a new session
+## Where we stopped (2026-12-02) — START HERE in a new session
+
+**2 Dec.** Support of the app moves to Intermedic's staff (operator). Plan, decisions needed and
+status: **`docs/LAUMC_SUPPORT_PLAN.md`** (phases S safety → V visibility → A access → D guide → H
+handover, ~13.5 days + 2 weeks shadowing; S first: there is no routine backup and `update.sh` has no
+rollback). The guide's index: `docs/LAUMC_SUPPORT_GUIDE.md`. Next: S1–S5, once the operator
+confirms the calendar; decisions A1, S3, S5, V4 are open. The 26 Nov items below are unchanged.
 
 **26 Nov evening.** Read the pending table (search "Pending table (26 Nov)") first; it ends every
 reply. Deadline Sun 30 Nov. Everything below is pushed (last commit 23ff42b8, origin/LAUMC).
@@ -316,6 +322,7 @@ report; Super Report first, with item 43.
 
 | # | Item | Who | Status |
 |---|------|-----|--------|
+| SUP | Support handover to Intermedic's staff (2 Dec): `docs/LAUMC_SUPPORT_PLAN.md`, guide index `docs/LAUMC_SUPPORT_GUIDE.md` | operator / CHT | Plan written; waiting: calendar OK, A1 role, S3 backup destination, S5 custodian, V4 recipients |
 | 13-8b | SJH on in .env + `update.sh LAUMC` (13ce2d70) | operator | **Done** 23 Nov 15:38: "site SJH: database etl_db_sjh ready", migrations 0 s |
 | 13-8c | VACUUM ANALYZE on RH after the move | operator | **Done** (nothing in `pg_stat_progress_vacuum`, 23 Nov) |
 | 13-V | Validate SJH | — | **Closed 24 Nov** (operator): RAYD = PACS within 0.2 % on every year and device; Report 22 October exams RH 5,774 / SJH 4,491 vs RIS exams done 5,987 / 4,531 (gaps 3.6 % / 0.9 %: no-image exams OT/XT and RH's reports without images); first night with SJH on clean; SJH ≈ 74-76 % of RH in PACS and RIS |
