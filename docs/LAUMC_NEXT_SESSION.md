@@ -10,9 +10,9 @@ Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 ## Where we stopped (2026-12-02) — START HERE in a new session
 
 **2 Dec.** Support of the app moves to Intermedic's staff (operator). Plan, decisions needed and
-status: **`docs/LAUMC_SUPPORT_PLAN.md`** (phases S safety → V visibility → A access → D guide → H
-handover, ~13.5 days + 2 weeks shadowing; S first: there is no routine backup and `update.sh` has no
-rollback). The guide's index: `docs/LAUMC_SUPPORT_GUIDE.md`. Next: S1–S5, once the operator
+status, and the support guide's index: **section "Support handover to Intermedic" below the pending
+table** (phases S safety → V visibility → A access → D guide → H handover, ~13.5 days + 2 weeks
+shadowing; S first: there is no routine backup and `update.sh` has no rollback). Next: S1–S5, once the operator
 confirms the calendar; decisions A1, S3, S5, V4 are open. The 26 Nov items below are unchanged.
 
 **26 Nov evening.** Read the pending table (search "Pending table (26 Nov)") first; it ends every
@@ -322,7 +322,7 @@ report; Super Report first, with item 43.
 
 | # | Item | Who | Status |
 |---|------|-----|--------|
-| SUP | Support handover to Intermedic's staff (2 Dec): `docs/LAUMC_SUPPORT_PLAN.md`, guide index `docs/LAUMC_SUPPORT_GUIDE.md` | operator / CHT | Plan written; waiting: calendar OK, A1 role, S3 backup destination, S5 custodian, V4 recipients |
+| SUP | Support handover to Intermedic's staff (2 Dec): section "Support handover to Intermedic" below (plan + guide index) | operator / CHT | Plan written; waiting: calendar OK, A1 role, S3 backup destination, S5 custodian, V4 recipients |
 | 13-8b | SJH on in .env + `update.sh LAUMC` (13ce2d70) | operator | **Done** 23 Nov 15:38: "site SJH: database etl_db_sjh ready", migrations 0 s |
 | 13-8c | VACUUM ANALYZE on RH after the move | operator | **Done** (nothing in `pg_stat_progress_vacuum`, 23 Nov) |
 | 13-V | Validate SJH | — | **Closed 24 Nov** (operator): RAYD = PACS within 0.2 % on every year and device; Report 22 October exams RH 5,774 / SJH 4,491 vs RIS exams done 5,987 / 4,531 (gaps 3.6 % / 0.9 %: no-image exams OT/XT and RH's reports without images); first night with SJH on clean; SJH ≈ 74-76 % of RH in PACS and RIS |
@@ -360,6 +360,252 @@ the customer's after-hours report approved (built in the Report Composer); the f
 Closed 20 Nov: floor plan (data dropped by 0179, images removed on the server); item 1's booked
 room; BRAYN unidentified 0 / FUTURE_EVENT 0 / UNREPORTED 32 real. Why the 20 Nov SJH copies
 failed and what changed: item 13, "20 Nov, what happened and the clean restart".
+
+---
+
+## Support handover to Intermedic (started 2026-12-02)
+
+Day-to-day support of RAYD at LAUMC moves from CHT to Intermedic's staff (operator, 2 Dec). This
+section is the whole follow-up: the plan with its status, then the index of the support guide.
+Keep the **Status** columns current; the row SUP in the pending table points here. When phase D
+writes the guide for the staff, it becomes its own file (what they read); the follow-up stays here.
+
+### Why
+
+The quick assessment (2 Dec) found the server can run, but not be supported by someone else:
+
+1. **No routine backup.** The only `pg_dump` is in `scripts/sjh_move.sh`. `update.sh` resets the code
+   (`git reset --hard`) and migrates with no backup and no way back.
+2. **No document for support staff.** `README.md` is empty, `setup.md` 14 lines; `docs/` holds
+   development notes and IT requests; `CLAUDE.md` is for developers.
+3. **No alert.** A failed nightly import, HL7 stopping, a full disk or an expired certificate is
+   found when a user complains.
+4. **`/readiness` checks only the database and the NLP worker.**
+5. **The counting rules live in code** (SR out, site by `study_site_sql`, HIS duplicates, former
+   staff, gateways, station clock): most "RAYD ≠ PACS" questions come from them.
+6. **Who may do what is not decided**: role of the staff, who runs updates, who holds `SECRET_KEY`
+   (it encrypts the PACS password) and the licence.
+
+Already there and reused: `/health` + `/readiness` (`routes/health_bp.py`), logs per area with
+rotation (`utils/logger.py`), the ETL Control Room and `etl_job_log`, Administration > Resource
+Monitor (`routes/resource_monitor.py`), `user_audit_log` (logins and user changes only, migrations
+0020/0021), the Email Server page, `restart: always` on every container.
+
+### Decisions needed before or during the work
+
+| # | Decision | Who | Needed by | Status |
+|---|----------|-----|-----------|--------|
+| A1 | Role for Intermedic's staff: CHT, Administrator, or a new "support" capability (A2) | operator | 9 Dec | Open |
+| S3 | Where backups are copied off the server (NAS, share, path, credentials) | Intermedic IT | 4 Dec | Open |
+| S5 | Custodian of the secrets (`SECRET_KEY`, `.env`, PACS/RIS account, M365 app, licence, server logins) | operator | 4 Dec | Open |
+| V4 | Alert recipients; hours without HL7 before alerting, per message type (ORU, ORM) | operator | 9 Dec | Open |
+| A3 | Who at Intermedic runs `update.sh` | operator | 18 Dec | Open |
+| D5 | CHT contacts, support hours, response time per severity | operator | 16 Dec | Open |
+
+### Work breakdown
+
+Estimates in working days (build + test). Each task is done when its **Done when** is true.
+
+#### Phase S — Safety (first: nothing else is safe without it)
+
+| # | Task | Est. | Done when | Status |
+|---|------|------|-----------|--------|
+| S1 | `scripts/backup.sh`: nightly cron, `pg_dump -Fc` of every site database (`etl_db`, `etl_db_sjh`), `.env` and certificates; 14 days kept; each dump read back (`pg_restore -l`); a line in a log the health check reads | 0.5 | a dump of both databases exists and lists; old ones purged; cron line installed by `install.sh` / `update.sh` | To do |
+| S2 | `scripts/restore.sh`: one database or all, refuses on production without a confirmation word; restore drill on the laptop stack | 0.5 | a backup restored on the local stack and the app opens on it with the same counts | To do |
+| S3 | Off-server copy of the nightly backup | 0.25 | the copy is on the destination and its size checked | Waiting S3 decision |
+| S4 | `update.sh`: backup before migrating, records the running commit, `update.sh --rollback` (code back; database restored only if the update applied migrations) | 0.5 | update then rollback run on the local stack, app back on the earlier commit | To do |
+| S5 | Secrets register (locations and holders, never values) → guide section 55 | 0.1 | handed to the custodian | Waiting S5 decision |
+
+#### Phase V — Visibility
+
+| # | Task | Est. | Done when | Status |
+|---|------|------|-----------|--------|
+| V1 | `utils/system_health.py`: one list of checks — containers, last ETL per phase, last HL7 per type, NLP backlog, disk, database sizes, certificate days left, scheduler jobs + next run, last backup, licence expiry. Per site database where it applies (rule 10) | 0.5 | tests for each check (green / amber / red) | To do |
+| V2 | `scripts/healthcheck.sh` and a wider `/readiness`, both from V1 | 0.25 | one command prints green/red per line | To do |
+| V3 | Administration > System status page beside Resource Monitor (settings capability), (i) on every tile (`chart-explanations.js`) | 1 | page shows V1 on the test data; red explained in plain words | To do |
+| V4 | Alert emails through the one mail server (`worklist_email.send_mail`): ETL failed, no HL7 for N hours, disk > 85 %, certificate < 30 days, backup missing; one daily "all OK" | 1 | each alert raised once in tests, no repeat until fixed | Waiting V4 decision |
+| V5 | Version (commit, date) in the footer and on the status page | 0.1 | visible on every page | To do |
+| V6 | `scripts/support_bundle.sh`: `docker ps`, last log lines per container, `etl_job_log` tail, applied migrations, version, disk; **no patient data** (no names, MRNs, accession numbers) | 0.5 | archive produced and checked for patient identifiers | To do |
+| V7 | Audit of settings, mapping and BRAYN changes into `user_audit_log` (new categories), shown on a page | 1 | a setting change, a device change and the BRAYN switch each leave a row | To do |
+
+#### Phase A — Access
+
+| # | Task | Est. | Done when | Status |
+|---|------|------|-----------|--------|
+| A1 | Role for the staff | meeting | decided | Waiting operator |
+| A2 | Only if neither role fits: a `support` capability in `utils/roles.py` (status, logs, users; no mapping, no BRAYN) | 0.5 | `tests/test_roles_access.py` passes with it | Depends on A1 |
+| A3 | Read-only deploy key on the server; named person for `update.sh` | 0.1 | `git fetch` works with the key | Waiting operator |
+
+#### Phase D — The support guide (its index is below)
+
+| # | Parts | Est. | Needs | Status |
+|---|-------|------|-------|--------|
+| D1 | 1–3: getting started, routine, running the server | 1.5 | S and V done | To do |
+| D2 | 4: troubleshooting (13 entries) | 1.5 | V done | To do |
+| D3 | 5: why numbers differ from PACS | 1 | — | To do |
+| D4 | 6: administration | 1 | V7 for section 50 | To do |
+| D5 | 7 + appendices: boundaries, escalation, command sheet, glossary | 0.5 | D5 decision | To do |
+
+#### Phase H — Handover
+
+| # | Task | Est. | Done when | Status |
+|---|------|------|-----------|--------|
+| H1 | Walkthrough with Intermedic's staff (guide, status page, scripts) | 0.5 | session held | To do |
+| H2 | They run a restore drill and an update + rollback themselves, on a test copy | 0.5 | both done by them, unassisted | To do |
+| H3 | Shadow period: they take tickets, CHT reviews each one; guide corrected from what they hit | 2 weeks | two weeks with no ticket CHT had to take over | To do |
+
+**Total**: about 13.5 working days of build, then the 2-week shadow period.
+
+### Calendar (proposed, to confirm)
+
+| When | Work |
+|------|------|
+| Thu 3 – Fri 4 Dec | S1–S5 |
+| Mon 7 – Fri 11 Dec | V1–V7; A1 decided |
+| Mon 14 – Fri 18 Dec | D1–D5 (Report AI verdict ~18 Dec) |
+| Mon 21 – Wed 23 Dec | H1, H2 |
+| Mon 4 – Fri 15 Jan | H3 shadow period |
+
+### Rules for this work
+
+- Scripts never write RAYD's tables, never touch PACS/RIS Oracle (ETL only), never copy patient
+  names outside the hl7_* tables (support bundle included).
+- A new table (e.g. for alerts' state) comes by migration and runs on every site database; a
+  scheduled check that people read runs per site with `site_db.run_per_site()`.
+- Every new tile, table and page gets its (i) in plain hospital words.
+
+### The support guide — index
+
+For Intermedic's support staff: how RAYD runs, how to check it, what to do when something goes
+wrong, when to call CHT. Each entry says what it will hold; written in phase D.
+
+#### Part 1 — Getting started
+
+1. **What RAYD is**
+   What the application does for the radiology department, who uses it (radiologists, managers,
+   administrators), and which hospital systems it reads from (PACS, RIS, HIS, HL7 reports).
+2. **The server at a glance**
+   The one server, its four containers (`rayd_proxy`, `rayd_service`, `rayd_nlp`, `rayd_db`),
+   the two databases (Rizk, Saint Joseph), the web address, the HL7 port. One diagram.
+3. **Where the data comes from and when**
+   The nightly import from PACS and RIS (05:00), the forecasts (06:30), HL7 messages all day,
+   the NLP worker every minute, scheduled emails. A timeline of a normal day.
+4. **Your access**
+   Your account and role, the server login, where the passwords are kept (see Part 7), who to ask
+   for more access.
+
+#### Part 2 — Daily and weekly routine
+
+5. **Daily check (5 minutes)**
+   The System status page: all green? Last night's import finished? HL7 arriving? Disk space?
+   Last night's backup present? What to do with each red light.
+6. **Weekly check**
+   Backup copied off the server, certificate days left, disk trend, user requests waiting,
+   alert emails of the week.
+7. **Monthly tasks**
+   Restore test, the JCI monthly workbook sent (2nd of the month), users who left disabled,
+   licence expiry date.
+
+#### Part 3 — Running the server
+
+8. **Start, stop, restart**
+   The commands, in which order, and what users see meanwhile.
+9. **Updating RAYD**
+   `update.sh`: when CHT asks for an update, how to run it, what it prints, how to check the
+   version afterwards (footer of every page).
+10. **Rolling back an update**
+    `update.sh --rollback`: when to use it, what it restores (code, and the database when the
+    update changed it), how long it takes.
+11. **Backups**
+    What is backed up every night, where it is kept, for how long, the copy off the server, how to
+    check a backup is good.
+12. **Restoring from a backup**
+    Step by step, on the test copy first, then on the server. Who must agree before a restore on
+    the server.
+13. **Logs**
+    Where they are (`/opt/rayd/logs/<area>/`), which file for which problem, how long they are
+    kept, how to read the last lines of each container.
+14. **The support bundle**
+    `support_bundle.sh`: what it collects (no patient data), when CHT asks for it, how to send it.
+15. **Certificate and HTTPS**
+    When the certificate expires, how to renew it, what users see when it has expired.
+16. **Disk space**
+    What grows (database, logs, backups), what may be cleaned and what never.
+
+#### Part 4 — When something goes wrong (troubleshooting)
+
+Each entry: what the user sees → what to check → what to do → when to call CHT.
+
+17. **A report shows nothing for yesterday** — the nightly import.
+18. **The nightly import failed or is slow** — the ETL Control Room, the PACS connection, re-running it.
+19. **Radiology reports (HL7) stopped arriving** — the listener, Mirth on the PACS server, the firewall.
+20. **HIS orders stopped arriving** — same path, other message type.
+21. **The word cloud / critical findings are not updated** — the NLP worker.
+22. **A user cannot log in** — account pending or disabled, password reset, no hospital granted.
+23. **A user sees the wrong hospital or no report** — sites, page and report access.
+24. **Scheduled emails are not sent** — the Email Server page, Microsoft 365 sign-in, allowed domains.
+25. **The site is slow** — the Resource Monitor, slow reports, database size.
+26. **The site does not open at all** — containers, proxy, certificate, disk full.
+27. **The live department board is empty** — BRAYN switched off, no messages from the RIS.
+28. **A new machine (device) does not appear in reports** — Mapping.
+29. **After an update something is broken** — rollback, then CHT.
+
+#### Part 5 — Why RAYD's numbers can differ from PACS or RIS
+
+For answering users' questions. Plain words, one example each.
+
+30. **Structured reports (SR) are not counted.**
+31. **Each study belongs to one hospital** — how RAYD decides, and why the PACS site label alone is wrong
+    (double-read mammography).
+32. **Machines behind a gateway** are counted under the real machine.
+33. **The HIS sends every order twice** — the copy left "Scheduled" is not counted.
+34. **Test patients and placeholder referrers** are left out.
+35. **Staff who left** show as "Former staff"; their exams still count.
+36. **Cardiology devices** are not imported.
+37. **Times come from the station's clock** (PACS audit trail) — small differences in turnaround.
+38. **Data is one day late** — reports read last night's import, except the live board.
+39. **Modality comes from the device mapping**, not from the study.
+40. **How to check a figure against PACS** — the comparison scripts CHT provides, who may run them.
+
+#### Part 6 — Administration in RAYD
+
+41. **Roles** — Super user, CHT, Administrator, User: who may do what.
+42. **Users** — creating, approving, disabling; granting hospitals, pages and reports.
+43. **Devices and mapping** — adding a machine, its modality, room and opening hours.
+44. **Settings** — shifts, after-hours, turnaround bands, ER targets, utilization limits.
+45. **Email Server** — the mail server, Microsoft 365, allowed domains, testing.
+46. **Scheduled emails** — Report Composer and Super Report schedules, who receives what.
+47. **Licence** — reading the expiry date, applying a new licence (`license_update.sh`).
+48. **BRAYN console** — what the on/off switch does, the "To fix" list. Change only with CHT.
+49. **Holiday calendar** — keeping Report AI's calendar up to date each year.
+50. **Who changed what** — the audit log.
+
+#### Part 7 — Boundaries, escalation and records
+
+51. **What support does, what CHT does**
+    A table: restart, update, restore, users, mapping, settings → support; code, database changes,
+    PACS/RIS queries, hospital routing, BRAYN rules → CHT.
+52. **Never do**
+    Edit the database by hand, run SQL on PACS, delete rows, change `.env` without CHT, share
+    patient data outside the hospital.
+53. **How to call CHT**
+    Contacts, hours, what to send (support bundle, screenshot, time, user), expected response times
+    by severity.
+54. **Severity levels**
+    1 site down / data lost, 2 import or HL7 stopped, 3 one report wrong, 4 question or request.
+55. **Secrets register**
+    Where each secret is kept and who holds it (never the values): `SECRET_KEY`, `.env`, PACS/RIS
+    account, Microsoft 365 app, certificate, licence, server logins.
+56. **Change record**
+    Each update, restore, setting change: date, who, why.
+
+#### Appendices
+
+- A. Command sheet (one page)
+- B. Server paths
+- C. Scheduled jobs and their times
+- D. Containers, ports and firewall openings
+- E. Glossary (PACS, RIS, HIS, HL7, ORU, ORM, AE title, TAT, wet read, ETL…)
 
 ---
 
