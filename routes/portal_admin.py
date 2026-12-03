@@ -12,13 +12,17 @@ Wire up in registry.py:
 """
 
 import re
+import socket
 import logging
-from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, abort
+from urllib.parse import quote, urlsplit
+from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, abort, current_app
 from flask_login import login_required, current_user
 from sqlalchemy import text
 from db import db, user_has_page
 from routes.portal_bp import (_generate_password, _send_whatsapp, _get_config,
-                              PORTAL_ENCRYPTED_KEYS, viewer_link_ttl)
+                              PORTAL_ENCRYPTED_KEYS, viewer_link_ttl,
+                              build_viewer_link, build_pacs_login_url, pacs_template_parts,
+                              _parse_pid_from_hl7, VIEWER_PROXY_PORT)
 
 logger = logging.getLogger("PORTAL_ADMIN")
 portal_admin_bp = Blueprint("portal_admin", __name__)
@@ -317,3 +321,177 @@ def portal_config():
     secret_set = {k: bool(v) for k, v in rows if k in PORTAL_ENCRYPTED_KEYS}
     cfg['viewer_link_ttl_seconds'] = str(viewer_link_ttl(cfg))
     return render_template("portal_config.html", cfg=cfg, secret_set=secret_set)
+
+
+# ── Dry run: what the live settings would do; nothing is sent or saved ───────
+
+def _tcp_check(host, port, timeout=3):
+    """Open and close a TCP connection: proves reachability, sends no request."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, "reachable"
+    except socket.gaierror:
+        return False, "name not found (DNS)"
+    except socket.timeout:
+        return False, f"no answer within {timeout} s (firewall or wrong address?)"
+    except OSError as e:
+        return False, f"refused or unreachable ({e.strerror or e})"
+
+
+def _port_listening(port):
+    """True if this container listens on the port (Linux /proc, no connection made)."""
+    suffix = f":{port:04X}"
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path) as fh:
+                for line in fh.readlines()[1:]:
+                    parts = line.split()
+                    if len(parts) > 3 and parts[1].endswith(suffix) and parts[3] == "0A":
+                        return True
+        except OSError:
+            pass
+    return False
+
+
+def _dry_run_pacs(accession):
+    config = _get_config()
+    checks = []
+    add = lambda ok, label, detail="": checks.append({"ok": ok, "label": label, "detail": str(detail)})
+
+    acc = (accession or "").strip()
+    if acc:
+        row = db.session.execute(text(
+            "SELECT accession_number, mrn FROM patient_portal_users WHERE accession_number = :a LIMIT 1"
+        ), {"a": acc}).fetchone()
+    else:
+        row = db.session.execute(text("""
+            SELECT accession_number, mrn FROM patient_portal_users
+            WHERE accession_number IS NOT NULL AND accession_number <> ''
+            ORDER BY updated_at DESC NULLS LAST LIMIT 1
+        """)).fetchone()
+    acc = acc or (row.accession_number if row else "") or "ACC12345"
+    mrn = (row.mrn if row else "") or "MRN-SAMPLE"
+
+    tpl = (config.get("pacs_url_template") or "").strip()
+    if not tpl:
+        if config.get("viewer_url_template") and config.get("viewer_signing_secret"):
+            add(None, "Mode", "Signed viewer link (the PACS Login URL is empty)")
+            add(None, f"Patients would be sent to (accession {acc})", build_viewer_link(config, acc, mrn))
+        else:
+            add(False, "Mode", 'No viewer configured: patients would see "Viewer not configured".')
+        return checks
+
+    add(None, "Mode", "PACS Viewer Login, relayed through RAYD")
+    errors = _config_errors({"pacs_url_template": tpl})
+    add(not errors, "PACS Login URL format", "; ".join(errors) or "valid")
+
+    user, pw = config.get("pacs_username") or "", config.get("pacs_password") or ""
+    add(bool(user) or "{username}" not in tpl, "PACS username",
+        user or ("not set" if "{username}" in tpl else "not used by the URL"))
+    add(bool(pw) or "{password}" not in tpl, "PACS password",
+        f"set ({len(pw)} characters)" if pw else ("not set" if "{password}" in tpl else "not used by the URL"))
+
+    url = build_pacs_login_url(config, acc, mrn)
+    if pw:
+        url = url.replace(quote(pw, safe=""), "••••••")
+    add(None, f"RAYD would send to the PACS (accession {acc})", url)
+
+    public = (config.get("pacs_proxy_public_url") or "").strip().rstrip("/")
+    if not public:
+        host = urlsplit(config.get("portal_base_url") or "").hostname or "<address patients use>"
+        public = f"https://{host}:{VIEWER_PROXY_PORT}"
+    add(None, "Patients would open the viewer at", f"{public}/_rayd/open?t=<one-time ticket>")
+
+    u = urlsplit(tpl)
+    if u.hostname:
+        port = u.port or (443 if u.scheme.lower() == "https" else 80)
+        ok, detail = _tcp_check(u.hostname, port)
+        add(ok, f"RAYD can reach the PACS at {u.hostname}:{port}", f"{detail} — connection test only, no request sent")
+
+    ok, detail = _tcp_check("nginx", VIEWER_PROXY_PORT)
+    add(ok, f"Viewer port {VIEWER_PROXY_PORT} is open in RAYD",
+        detail if ok else f"{detail} — run: sudo bash update.sh (nginx needs port {VIEWER_PROXY_PORT})")
+    return checks
+
+
+def _dry_run_hl7(message):
+    from hl7_listener import parse_orm_o01, parse_pacs_completion, _get_field_map, _apply_field_map
+    config = _get_config()
+    checks = []
+    add = lambda ok, label, detail="": checks.append({"ok": ok, "label": label, "detail": str(detail)})
+
+    listening = _port_listening(6661)
+    add(listening, "HL7 listener on port 6661",
+        "listening" if listening else "not listening — check: sudo docker compose logs rayd-app")
+    senders = (current_app.config.get("HL7_ALLOWED_SENDERS") or "").strip()
+    add(bool(senders), "Allowed HL7 senders", senders or "any host — set HL7_ALLOWED_SENDERS in .env")
+    last = db.session.execute(text("""
+        SELECT MAX(received_at), COUNT(*) FILTER (WHERE received_at > NOW() - INTERVAL '24 hours')
+        FROM hl7_orders
+    """)).fetchone()
+    add(None, "Last order received", f"{last[0].strftime('%Y-%m-%d %H:%M') if last[0] else 'never'} — {last[1]} in the last 24 h")
+    failed = db.session.execute(text(
+        "SELECT COUNT(*) FROM portal_failed_hooks WHERE NOT resolved AND created_at > NOW() - INTERVAL '7 days'"
+    )).scalar() or 0
+    add(failed == 0, "Portal account errors (last 7 days)", failed)
+
+    msg = (message or "").replace("\r\n", "\r").replace("\n", "\r").strip()
+    if not msg:
+        add(None, "Sample message", "paste an ORM message above to see what it would do")
+        return checks
+
+    if parse_pacs_completion(msg):
+        add(None, "Message type", "PACS study completion (ORC-1 SC, ORC-5 CM): marks the order done, no portal account")
+        return checks
+    parsed = parse_orm_o01(msg)
+    if not parsed:
+        add(False, "Message type", "not an ORM^O01: the portal ignores it")
+        return checks
+
+    # Same steps as the listener: field-map overrides, then the portal hook's PID parse.
+    field_map = _get_field_map(current_app._get_current_object())
+    if field_map:
+        segments = [s.strip() for s in msg.split("\r") if s.strip()]
+        parsed = _apply_field_map({s.split("|")[0]: s for s in segments}, parsed, field_map)
+    mrn, name, phone = _parse_pid_from_hl7(msg)
+    acc = parsed.get("accession_number")
+
+    add(True, "Message type", parsed.get("message_type"))
+    add(bool(mrn), "MRN = patient username", mrn or "missing (PID-3): no portal account would be created")
+    add(None, "Patient name", name or "—")
+    add(bool(acc), "Accession", acc or "missing (ORC-3 / OBR-3): the viewer could not open a study")
+    add(None, "Procedure", " ".join(filter(None, [parsed.get("procedure_code"), parsed.get("procedure_text"),
+                                                   f"({parsed['modality']})" if parsed.get("modality") else None])) or "—")
+    if mrn:
+        existing = db.session.execute(text(
+            "SELECT accession_number FROM patient_portal_users WHERE mrn = :m"), {"m": mrn}).fetchone()
+        if existing:
+            add(None, "Portal account", f"exists — accession would change from {existing[0] or '—'} to {acc or '—'}; "
+                                        "password unchanged, no WhatsApp")
+        elif phone:
+            twilio = all((config.get(k) or "").strip() for k in ("twilio_account_sid", "twilio_auth_token", "twilio_whatsapp_from"))
+            add(None, "Portal account", f"new — a password would be generated and sent by WhatsApp to {phone}")
+            add(twilio, "WhatsApp", "Twilio configured" if twilio else "Twilio not configured: the message would not be sent")
+        else:
+            add(False, "Portal account", "new — but no phone in PID-13, so the patient would get no password")
+    add(None, "Dry run", "nothing was saved or sent")
+    return checks
+
+
+@portal_admin_bp.route("/admin/portal/dry-run", methods=["POST"])
+@login_required
+def portal_dry_run():
+    """Show what the live settings would do. Sends nothing to the PACS or Twilio, saves nothing."""
+    _require_portal_access()
+    data = request.get_json(silent=True) or {}
+    kind = data.get("kind")
+    try:
+        if kind == "pacs":
+            return jsonify({"checks": _dry_run_pacs(data.get("accession", ""))})
+        if kind == "hl7":
+            return jsonify({"checks": _dry_run_hl7(data.get("message", ""))})
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"Dry run ({kind}) failed: {e}")
+        return jsonify({"checks": [{"ok": False, "label": "Dry run error", "detail": str(e)[:300]}]}), 500
+    return jsonify({"error": "unknown dry run"}), 400

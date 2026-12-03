@@ -198,6 +198,10 @@
             line-height: 1.7;
         }
         .contract code { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--accent2); }
+        .dry-out { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+        .dry-row { display: flex; gap: 8px; align-items: flex-start; }
+        .dry-label { font-weight: 700; }
+        .dry-detail { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--muted); word-break: break-all; }
 
         /* toast */
         .toast {
@@ -526,6 +530,37 @@
                 </div>
 
                 </form>
+
+                <!-- ── DRY RUN (outside the form: never saved) ────────────── -->
+                <div class="cfg-card" style="margin-top:8px;">
+                    <div class="cfg-card-head">
+                        <div class="cfg-card-icon" style="background:rgba(245,158,11,0.12);color:#f59e0b;">
+                            <i class="bi bi-clipboard-check"></i>
+                        </div>
+                        <div>
+                            <div class="cfg-card-title">Dry Run</div>
+                            <div class="cfg-card-desc">Checks the saved settings and shows what would happen. Nothing is sent to the PACS or WhatsApp, and nothing is saved. Save your changes first.</div>
+                        </div>
+                    </div>
+                    <div class="cfg-body space-y-4">
+                        <div>
+                            <label>PACS viewer — accession to try</label>
+                            <div class="flex gap-2">
+                                <input type="text" id="dry-acc" class="inp inp-mono" placeholder="Blank = the most recent patient's accession">
+                                <button type="button" class="btn btn-ghost" onclick="dryRun('pacs')"><i class="bi bi-play-circle"></i> Dry run</button>
+                            </div>
+                            <div id="dry-pacs" class="dry-out"></div>
+                        </div>
+                        <div>
+                            <label>HL7 order — paste an ORM message from the RIS/HIS (optional)</label>
+                            <textarea id="dry-hl7" class="inp inp-mono" rows="5" placeholder="MSH|^~\&amp;|RIS|HIS|...&#10;PID|||MRN123^^^HIS||FAMILY^GIVEN||...|||||+96170000000&#10;ORC|NW|...|ACC100^HIS|...&#10;OBR|1||ACC100^HIS|CODE^Procedure|..."></textarea>
+                            <div class="flex justify-end mt-2">
+                                <button type="button" class="btn btn-ghost" onclick="dryRun('hl7')"><i class="bi bi-play-circle"></i> Dry run</button>
+                            </div>
+                            <div id="dry-hl7-out" class="dry-out"></div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
@@ -639,6 +674,30 @@
             badge.className = 'conn-badge fail';
             badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-current inline-block"></span> Network Error';
             showToast('Network error', 'error');
+        }
+    }
+
+    // ── Dry run (nothing sent, nothing saved) ─────────────────────────
+    async function dryRun(kind) {
+        const out = document.getElementById(kind === 'pacs' ? 'dry-pacs' : 'dry-hl7-out');
+        out.textContent = 'Checking…';
+        const body = kind === 'pacs'
+            ? { kind, accession: document.getElementById('dry-acc').value }
+            : { kind, message: document.getElementById('dry-hl7').value };
+        try {
+            const res  = await fetch('/admin/portal/dry-run', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+            });
+            const data = await res.json();
+            out.innerHTML = (data.checks || []).map(c => {
+                const icon = c.ok === true ? '<i class="bi bi-check-circle-fill" style="color:var(--success)"></i>'
+                           : c.ok === false ? '<i class="bi bi-x-circle-fill" style="color:#ef4444"></i>'
+                           : '<i class="bi bi-info-circle" style="color:var(--muted)"></i>';
+                return `<div class="dry-row">${icon}<div><div class="dry-label">${escHtml(c.label)}</div>`
+                     + `<div class="dry-detail">${escHtml(c.detail)}</div></div></div>`;
+            }).join('') || escHtml(data.error || 'No answer');
+        } catch (e) {
+            out.textContent = 'Dry run failed: ' + e;
         }
     }
 
