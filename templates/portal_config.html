@@ -285,15 +285,69 @@
                     </div>
                 </div>
 
-                <!-- ── 2. VIEWER LINK ─────────────────────────────────── -->
+                <!-- ── 2a. PACS VIEWER LOGIN (server-side relay) ────────── -->
                 <div class="cfg-card">
                     <div class="cfg-card-head">
                         <div class="cfg-card-icon" style="background:rgba(56,173,169,0.12);color:var(--accent2);">
                             <i class="bi bi-display"></i>
                         </div>
                         <div>
-                            <div class="cfg-card-title">DICOM Viewer Link</div>
-                            <div class="cfg-card-desc">After login the patient is sent to their own study through a signed link that expires</div>
+                            <div class="cfg-card-title">PACS Viewer Login
+                                {% if cfg.pacs_url_template %}<span class="conn-badge ok" style="margin-left:6px;">Active</span>{% endif %}
+                            </div>
+                            <div class="cfg-card-desc">For a viewer that opens from a login URL. RAYD sends that URL to the PACS itself: the patient never sees the account or its password.</div>
+                        </div>
+                    </div>
+                    <div class="cfg-body space-y-4">
+                        <div>
+                            <label>PACS Login URL</label>
+                            <input type="text" name="cfg_pacs_url_template" class="inp inp-mono"
+                                   placeholder="https://pacs-server/Portal?user_name={username}&amp;password={password}&amp;accession_number={accession}"
+                                   value="{{ cfg.pacs_url_template }}">
+                            <p class="text-[10px] text-[var(--muted)] mt-1">The address as the PACS expects it. RAYD fills {username} and {password} from the fields below and {accession} (or {mrn}) per patient. Must contain {accession}. Leave empty to use the signed link below instead.</p>
+                        </div>
+                        <div class="field-row cols-2">
+                            <div>
+                                <label>PACS Username</label>
+                                <input type="text" name="cfg_pacs_username" class="inp inp-mono"
+                                       placeholder="portal account" value="{{ cfg.pacs_username }}" autocomplete="off">
+                            </div>
+                            <div>
+                                <label>PACS Password
+                                    {% if secret_set.get('pacs_password') %}<span class="conn-badge ok" style="margin-left:6px;">Set</span>{% else %}<span class="conn-badge fail" style="margin-left:6px;">Not set</span>{% endif %}
+                                </label>
+                                <input type="password" name="cfg_pacs_password" class="inp inp-mono"
+                                       placeholder="{{ 'Leave blank to keep the current password' if secret_set.get('pacs_password') else 'PACS account password' }}"
+                                       value="" autocomplete="new-password">
+                                <p class="text-[10px] text-[var(--muted)] mt-1">Stored encrypted, never shown again after saving.</p>
+                            </div>
+                        </div>
+                        <div>
+                            <label>Viewer Address for Patients</label>
+                            <input type="text" name="cfg_pacs_proxy_public_url" class="inp inp-mono"
+                                   placeholder="Blank = this server's name on port 8443, e.g. https://results.hospital.com:8443"
+                                   value="{{ cfg.pacs_proxy_public_url }}">
+                            <p class="text-[10px] text-[var(--muted)] mt-1">Where patients' browsers reach the viewer. Only RAYD has to reach the PACS server. Open 8443/tcp on the firewall (or set the address your NAT maps to it).</p>
+                        </div>
+                        <div class="contract">
+                            <p class="font-bold mb-1">How it works</p>
+                            <p>After login the patient gets a one-time link to the viewer port, then a viewer session of 60 minutes.
+                               Every viewer request is checked against that session and relayed to the PACS; the first one is the login URL above,
+                               sent by the server. A request naming another accession or MRN is refused.
+                               The PACS session belongs to the account above: give it the fewest rights the PACS allows.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ── 2b. SIGNED VIEWER LINK ─────────────────────────────── -->
+                <div class="cfg-card">
+                    <div class="cfg-card-head">
+                        <div class="cfg-card-icon" style="background:rgba(56,173,169,0.12);color:var(--accent2);">
+                            <i class="bi bi-shield-lock"></i>
+                        </div>
+                        <div>
+                            <div class="cfg-card-title">Signed Viewer Link (alternative)</div>
+                            <div class="cfg-card-desc">Only for a PACS that checks a signed, expiring link. Used when the PACS Login URL above is empty.</div>
                         </div>
                     </div>
                     <div class="cfg-body space-y-4">
@@ -323,7 +377,7 @@
                                 <label>Link Lifetime (seconds)</label>
                                 <input type="number" name="cfg_viewer_link_ttl_seconds" class="inp inp-mono"
                                        min="30" max="3600" value="{{ cfg.viewer_link_ttl_seconds }}">
-                                <p class="text-[10px] text-[var(--muted)] mt-1">30 – 3600. The patient must open the link within this time.</p>
+                                <p class="text-[10px] text-[var(--muted)] mt-1">30 – 3600. The patient must open the link within this time (also the one-time link of the PACS login above).</p>
                             </div>
                         </div>
                         <div class="contract">

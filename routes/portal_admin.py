@@ -238,6 +238,7 @@ def test_whatsapp():
 _PORTAL_CONFIG_ALLOWED_KEYS = frozenset({
     'hospital_name', 'hospital_logo_url',
     'viewer_url_template', 'viewer_signing_secret', 'viewer_link_ttl_seconds',
+    'pacs_url_template', 'pacs_username', 'pacs_password', 'pacs_proxy_public_url',
     'twilio_account_sid', 'twilio_auth_token', 'twilio_whatsapp_from',
     'portal_base_url',
     'whatsapp_message_template', 'whatsapp_message_template_ar',
@@ -256,13 +257,19 @@ def _config_errors(values):
         if missing:
             errors.append("Viewer link template must contain " + ", ".join(missing)
                           + " — an unsigned link would let patients open any study.")
+    pacs = values.get('pacs_url_template', '')
+    if pacs:
+        if not re.match(r'^https?://[^/{}?#]+(/|\?|$)', pacs, re.I):
+            errors.append("PACS login URL must start with https:// (or http://) and a fixed server name.")
+        if '{accession}' not in pacs:
+            errors.append("PACS login URL must contain {accession}.")
     secret = values.get('viewer_signing_secret', '')
     if secret and len(secret) < 32:
         errors.append("Viewer signing secret must be at least 32 characters.")
     ttl = values.get('viewer_link_ttl_seconds', '')
     if ttl and not (ttl.isdigit() and 30 <= int(ttl) <= 3600):
         errors.append("Viewer link lifetime must be between 30 and 3600 seconds.")
-    for key in ('portal_base_url', 'hospital_logo_url'):
+    for key in ('portal_base_url', 'hospital_logo_url', 'pacs_proxy_public_url'):
         v = values.get(key, '')
         if v and not (re.match(r'^https?://', v, re.I) or (key == 'hospital_logo_url' and v.startswith('/static/'))):
             errors.append(f"{key.replace('_', ' ').capitalize()} must be an http(s) address.")
