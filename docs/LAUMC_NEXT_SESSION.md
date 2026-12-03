@@ -9,6 +9,8 @@ Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 
 ## Where we stopped (2026-12-03) — START HERE in a new session
 
+**3 Dec, afternoon.** Also built: Administration > **System Status** (V1 checks, V3 page, V4 alert emails, V7 who changed what, migration 0186), logs kept 5 weeks, README, the read-only Oracle account request (P1). See "Phase P" in the support section for what is left before the documents.
+
 **3 Dec.** Support quick wins built and tested, waiting for the deploy: `scripts/backup.sh` (S1),
 `scripts/restore.sh` (S2), `update.sh` backup-before-migrations + `--rollback` (S4),
 `scripts/healthcheck.sh` (V2), version in the footer and `/health` (V5), `scripts/support_bundle.sh`
@@ -332,7 +334,7 @@ report; Super Report first, with item 43.
 
 | # | Item | Who | Status |
 |---|------|-----|--------|
-| SUP | Support handover to Intermedic's staff (2 Dec): section "Support handover to Intermedic" below (plan + guide index) | operator / CHT | **S1, S2, S4, V2 (script), V5, V6 built 3 Dec**, waiting for the deploy; waiting: A1 role, S3 backup destination, S5 custodian, V4 recipients |
+| SUP | Support handover to Intermedic's staff (2 Dec): section "Support handover to Intermedic" below (plan + guide index) | operator / CHT | **S1, S2, S4, V1-V7, P5, P7 built 3 Dec**, waiting for the deploy; waiting: A1 role, S3 backup destination, S5 custodian, V4 recipients, P1 (vendor), P2-P4, P6, P8 |
 | 13-8b | SJH on in .env + `update.sh LAUMC` (13ce2d70) | operator | **Done** 23 Nov 15:38: "site SJH: database etl_db_sjh ready", migrations 0 s |
 | 13-8c | VACUUM ANALYZE on RH after the move | operator | **Done** (nothing in `pg_stat_progress_vacuum`, 23 Nov) |
 | 13-V | Validate SJH | — | **Closed 24 Nov** (operator): RAYD = PACS within 0.2 % on every year and device; Report 22 October exams RH 5,774 / SJH 4,491 vs RIS exams done 5,987 / 4,531 (gaps 3.6 % / 0.9 %: no-image exams OT/XT and RH's reports without images); first night with SJH on clean; SJH ≈ 74-76 % of RH in PACS and RIS |
@@ -430,13 +432,13 @@ Estimates in working days (build + test). Each task is done when its **Done when
 
 | # | Task | Est. | Done when | Status |
 |---|------|------|-----------|--------|
-| V1 | `utils/system_health.py`: one list of checks — containers, last ETL per phase, last HL7 per type, NLP backlog, disk, database sizes, certificate days left, scheduler jobs + next run, last backup, licence expiry. Per site database where it applies (rule 10) | 0.5 | tests for each check (green / amber / red) | To do |
+| V1 | `utils/system_health.py`: one list of checks — containers, last ETL per phase, last HL7 per type, NLP backlog, disk, database sizes, certificate days left, scheduler jobs + next run, last backup, licence expiry. Per site database where it applies (rule 10) | 0.5 | tests for each check (green / amber / red) | **Built 3 Dec**: `utils/system_health.py` (databases, migrations, import, HL7 ORU/ORM in every database, NLP, disk, certificate from the proxy, backup via logs/backup, version, BRAYN). No scheduler next-run (the page's worker may not hold the scheduler); licence expiry has no field to read |
 | V2 | `scripts/healthcheck.sh` and a wider `/readiness`, both from V1 | 0.25 | one command prints green/red per line | **Script built 3 Dec** (`scripts/healthcheck.sh`, `--problems` for alerts, limits in .env); `/readiness` and V1 follow with V3 |
-| V3 | Administration > System status page beside Resource Monitor (settings capability), (i) on every tile (`chart-explanations.js`) | 1 | page shows V1 on the test data; red explained in plain words | To do |
-| V4 | Alert emails through the one mail server (`worklist_email.send_mail`): ETL failed, no HL7 for N hours, disk > 85 %, certificate < 30 days, backup missing; one daily "all OK" | 1 | each alert raised once in tests, no repeat until fixed | Waiting V4 decision |
+| V3 | Administration > System status page beside Resource Monitor (settings capability), (i) on every tile (`chart-explanations.js`) | 1 | page shows V1 on the test data; red explained in plain words | **Built 3 Dec**: `routes/system_status.py`, Administration > System Status, (i) sys-overall / sys-checks / sys-alerts / sys-changes; `/readiness` now gives the same states (no detail) |
+| V4 | Alert emails through the one mail server (`worklist_email.send_mail`): ETL failed, no HL7 for N hours, disk > 85 %, certificate < 30 days, backup missing; one daily "all OK" | 1 | each alert raised once in tests, no repeat until fixed | **Built 3 Dec**: `utils/health_alerts.py`, job every 15 min; recipients set on the page (off while empty); daily check after RAYD_HC_DAILY_HOUR (7). Waiting: the recipients (decision V4) |
 | V5 | Version (commit, date) in the footer and on the status page | 0.1 | visible on every page | **Built 3 Dec**: `utils/version.py`, footer "v <commit> <date>", `/health`; VERSION written by `update.sh` |
 | V6 | `scripts/support_bundle.sh`: `docker ps`, last log lines per container, `etl_job_log` tail, applied migrations, version, disk; **no patient data** (no names, MRNs, accession numbers) | 0.5 | archive produced and checked for patient identifiers | **Built 3 Dec**: checked on the local stack — no HL7 line, no 5+ digit number, no SQL values (STATEMENT/DETAIL dropped), no query strings |
-| V7 | Audit of settings, mapping and BRAYN changes into `user_audit_log` (new categories), shown on a page | 1 | a setting change, a device change and the BRAYN switch each leave a row | To do |
+| V7 | Audit of settings, mapping and BRAYN changes into `user_audit_log` (new categories), shown on a page | 1 | a setting change, a device change and the BRAYN switch each leave a row | **Built 3 Dec**: migration 0186 (`config_change_log`, trigger on settings, devices, hours, closed days, db_params, go-live, BRAYN rules/placeholders; people only; secrets ***), `utils/change_log.py`; shown on System Status |
 
 #### Phase A — Access
 
@@ -445,6 +447,19 @@ Estimates in working days (build + test). Each task is done when its **Done when
 | A1 | Role for the staff | meeting | decided | Waiting operator |
 | A2 | Only if neither role fits: a `support` capability in `utils/roles.py` (status, logs, users; no mapping, no BRAYN) | 0.5 | `tests/test_roles_access.py` passes with it | Depends on A1 |
 | A3 | Read-only deploy key on the server; named person for `update.sh` | 0.1 | `git fetch` works with the key | Waiting operator |
+
+##### Phase P — Before documenting (added 3 Dec: fix what the guide would otherwise have to explain)
+
+| # | Task | Who | Status |
+|---|------|-----|--------|
+| P1 | Read-only Oracle account for the ETL instead of SYS (whoever holds RAYD's database and SECRET_KEY holds the PACS today) | PACS vendor / hospital DBA, then CHT switches DB Manager | **Request ready**: `scripts/sql/rayd_readonly_account_oracle.sql` (MEDISTORE, AUDITING.AUDIT_LOG, CDSURF.TASKS; RIS owner to confirm). Send it now: it takes time |
+| P2 | Named server logins (sudo) for each Intermedic support person; no shared CHT account | Intermedic IT | Open |
+| P3 | Read-only deploy key on the server (`git fetch` only) | CHT + Intermedic IT | Open (= A3) |
+| P4 | Change the passwords only CHT should know (`MASTER_ADMIN_KEY`, database password in .env) and record where each secret lives | CHT + custodian | Open (with S5) |
+| P5 | Logs kept 5 weeks instead of 1-2 (`utils/logger.py`) | CHT | **Built 3 Dec** |
+| P6 | Server clean-up: stray files at the top of /opt/rayd, the SJH-move dumps in /opt/rayd/backups (`etl_db_before_sjh_move_*.dump`, now covered by the nightly backups) | operator on the server | Open: `ls -la /opt/rayd /opt/rayd/backups` first, then remove what is not RAYD's |
+| P7 | `README.md` (support table, which script is for whom), `sjh_move.sh` marked retired | CHT | **Built 3 Dec** |
+| P8 | Who supports Mirth (on the PACS server): Intermedic, the PACS vendor or CHT | operator | Open: decision |
 
 #### Phase D — The support guide (its index is below)
 

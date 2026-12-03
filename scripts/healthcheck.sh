@@ -35,6 +35,10 @@ line() {   # line OK|WARN|FAIL "what" "detail"
 }
 # Hours since a timestamp the database gives (epoch seconds), "" when none.
 hours_since() { [ -n "$1" ] && echo $(( ( $(date +%s) - ${1%.*} ) / 3600 )); }
+# RAYD writes these times as hospital time without a zone (Python datetime.now(): ETL log, HL7
+# received_at), while LAUMC's Postgres runs on UTC: hours are counted in SQL against hospital time.
+HOSP_TZ="$(env_get TZ)"; HOSP_TZ="${HOSP_TZ:-Asia/Beirut}"
+hours_sql() { echo "SELECT FLOOR(EXTRACT(EPOCH FROM (now() AT TIME ZONE '$HOSP_TZ') - MAX($1)) / 3600)::int FROM $2"; }
 grade_hours() {   # grade_hours "what" hours warn fail "fix"
     if [ -z "$2" ]; then line WARN "$1" "never received — $5"
     elif [ "$2" -ge "$4" ]; then line FAIL "$1" "last ${2} h ago — $5"
@@ -81,8 +85,7 @@ if [ -d "$RAYD/migrations" ]; then
 fi
 
 # ── nightly import (the ETL runs once, on the main database, for every hospital) ──
-LAST_OK="$(sql "SELECT EXTRACT(EPOCH FROM MAX(start_time))::bigint FROM etl_job_log WHERE job_name = 'STUDIES_ETL' AND status = 'SUCCESS'")"
-H="$(hours_since "$LAST_OK")"
+H="$(sql "$(hours_sql start_time "etl_job_log WHERE job_name = 'STUDIES_ETL' AND status = 'SUCCESS'")")"
 if [ -z "$H" ]; then line FAIL "nightly import" "no successful import of studies on record — ETL Control Room, or: sudo docker logs $APP_CONTAINER | grep -i etl"
 elif [ "$H" -ge "$ETL_MAX" ]; then
     LAST="$(sql "SELECT status || ' at ' || to_char(start_time, 'DD/MM HH24:MI') FROM etl_job_log WHERE job_name = 'STUDIES_ETL' ORDER BY start_time DESC LIMIT 1")"
@@ -94,14 +97,13 @@ STUCK="$(sql "SELECT string_agg(DISTINCT job_name, ', ') FROM etl_job_log WHERE 
 [ -n "$STUCK" ] && line WARN "import steps stuck" "running for over 4 h: $STUCK"
 
 # ── HL7 ──────────────────────────────────────────────────────────────────────
-ORU="$(sql "SELECT EXTRACT(EPOCH FROM MAX(received_at))::bigint FROM hl7_oru_reports")"
-grade_hours "radiology reports (ORU)" "$(hours_since "$ORU")" "$ORU_W" "$ORU_F" "is Mirth sending? listener: sudo docker logs $APP_CONTAINER | grep -i mllp; firewall: scripts/hl7_firewall.sh"
+grade_hours "radiology reports (ORU)" "$(sql "$(hours_sql received_at hl7_oru_reports)")" "$ORU_W" "$ORU_F" "is Mirth sending? listener: sudo docker logs $APP_CONTAINER | grep -i mllp; firewall: scripts/hl7_firewall.sh"
 ORM=""
 for db in $DBS; do
-    t="$(sql "SELECT EXTRACT(EPOCH FROM MAX(received_at))::bigint FROM hl7_orders" "$db" 2>/dev/null)"
-    [ -n "$t" ] && { [ -z "$ORM" ] || [ "$t" -gt "$ORM" ]; } && ORM="$t"
+    t="$(sql "$(hours_sql received_at hl7_orders)" "$db" 2>/dev/null)"
+    [ -n "$t" ] && { [ -z "$ORM" ] || [ "$t" -lt "$ORM" ]; } && ORM="$t"
 done
-grade_hours "HIS orders (ORM)" "$(hours_since "$ORM")" "$ORM_W" "$ORM_F" "is the HIS sending through Mirth? same listener as the reports"
+grade_hours "HIS orders (ORM)" "$ORM" "$ORM_W" "$ORM_F" "is the HIS sending through Mirth? same listener as the reports"
 
 # ── NLP worker: reports waiting to be analysed ───────────────────────────────
 BACKLOG="$(sql "SELECT COUNT(*) FROM hl7_oru_reports r WHERE r.received_at BETWEEN now() - interval '7 days' AND now() - interval '1 hour' AND NOT EXISTS (SELECT 1 FROM hl7_oru_analysis a WHERE a.report_id = r.id)")"

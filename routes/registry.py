@@ -276,6 +276,8 @@ def register_blueprints(app):
     app.register_blueprint(brayn_bp)              # BRAYN console, admin only
     from routes.email_server import email_server_bp
     app.register_blueprint(email_server_bp)       # the mail server every feature sends through, admin only
+    from routes.system_status import system_status_bp
+    app.register_blueprint(system_status_bp)      # health checks, alert emails, recent changes (support handover)
     from routes.site_controller import site_bp
     app.register_blueprint(site_bp)               # the site switch in the header (item 13a)
 

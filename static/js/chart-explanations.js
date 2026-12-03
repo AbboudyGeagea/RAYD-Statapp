@@ -13,7 +13,7 @@
  *   <i class="bi bi-info-circle chart-info-icon" data-explain="r22-tree"
  *      role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i>
  *
- * Keys are per page: r22- (Report 22), r25- (Report 25), and so on. tests/test_chart_explanations.py fails when a
+ * Keys are per page: r22- (Report 22), r25- (Report 25), sys- (System status), and so on. tests/test_chart_explanations.py fails when a
  * template names a key that has no text here, or a page with icons does not load this file.
  */
 
@@ -383,6 +383,31 @@ const ChartExplanations = {
       purpose: 'The staff of the hospital picked at the top, on the RIS and PACS, grouped by PACS group and RIS role, with whether they count as having left. Built every night from the RIS staff list and the PACS accounts. Hospital = the hospital of the person\'s PACS groups (ad = Rizk Hospital, SJ = Saint John) and of their RIS record; someone at both hospitals is listed in both; someone neither names is listed where they worked in the period, else under Rizk Hospital ("Not known").',
       valueMeaning: 'Left = no active row on the RIS (and no active person shares the login), or every PACS account set to a leaver status (suspended, disabled; the list is shown above the table). A lock after wrong passwords does not count, nor does having no PACS account. A RIS person and a PACS login are linked by the login in the RIS resource ID, else by e-mail. Signed = studies whose report the login last composed, in the period; performed = RIS exams the person is on, in the period.',
       interpretation: 'Left but signed or performed in the period: the RIS or PACS still has them inactive by mistake, or a shared account; fix the RIS or PACS before switching on. Once on, they read "Former staff" on every report, and every total keeps their studies.'
+    },
+    // ── Administration > System status (support handover, 2026-12-03) ─────────────
+    'sys-overall': {
+      title: 'Overall',
+      purpose: 'The worst state among the checks below, when the page was opened.',
+      valueMeaning: 'All OK = every check passed. Check = at least one warning: RAYD works, but something needs a look soon. Problem = at least one check failed: something users rely on is not working or is out of date. Failed, Warnings and OK count the checks in each state.',
+      interpretation: 'Open the page each morning, or rely on the alert emails. A warning that stays for days becomes tomorrow\'s problem.'
+    },
+    'sys-checks': {
+      title: 'Health checks',
+      purpose: 'What RAYD checks about itself: the databases answer and are up to date, last night\'s import from the PACS and RIS worked, radiology reports and HIS orders are arriving, reports are being analysed, there is disk space, the HTTPS certificate is valid, and a backup was made.',
+      valueMeaning: 'Each line: its state, what was found ("last one 2 h ago") and, when it is not OK, what to do. Failed comes first, then warnings. Info lines only tell you something (the version running, whether BRAYN is on). Times are hospital time.',
+      interpretation: 'Do what the line says; if it does not help, send CHT a support bundle (the command under the table). The containers themselves (web, database, NLP worker, proxy) are checked by the server command, which sees them; this page judges them by what they leave behind.'
+    },
+    'sys-alerts': {
+      title: 'Alert emails',
+      purpose: 'Who is told by email when a check goes wrong, so nobody has to watch this page.',
+      valueMeaning: 'The checks run every 15 minutes. One email when a check gets worse or is OK again, never the same problem twice in a row, and one daily check after the hour shown ("all OK" or the open problems), so a quiet inbox never means the alerts stopped. Addresses must be in the mail server\'s allowed domains.',
+      interpretation: 'Put at least two people, e.g. the support team\'s shared mailbox and the radiology manager. Use "Send a test now" after any change to the mail server.'
+    },
+    'sys-changes': {
+      title: 'Recent changes',
+      purpose: 'Who changed RAYD\'s configuration, when, and from what to what: settings of every page, the mail server, the BRAYN switch, devices and their opening hours, closed days, database connections, the ETL start date and BRAYN\'s lists.',
+      valueMeaning: 'One line per change a person made in RAYD; saving a form without changing a value is not a change. Passwords, secrets and tokens show as ***. The nightly import and other automatic jobs are not listed. A second database (e.g. SJH) is named next to the change.',
+      interpretation: 'First stop when "it worked yesterday": a setting or device changed just before the problem started is the usual cause. Changes to users and their access are in the Activity Log.'
     },
     'r27-his-report': {
       title: 'HIS orders vs RIS',

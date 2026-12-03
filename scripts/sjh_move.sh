@@ -1,4 +1,8 @@
 #!/bin/bash
+# ── RETIRED (2026-12-03): ONE-OFF, DONE. SJH was moved on 21 Nov 2026 and validated on 24 Nov. ──
+# Kept for the record only. Run again, it finds the move recorded and stops ("nothing to do");
+# never needed for support. Backups: scripts/backup.sh.
+#
 # scripts/sjh_move.sh — SJH into its own database, unattended (LAUMC item 13b; the runbook in
 # docs/LAUMC_NEXT_SESSION.md item 13, steps 0-5, as one script).
 #

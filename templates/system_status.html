@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>RAYD | System Status</title>
+    <script src="{{ url_for('static', filename='js/tailwind.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap-icons.css') }}">
+    <script src="{{ url_for('static', filename='js/chart-explanations.js') }}" defer></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background: #181f1c; color: #e2e8f0; }
+        [hidden] { display: none !important; }
+        .card { background: #232b28; border-radius: 1.25rem; padding: 1.5rem; border: 1px solid #28332e; }
+        .card h3 { color: #fff; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: .12em; margin-bottom: .9rem; }
+        .hint { color: #64748b; font-size: 11.5px; margin-top: 4px; display: block; }
+        .input-field { background: #141b19; border: 1px solid #334155; color: #e2e8f0; padding: .6rem .9rem; border-radius: .75rem; width: 100%; font-size: .85rem; outline: none; }
+        .input-field:focus { border-color: #38bdf8; }
+        .btn-primary { background: #38bdf8; color: #0c1a22; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; padding: .65rem 1.3rem; border-radius: .75rem; border: none; cursor: pointer; }
+        .btn-ghost { background: transparent; color: #94a3b8; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; padding: .65rem 1.3rem; border-radius: .75rem; border: 1px solid #334155; cursor: pointer; }
+        .btn-primary:hover, .btn-ghost:hover { opacity: .85; }
+        .btn-primary:disabled, .btn-ghost:disabled { opacity: .5; cursor: wait; }
+        .tile { border-radius: 1rem; padding: .9rem 1.1rem; border: 1px solid #28332e; background: #1c2421; }
+        .tile .n { font-size: 1.6rem; font-weight: 900; line-height: 1; }
+        .tile .l { font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .15em; color: #64748b; margin-top: 6px; }
+        .lv { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+        .lv-ok   { color: #34d399; background: rgba(16,185,129,.12); }
+        .lv-info { color: #94a3b8; background: rgba(148,163,184,.12); }
+        .lv-warn { color: #fbbf24; background: rgba(245,158,11,.12); }
+        .lv-fail { color: #f87171; background: rgba(239,68,68,.14); }
+        table.t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+        table.t th { text-align: left; font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .12em; color: #64748b; padding: 8px 10px; border-bottom: 1px solid #28332e; }
+        table.t td { padding: 9px 10px; border-bottom: 1px solid #222b28; vertical-align: top; }
+        .fix { color: #94a3b8; font-size: 11.5px; margin-top: 3px; }
+        .msg { border-radius: .75rem; padding: .6rem .9rem; font-size: 12.5px; }
+        .msg-ok { background: rgba(16,185,129,.1); color: #a7f3d0; border: 1px solid rgba(16,185,129,.25); }
+        .msg-err { background: rgba(244,63,94,.1); color: #fecdd3; border: 1px solid rgba(244,63,94,.25); }
+        body.light { background: #f0f4f8 !important; color: #1a202c !important; }
+        body.light main { background: #f0f4f8 !important; }
+        body.light .card, body.light .tile { background: #ffffff; border-color: #e2e8f0; }
+        body.light .card h3 { color: #1a202c; }
+        body.light .input-field { background: #ffffff; border-color: #cbd5e1; color: #1a202c; }
+        body.light table.t td { border-color: #edf2f7; }
+        body.light .fix { color: #475569; }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden {{ 'light' if ui_theme == 'light' }}">
+    {% include '_header.html' %}
+    <div class="flex flex-1 overflow-hidden">
+        {% include '_sidebar.html' %}
+        <main class="flex-1 overflow-y-auto p-8 bg-[#181f1c]">
+            <div class="max-w-5xl mx-auto space-y-4">
+                <div class="flex items-end justify-between gap-4 flex-wrap">
+                    <div>
+                        <h2 class="text-2xl font-black uppercase tracking-tight">System Status</h2>
+                        <p class="hint">Is RAYD working? Each line says what was found and, when something is wrong, what to do.
+                            Checked {{ checked_at.strftime('%d/%m/%Y %H:%M') }}.</p>
+                    </div>
+                    <button class="btn-ghost" onclick="location.reload()"><i class="bi bi-arrow-clockwise"></i> Check again</button>
+                </div>
+
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div class="tile"><div class="n {{ 'text-red-400' if overall == 'fail' else ('text-amber-300' if overall == 'warn' else 'text-emerald-400') }}">
+                        {{ {'fail': 'Problem', 'warn': 'Check', 'ok': 'All OK'}[overall] }}</div>
+                        <div class="l">Overall<i class="bi bi-info-circle chart-info-icon ml-1" data-explain="sys-overall" role="button" tabindex="0" aria-label="About this tile" title="About this tile"></i></div></div>
+                    <div class="tile"><div class="n text-red-400">{{ counts.fail }}</div><div class="l">Failed</div></div>
+                    <div class="tile"><div class="n text-amber-300">{{ counts.warn }}</div><div class="l">Warnings</div></div>
+                    <div class="tile"><div class="n text-emerald-400">{{ counts.ok }}</div><div class="l">OK</div></div>
+                </div>
+
+                <section class="card">
+                    <h3>Health checks<i class="bi bi-info-circle chart-info-icon ml-1" data-explain="sys-checks" role="button" tabindex="0" aria-label="About this table" title="About this table"></i></h3>
+                    <table class="t" id="checks">
+                        <thead><tr><th style="width:110px">State</th><th style="width:230px">Check</th><th>Found / what to do</th></tr></thead>
+                        <tbody>
+                        {% for lvl in ['fail', 'warn', 'ok', 'info'] %}{% for c in checks if c.level == lvl %}
+                            <tr data-level="{{ c.level }}">
+                                <td><span class="lv lv-{{ c.level }}">{{ {'fail': 'Failed', 'warn': 'Warning', 'ok': 'OK', 'info': 'Info'}[c.level] }}</span></td>
+                                <td class="font-bold">{{ c.label }}</td>
+                                <td>{{ c.detail }}{% if c.fix and c.level in ('warn', 'fail', 'info') %}<div class="fix"><i class="bi bi-arrow-return-right"></i> {{ c.fix }}</div>{% endif %}</td>
+                            </tr>
+                        {% endfor %}{% endfor %}
+                        </tbody>
+                    </table>
+                    <p class="hint">On the server the same checks, plus the containers: <code>sudo bash /opt/rayd/scripts/healthcheck.sh</code>.
+                        For CHT: <code>sudo bash /opt/rayd/scripts/support_bundle.sh</code>.</p>
+                </section>
+
+                <section class="card">
+                    <h3>Alert emails<i class="bi bi-info-circle chart-info-icon ml-1" data-explain="sys-alerts" role="button" tabindex="0" aria-label="About alert emails" title="About alert emails"></i></h3>
+                    {% if not mail_ready %}
+                    <p class="msg msg-err mb-3"><i class="bi bi-exclamation-triangle-fill"></i> The mail server is not set:
+                        nothing can be sent until it is (<a class="underline" href="{{ url_for('email_server.page') }}">Email Server</a>).</p>
+                    {% endif %}
+                    <label class="hint" for="al-to" style="margin-bottom:6px">Send alerts to (comma separated, the mail server's allowed domains only; empty = off)</label>
+                    <input class="input-field" id="al-to" value="{{ recipients }}" placeholder="it.support@laumc.com, radiology.manager@laumc.com">
+                    <div class="flex gap-2 mt-3 flex-wrap">
+                        <button class="btn-primary" id="al-save">Save</button>
+                        <button class="btn-ghost" id="al-test" {% if not recipients %}disabled{% endif %}>Send a test now</button>
+                    </div>
+                    <div id="al-msg" class="msg mt-3" role="status" hidden></div>
+                    <p class="hint mt-3">Checked every 15 minutes. An email when a check gets worse or is OK again, and a daily check
+                        after {{ '%02d' % daily_hour }}:00 — "all OK" or the open problems.
+                        {% if alert_state.last_sent %}Last sent: {{ alert_state.last_sent }}.{% endif %}
+                        {% if alert_state.last_error %}<span class="text-red-400">Last error: {{ alert_state.last_error }}</span>{% endif %}</p>
+                </section>
+
+                <section class="card">
+                    <h3>Recent changes<i class="bi bi-info-circle chart-info-icon ml-1" data-explain="sys-changes" role="button" tabindex="0" aria-label="About this table" title="About this table"></i></h3>
+                    {% if changes %}
+                    <table class="t" id="changes">
+                        <thead><tr><th style="width:130px">When</th><th style="width:110px">Who</th><th style="width:170px">What</th><th>Change</th></tr></thead>
+                        <tbody>
+                        {% for r in changes %}
+                            <tr>
+                                <td>{{ r.when.strftime('%d/%m/%Y %H:%M') }}</td>
+                                <td class="font-bold">{{ r.who }}</td>
+                                <td>{{ r.what }} <span class="hint" style="display:inline">{{ r.action }}{% if r.db != 'main' %} · {{ r.db }}{% endif %}</span><div class="fix">{{ r.key }}</div></td>
+                                <td style="word-break:break-word">{{ r.detail }}</td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <p class="hint">No change recorded yet. Settings, devices and their hours, database connections and BRAYN's lists
+                        are recorded from now on, with who changed them.</p>
+                    {% endif %}
+                    <p class="hint">Logins and changes to users and their access: <a class="underline" href="{{ url_for('admin.audit_log') }}">Activity Log</a>.</p>
+                </section>
+            </div>
+        </main>
+    </div>
+    {% include '_footer.html' %}
+    <script>
+    (function () {
+        const $ = id => document.getElementById(id);
+        function say(text, ok) { const m = $('al-msg'); m.textContent = text; m.className = 'msg mt-3 ' + (ok ? 'msg-ok' : 'msg-err'); m.hidden = false; }
+        async function post(url, body) {
+            const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.message || ('HTTP ' + r.status));
+            return d;
+        }
+        $('al-save').addEventListener('click', async () => {
+            $('al-save').disabled = true;
+            try {
+                const d = await post({{ url_for('system_status.save_alerts')|tojson }}, {recipients: $('al-to').value});
+                $('al-to').value = d.recipients.join(', ');
+                $('al-test').disabled = !d.recipients.length;
+                say(d.message, true);
+            } catch (e) { say(e.message, false); } finally { $('al-save').disabled = false; }
+        });
+        $('al-test').addEventListener('click', async () => {
+            $('al-test').disabled = true;
+            try { say((await post({{ url_for('system_status.test_alert')|tojson }})).message, true); }
+            catch (e) { say(e.message, false); } finally { $('al-test').disabled = false; }
+        });
+    })();
+    </script>
+</body>
+</html>

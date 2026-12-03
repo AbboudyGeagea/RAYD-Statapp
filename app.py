@@ -1147,6 +1147,29 @@ def create_app():
         coalesce=True,
     )
 
+    def health_alerts_job():
+        # Support handover V4: the health checks (utils/system_health.py) every 15 minutes, an
+        # email to the recipients of Administration > System status when one gets worse or is OK
+        # again, and a daily check. Main database; off while no recipient is set.
+        with app.app_context():
+            try:
+                from utils import health_alerts
+                health_alerts.run()
+            except Exception as e:
+                db.session.rollback()
+                logger.error(f"🛑 [Health] alert round failed: {e}", exc_info=True)
+
+    scheduler.add_job(
+        func=health_alerts_job,
+        trigger='interval',
+        minutes=15,
+        id='health_alerts',
+        name='Health checks and alert emails (every 15 minutes)',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     # Only start scheduler and HL7 listener when running as server, not manual ETL
     # (manual_mode computed earlier — see STARTUP: AUTO-TRIGGER ETL IF DB IS EMPTY)
     if not manual_mode:

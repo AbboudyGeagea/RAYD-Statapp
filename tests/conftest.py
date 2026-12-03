@@ -77,6 +77,8 @@ DATA_TABLES = [
     'brayn_study_state', 'brayn_interface_stats', 'brayn_unknown_values',
     # Report AI's stored forecasts (migration 0169)
     'ai_forecast_check', 'ai_forecast', 'ai_forecast_run',
+    # who changed what (migration 0186)
+    'config_change_log',
 ]
 
 # Emptied with TRUNCATE before the DELETEs: crn_events rejects DELETE (an append-only
@@ -256,6 +258,8 @@ def app(database_url):
     flask_app.register_blueprint(report_37_bp)
     from routes.email_server import email_server_bp
     flask_app.register_blueprint(email_server_bp)
+    from routes.system_status import system_status_bp
+    flask_app.register_blueprint(system_status_bp)
     # the site switch in the header (item 13a)
     from routes.site_controller import site_bp
     flask_app.register_blueprint(site_bp)

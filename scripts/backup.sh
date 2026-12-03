@@ -37,6 +37,7 @@ say()  { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
 fail() {
     say "BACKUP FAILED: $*"
     echo "$(date '+%F %T') FAILED $MODE: $*" > "$BACKUP_ROOT/LAST_STATUS"
+    cp "$BACKUP_ROOT/LAST_STATUS" "$LOG_DIR/" 2>/dev/null
     [ -n "${DIR:-}" ] && [ -d "$DIR" ] && rm -rf "$DIR"
     exit 1
 }
@@ -155,5 +156,8 @@ for kind in nightly pre-update before-restore manual; do
 done
 
 echo "$(date '+%F %T') OK $MODE $DIR; off-server: $COPIED" > "$BACKUP_ROOT/LAST_STATUS"
+# The same for the web app, which sees /opt/rayd/logs but not the backups (System status page,
+# alert emails: utils/system_health.py).
+cp "$BACKUP_ROOT/LAST_OK" "$BACKUP_ROOT/LAST_STATUS" "$LOG_DIR/" 2>/dev/null
 case "$COPIED" in *FAILED*) exit 3 ;; esac
 exit 0

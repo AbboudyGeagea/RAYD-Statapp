@@ -1,48 +1,26 @@
 from flask import Blueprint, jsonify
-from sqlalchemy import text
 
 health_bp = Blueprint("health", __name__)
 
 
 @health_bp.route("/health")
 def health():
+    """The app answers. No database query: cheap enough for any monitor to call often."""
     from utils.version import version_info
     return jsonify({"status": "ok", "service": "rayd-statapp", **version_info()})
 
 
 @health_bp.route("/readiness")
 def readiness():
-    from db import db
-    checks = {}
-    all_ready = True
+    """The checks of the System status page (utils/system_health.py), state only.
 
-    # DB check
-    try:
-        db.session.execute(text("SELECT 1"))
-        checks["db"] = "ok"
-    except Exception as e:
-        checks["db"] = f"error: {e}"
-        all_ready = False
-
-    # NLP worker check (indirect — last hl7_oru_analysis row)
-    try:
-        row = db.session.execute(text(
-            "SELECT analyzed_at FROM hl7_oru_analysis ORDER BY analyzed_at DESC LIMIT 1"
-        )).fetchone()
-        if row is None:
-            checks["nlp_worker"] = "unknown"
-        else:
-            from datetime import datetime, timezone
-            age_sec = (datetime.now(timezone.utc).replace(tzinfo=None) - row[0]).total_seconds()
-            if age_sec < 86400:  # within last 24h
-                checks["nlp_worker"] = "ok"
-            else:
-                checks["nlp_worker"] = f"stale: last_analyzed_at={row[0].isoformat()}"
-    except Exception as e:
-        checks["nlp_worker"] = f"error: {e}"
-
-    status_code = 200 if all_ready else 503
+    Open without signing in (an external monitor calls it), so it says which check is in which
+    state and nothing more: no detail, no path, no count. 503 while any check has failed.
+    """
+    from utils.system_health import overall, run_checks
+    checks = run_checks()
+    state = overall(checks)
     return jsonify({
-        "status": "ready" if all_ready else "not_ready",
-        "checks": checks,
-    }), status_code
+        "status": {"ok": "ready", "warn": "degraded", "fail": "not_ready"}[state],
+        "checks": {c["key"]: c["level"] for c in checks if c["level"] != "info"},
+    }), (503 if state == "fail" else 200)

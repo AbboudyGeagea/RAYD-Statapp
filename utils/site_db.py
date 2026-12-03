@@ -554,6 +554,11 @@ def _install_hooks(app, engine):
         init_query_monitor(app, engine)
     except Exception:
         logger.exception("query monitor not installed on a site database")
+    try:
+        from utils.change_log import install as install_change_log
+        install_change_log(engine)
+    except Exception:
+        logger.exception("change log hook not installed on a site database")
 
 
 # ── the copy of users in each site database ───────────────────────────────────

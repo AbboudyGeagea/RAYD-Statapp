@@ -193,6 +193,13 @@ def init_db(app):
             install_clock(db.engine)
     except Exception:
         logger.exception("BRAYN clock hook not installed")
+    # Who changed what (migration 0186): each transaction of a signed-in user's request names them.
+    try:
+        with app.app_context():
+            from utils.change_log import install as install_change_log
+            install_change_log(db.engine)
+    except Exception:
+        logger.exception("change log hook not installed")
 
 def get_pg_engine():
     return db.engine

@@ -4,7 +4,7 @@ utils/logger.py
 Centralized structured logging for RAYD-Statapp.
 
 Log files:  /opt/rayd/logs/<sidebar-folder>/<module>.log
-Rotation:   every 7 days (1 backup kept, then purged)
+Rotation:   every 7 days, 5 backups kept (about 5 weeks), then purged
 Override:   set RAYD_LOG_DIR env var to change the root path
 
 Call setup_logging() once at app startup (app.py does this).
@@ -128,7 +128,9 @@ class _RoutingFileHandler(logging.Handler):
                 log_path,
                 when="D",
                 interval=7,
-                backupCount=1,
+                # 5 weeks kept (support handover, 2026-12-03): a problem reported after a long
+                # weekend or a holiday must still be in the log. Was 1 (7-14 days).
+                backupCount=5,
                 encoding="utf-8",
             )
             handler.setFormatter(logging.Formatter(_FORMAT, datefmt=_DATE_FMT))

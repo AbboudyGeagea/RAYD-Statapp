@@ -121,6 +121,10 @@
             </a>
             {% endif %}
             {% if can('settings') %}
+            <a href="{{ url_for('system_status.page') }}"
+               class="sidebar-item {% if ep.startswith('system_status.') %}active{% endif %} flex items-center gap-3 px-3 py-2 text-xs font-bold">
+                <i class="bi bi-heart-pulse-fill flex-shrink-0" style="color:#34d399;"></i> System Status
+            </a>
             <a href="{{ url_for('email_server.page') }}"
                class="sidebar-item {% if ep.startswith('email_server.') %}active{% endif %} flex items-center gap-3 px-3 py-2 text-xs font-bold">
                 <i class="bi bi-envelope-at-fill flex-shrink-0" style="color:#fbbf24;"></i> Email Server
