@@ -12,14 +12,33 @@
 # └─────────────────────────────────────────────────────────────┘
 #
 # Usage:
-#   sudo bash update.sh              # pulls from main
-#   sudo bash update.sh CHN          # pulls from CHN branch
-#   sudo bash update.sh Mazloum      # pulls from Mazloum branch
-#   sudo bash update.sh <LAUMC>        # pulls from LAUMC branch
+#   sudo bash update.sh              # pulls the branch checked out now
+#   sudo bash update.sh LAUMC        # pulls from LAUMC branch
+#   sudo bash update.sh LAUMC --no-backup   # skip the database backup (not advised)
+#   sudo bash update.sh --rollback   # back to the code that ran before the last update
+#   sudo bash update.sh --rollback --with-database
+#                                    # ... and the databases as they were before it (loses what
+#                                    #     was written since: see scripts/restore.sh)
+#
+# Backup and rollback (support handover S4, 2026-12-03): when the update brings database
+# migrations, scripts/backup.sh takes a backup of every database first; no backup, no update.
+# The commit that ran before, the new one and the backup are written to .last_deploy (and
+# logs/deploys.log), which --rollback reads. The code's version goes in VERSION (footer, /health).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+
+ROLLBACK=0; WITH_DB=0; NO_BACKUP=0; BRANCH_ARG=""
+for a in "$@"; do
+    case "$a" in
+        --rollback) ROLLBACK=1 ;;
+        --with-database) WITH_DB=1 ;;
+        --no-backup) NO_BACKUP=1 ;;
+        -*) echo "unknown option $a"; exit 2 ;;
+        *) BRANCH_ARG="$a" ;;
+    esac
+done
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 info()  { echo -e "${CYAN}[INFO]${NC}  $*"; }
@@ -33,7 +52,13 @@ if [ -f .sjh_move.pid ] && kill -0 "$(cat .sjh_move.pid 2>/dev/null)" 2>/dev/nul
     error "The SJH move is running (scripts/sjh_move.sh, pid $(cat .sjh_move.pid)). Deploy when it has finished: tail -f $(ls -t logs/sjh_move_*.log 2>/dev/null | head -1)"
 fi
 
-BRANCH="${1:-$(git rev-parse --abbrev-ref HEAD)}"
+BRANCH="${BRANCH_ARG:-$(git rev-parse --abbrev-ref HEAD)}"
+export RAYD_DIR="$SCRIPT_DIR"
+mkdir -p "$SCRIPT_DIR/logs"
+write_version() {
+    { echo "$(git rev-parse --short=8 HEAD) $(git log -1 --format=%cd --date=format:%d/%m/%Y)"
+      echo "branch $BRANCH, deployed $(date '+%d/%m/%Y %H:%M')"; } > VERSION
+}
 
 # ── Fixed credentials (same as install.sh) ────────────────────────────────────
 PG_USER="etl_user"
@@ -62,11 +87,79 @@ echo ""
 # ──────────────────────────────────────────────────────
 # STEP 1: Pull latest code
 # ──────────────────────────────────────────────────────
-info "Step 1/3 — Pulling latest code from '$BRANCH'..."
-git fetch origin || error "git fetch failed. Check remote URL and credentials."
-git checkout "$BRANCH" || error "git checkout $BRANCH failed."
-git reset --hard "origin/$BRANCH" || error "git reset failed."
-ok "Code up to date with '$BRANCH'."
+PREV_COMMIT="$(git rev-parse HEAD)"
+BACKUP_DIR_USED=""
+
+if [ $ROLLBACK = 1 ]; then
+    # ── ROLLBACK: the code (and on request the databases) as before the last update ──
+    [ -f .last_deploy ] || error "No update recorded (.last_deploy) — nothing to roll back to."
+    LD_PREV="$(sed -n 's/^previous=//p' .last_deploy)"
+    LD_NEW="$(sed -n 's/^new=//p' .last_deploy)"
+    LD_BACKUP="$(sed -n 's/^backup=//p' .last_deploy)"
+    LD_MIGR="$(sed -n 's/^migrations=//p' .last_deploy)"
+    LD_WHEN="$(sed -n 's/^when=//p' .last_deploy)"
+    git cat-file -e "${LD_PREV}^{commit}" 2>/dev/null || error "The earlier commit $LD_PREV is not in this repository."
+    echo "  Last update : $LD_WHEN, $(git log -1 --format='%h %s' "$LD_PREV" | cut -c1-70)"
+    echo "                  →  $(git log -1 --format='%h %s' "$LD_NEW" 2>/dev/null | cut -c1-70)"
+    echo "  It applied  : ${LD_MIGR:-0} database migration(s)"
+    if [ $WITH_DB = 1 ]; then
+        [ -n "$LD_BACKUP" ] && [ -d "$LD_BACKUP" ] || error "No backup was taken before that update; roll back the code only (without --with-database)."
+        echo "  Databases   : restored from $LD_BACKUP"
+        echo "                (everything written since that backup is LOST: HL7 received since, user changes)"
+    elif [ "${LD_MIGR:-0}" -gt 0 ]; then
+        warn "That update changed the database; the code goes back, the database changes stay."
+        warn "This is usually harmless (new tables and columns are ignored by the older code)."
+        warn "If the app misbehaves after it: sudo bash update.sh --rollback --with-database"
+    fi
+    if [ -t 0 ]; then
+        read -r -p "  Type ROLLBACK to go on: " answer
+        [ "$answer" = ROLLBACK ] || error "Not confirmed; nothing done."
+    fi
+    info "Step 1/3 — Code back to $(git rev-parse --short=8 "$LD_PREV")..."
+    git reset --hard "$LD_PREV" || error "git reset failed."
+    if [ $WITH_DB = 1 ]; then
+        bash scripts/restore.sh "$LD_BACKUP" --yes || error "The database restore stopped (above). The code is back at $LD_PREV; the databases are as the restore left them (the restore never swaps a database that failed)."
+    fi
+    write_version
+    mv .last_deploy ".last_deploy.rolled_back"
+    echo "$(date '+%F %T') ROLLBACK $(git rev-parse --short=8 "$LD_NEW") -> $(git rev-parse --short=8 "$LD_PREV") database=$([ $WITH_DB = 1 ] && echo "restored $LD_BACKUP" || echo kept)" >> logs/deploys.log
+    ok "Code back at $(git log --oneline -1 | cut -c1-80)."
+else
+    info "Step 1/3 — Pulling latest code from '$BRANCH'..."
+    git fetch origin || error "git fetch failed. Check remote URL and credentials."
+
+    # Database migrations this update brings: those in the new code not yet recorded as applied.
+    PENDING=0
+    APPLIED_LIST="$(docker exec rayd_db psql -U "$PG_USER" -d "$PG_DB" -tAc "SELECT name FROM schema_migrations" 2>/dev/null || true)"
+    for m in $(git ls-tree --name-only "origin/$BRANCH" migrations/ 2>/dev/null | xargs -n1 basename 2>/dev/null | grep -E '^[0-9].*\.sql$' || true); do
+        echo "$APPLIED_LIST" | grep -qxF "$m" || PENDING=$((PENDING+1))
+    done
+    if [ "$PENDING" -gt 0 ] && [ $NO_BACKUP = 0 ]; then
+        info "This update brings $PENDING database migration(s): backup of every database first..."
+        bash scripts/backup.sh pre-update || error "The backup failed (above), so nothing was updated. The site is untouched."
+        BACKUP_DIR_USED="$(sed -n 2p backups/LAST_OK 2>/dev/null)"
+        ok "Backup: $BACKUP_DIR_USED"
+    elif [ "$PENDING" -gt 0 ]; then
+        warn "$PENDING migration(s) and --no-backup: a rollback can only bring the code back."
+    else
+        info "No database migration in this update: a rollback needs the code only, no backup taken."
+    fi
+
+    git checkout "$BRANCH" || error "git checkout $BRANCH failed."
+    git reset --hard "origin/$BRANCH" || error "git reset failed."
+    write_version
+    if [ "$(git rev-parse HEAD)" != "$PREV_COMMIT" ]; then
+        printf 'when=%s\nbranch=%s\nprevious=%s\nnew=%s\nmigrations=%s\nbackup=%s\n' \
+            "$(date '+%d/%m/%Y %H:%M')" "$BRANCH" "$PREV_COMMIT" "$(git rev-parse HEAD)" "$PENDING" "$BACKUP_DIR_USED" > .last_deploy
+        echo "$(date '+%F %T') UPDATE $(git rev-parse --short=8 "$PREV_COMMIT") -> $(git rev-parse --short=8 HEAD) migrations=$PENDING backup=${BACKUP_DIR_USED:-none}" >> logs/deploys.log
+    fi
+    ok "Code up to date with '$BRANCH'."
+fi
+
+# The nightly backup's cron line, once (scripts/backup.sh install-cron).
+if [ ! -f /etc/cron.d/rayd-backup ] && [ "$(id -u)" = 0 ] && [ -d /etc/cron.d ]; then
+    bash scripts/backup.sh install-cron && ok "Nightly backup scheduled (02:00, /etc/cron.d/rayd-backup)."
+fi
 
 # ──────────────────────────────────────────────────────
 # STEP 2: Build new image (old containers keep running)
@@ -285,4 +378,6 @@ echo ""
 echo "  Branch : $BRANCH  →  $(git log --oneline -1)"
 echo "  Logs   : $COMPOSE logs -f"
 echo "  Restart: $COMPOSE restart"
+echo "  Health : sudo bash scripts/healthcheck.sh"
+[ -f .last_deploy ] && echo "  Undo   : sudo bash update.sh --rollback   (add --with-database to restore the databases too)"
 echo ""

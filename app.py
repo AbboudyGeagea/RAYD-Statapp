@@ -121,6 +121,7 @@ def create_app():
     app.config.from_object(app_config)
 
     # --- EXPOSE CONFIG TO ALL JINJA TEMPLATES ---
+    from utils.version import version_info as _version_info
     @app.context_processor
     def inject_config():
         import json
@@ -186,6 +187,7 @@ def create_app():
             "oracle_configured":        oracle_configured,
             "pending_approvals_count":  pending_approvals_count,
             "reset_requests_count":     reset_requests_count,
+            "rayd_version":             _version_info(),
         }
 
     # --- TEMPLATE HELPERS: can('implementation'), role_label(...) (utils/roles.py) ---

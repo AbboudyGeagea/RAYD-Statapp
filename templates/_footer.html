@@ -8,6 +8,11 @@
         </a>
         <span style="width:1px;height:12px;background:#28332e;"></span>
         <span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#3d5059;">Powered by RAYD Intelligence</span>
+        {% if rayd_version is defined %}
+        <span style="width:1px;height:12px;background:#28332e;"></span>
+        <span id="rayd-version" style="font-size:9px;font-weight:700;letter-spacing:0.08em;color:#3d5059;cursor:help;"
+              title="Version of RAYD running on this server{% if rayd_version.detail %} ({{ rayd_version.detail }}){% endif %}. Quote it when reporting a problem.">v {{ rayd_version.version }}</span>
+        {% endif %}
         <span style="width:1px;height:12px;background:#28332e;"></span>
         <span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#3d5059;">Product of
             <a href="https://curehealthtech.com" target="_blank" rel="noopener noreferrer"

@@ -16,3 +16,12 @@ nohup.out
 instance/
 .idea/
 .vscode/
+
+# Server-side state, never in the image (support handover, 2026-12-03): backups hold .env and the
+# databases; logs and deploy records are the server's.
+backups/
+logs/
+support/
+.last_deploy*
+.sjh_move.pid
+*.dump

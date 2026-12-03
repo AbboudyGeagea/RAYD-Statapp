@@ -35,3 +35,8 @@ rayd_sample/
 # SJH move backups on the server (scripts/sjh_move.sh)
 backups/
 .sjh_move.pid
+
+# Written on the server by update.sh / support scripts (support handover, 2026-12-03)
+VERSION
+.last_deploy*
+support/

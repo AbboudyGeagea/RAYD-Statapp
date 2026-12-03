@@ -7,7 +7,17 @@ Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 
 ---
 
-## Where we stopped (2026-12-02) — START HERE in a new session
+## Where we stopped (2026-12-03) — START HERE in a new session
+
+**3 Dec.** Support quick wins built and tested, waiting for the deploy: `scripts/backup.sh` (S1),
+`scripts/restore.sh` (S2), `update.sh` backup-before-migrations + `--rollback` (S4),
+`scripts/healthcheck.sh` (V2), version in the footer and `/health` (V5), `scripts/support_bundle.sh`
+(V6); shared helpers `scripts/rayd_common.sh`; `backups/` and `logs/` now kept out of the Docker
+image. **Deploy**: a plain `update.sh LAUMC` would run the OLD update.sh this once (bash keeps
+reading the file it started), so fetch the new update.sh and scripts first; it then backs up both
+databases itself (0183/0184 are pending), deploys, installs the 02:00 cron line; then check:
+`cd /opt/rayd && sudo git fetch -q origin && sudo git checkout origin/LAUMC -- update.sh scripts && sudo bash update.sh LAUMC && sudo bash scripts/healthcheck.sh`.
+The backup takes a while on production (size of etl_db; the SJH move measured ~1/3 compressed).
 
 **2 Dec.** Support of the app moves to Intermedic's staff (operator). Plan, decisions needed and
 status, and the support guide's index: **section "Support handover to Intermedic" below the pending
@@ -322,7 +332,7 @@ report; Super Report first, with item 43.
 
 | # | Item | Who | Status |
 |---|------|-----|--------|
-| SUP | Support handover to Intermedic's staff (2 Dec): section "Support handover to Intermedic" below (plan + guide index) | operator / CHT | Plan written; waiting: calendar OK, A1 role, S3 backup destination, S5 custodian, V4 recipients |
+| SUP | Support handover to Intermedic's staff (2 Dec): section "Support handover to Intermedic" below (plan + guide index) | operator / CHT | **S1, S2, S4, V2 (script), V5, V6 built 3 Dec**, waiting for the deploy; waiting: A1 role, S3 backup destination, S5 custodian, V4 recipients |
 | 13-8b | SJH on in .env + `update.sh LAUMC` (13ce2d70) | operator | **Done** 23 Nov 15:38: "site SJH: database etl_db_sjh ready", migrations 0 s |
 | 13-8c | VACUUM ANALYZE on RH after the move | operator | **Done** (nothing in `pg_stat_progress_vacuum`, 23 Nov) |
 | 13-V | Validate SJH | — | **Closed 24 Nov** (operator): RAYD = PACS within 0.2 % on every year and device; Report 22 October exams RH 5,774 / SJH 4,491 vs RIS exams done 5,987 / 4,531 (gaps 3.6 % / 0.9 %: no-image exams OT/XT and RH's reports without images); first night with SJH on clean; SJH ≈ 74-76 % of RH in PACS and RIS |
@@ -410,10 +420,10 @@ Estimates in working days (build + test). Each task is done when its **Done when
 
 | # | Task | Est. | Done when | Status |
 |---|------|------|-----------|--------|
-| S1 | `scripts/backup.sh`: nightly cron, `pg_dump -Fc` of every site database (`etl_db`, `etl_db_sjh`), `.env` and certificates; 14 days kept; each dump read back (`pg_restore -l`); a line in a log the health check reads | 0.5 | a dump of both databases exists and lists; old ones purged; cron line installed by `install.sh` / `update.sh` | To do |
-| S2 | `scripts/restore.sh`: one database or all, refuses on production without a confirmation word; restore drill on the laptop stack | 0.5 | a backup restored on the local stack and the app opens on it with the same counts | To do |
+| S1 | `scripts/backup.sh`: nightly cron, `pg_dump -Fc` of every site database (`etl_db`, `etl_db_sjh`), `.env` and certificates; 14 days kept; each dump read back (`pg_restore -l`); a line in a log the health check reads | 0.5 | a dump of both databases exists and lists; old ones purged; cron line installed by `install.sh` / `update.sh` | **Built 3 Dec**: also `globals.sql` (roles), checksums, MANIFEST; `RAYD_BACKUP_COPY_TO` ready for S3; cron 02:00 installed by `update.sh`. Local drill: 18 s, both databases read back. Waiting for the deploy |
+| S2 | `scripts/restore.sh`: one database or all, refuses on production without a confirmation word; restore drill on the laptop stack | 0.5 | a backup restored on the local stack and the app opens on it with the same counts | **Built 3 Dec**: restores into `<db>__restoring`, swaps only when it worked, backup of the current state first. Local drill passed (marker row gone, 2,445 / 1,870 studies, app back in 7 s) |
 | S3 | Off-server copy of the nightly backup | 0.25 | the copy is on the destination and its size checked | Waiting S3 decision |
-| S4 | `update.sh`: backup before migrating, records the running commit, `update.sh --rollback` (code back; database restored only if the update applied migrations) | 0.5 | update then rollback run on the local stack, app back on the earlier commit | To do |
+| S4 | `update.sh`: backup before migrating, records the running commit, `update.sh --rollback` (code back; database restored only if the update applied migrations) | 0.5 | update then rollback run on the local stack, app back on the earlier commit | **Built 3 Dec**: backup only when the update brings migrations; `.last_deploy` + `logs/deploys.log`; `--rollback [--with-database]`. Tested in a sandbox clone (backup fails → nothing updated; update; rollback). Also: `backups/`, `logs/` kept out of the Docker image (`.dockerignore`) |
 | S5 | Secrets register (locations and holders, never values) → guide section 55 | 0.1 | handed to the custodian | Waiting S5 decision |
 
 #### Phase V — Visibility
@@ -421,11 +431,11 @@ Estimates in working days (build + test). Each task is done when its **Done when
 | # | Task | Est. | Done when | Status |
 |---|------|------|-----------|--------|
 | V1 | `utils/system_health.py`: one list of checks — containers, last ETL per phase, last HL7 per type, NLP backlog, disk, database sizes, certificate days left, scheduler jobs + next run, last backup, licence expiry. Per site database where it applies (rule 10) | 0.5 | tests for each check (green / amber / red) | To do |
-| V2 | `scripts/healthcheck.sh` and a wider `/readiness`, both from V1 | 0.25 | one command prints green/red per line | To do |
+| V2 | `scripts/healthcheck.sh` and a wider `/readiness`, both from V1 | 0.25 | one command prints green/red per line | **Script built 3 Dec** (`scripts/healthcheck.sh`, `--problems` for alerts, limits in .env); `/readiness` and V1 follow with V3 |
 | V3 | Administration > System status page beside Resource Monitor (settings capability), (i) on every tile (`chart-explanations.js`) | 1 | page shows V1 on the test data; red explained in plain words | To do |
 | V4 | Alert emails through the one mail server (`worklist_email.send_mail`): ETL failed, no HL7 for N hours, disk > 85 %, certificate < 30 days, backup missing; one daily "all OK" | 1 | each alert raised once in tests, no repeat until fixed | Waiting V4 decision |
-| V5 | Version (commit, date) in the footer and on the status page | 0.1 | visible on every page | To do |
-| V6 | `scripts/support_bundle.sh`: `docker ps`, last log lines per container, `etl_job_log` tail, applied migrations, version, disk; **no patient data** (no names, MRNs, accession numbers) | 0.5 | archive produced and checked for patient identifiers | To do |
+| V5 | Version (commit, date) in the footer and on the status page | 0.1 | visible on every page | **Built 3 Dec**: `utils/version.py`, footer "v <commit> <date>", `/health`; VERSION written by `update.sh` |
+| V6 | `scripts/support_bundle.sh`: `docker ps`, last log lines per container, `etl_job_log` tail, applied migrations, version, disk; **no patient data** (no names, MRNs, accession numbers) | 0.5 | archive produced and checked for patient identifiers | **Built 3 Dec**: checked on the local stack — no HL7 line, no 5+ digit number, no SQL values (STATEMENT/DETAIL dropped), no query strings |
 | V7 | Audit of settings, mapping and BRAYN changes into `user_audit_log` (new categories), shown on a page | 1 | a setting change, a device change and the BRAYN switch each leave a row | To do |
 
 #### Phase A — Access

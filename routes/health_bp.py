@@ -6,7 +6,8 @@ health_bp = Blueprint("health", __name__)
 
 @health_bp.route("/health")
 def health():
-    return jsonify({"status": "ok", "service": "rayd-statapp"})
+    from utils.version import version_info
+    return jsonify({"status": "ok", "service": "rayd-statapp", **version_info()})
 
 
 @health_bp.route("/readiness")
