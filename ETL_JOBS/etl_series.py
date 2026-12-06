@@ -3,7 +3,8 @@ from datetime import datetime
 from sqlalchemy import text
 from db import OracleConnector
 
-def run_series_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, study_uid_whitelist):
+def run_series_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, study_uid_whitelist,
+                   raise_errors=False):
     job_name = "SERIES_ETL"
     start_time = datetime.now()
     total_rows = 0
@@ -34,10 +35,9 @@ def run_series_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
         # Pre-load valid study IDs already in PG to guard against FK violations.
         # Oracle sometimes returns series for study_db_uid values that failed to
         # insert in Phase 1 (e.g. corrupt PKs like "R3" that were skipped).
-        with pg_engine.connect() as _c:
-            _rows = _c.execute(text("SELECT study_db_uid FROM etl_didb_studies")).fetchall()
-        valid_study_ids = {r[0] for r in _rows}
-        logging.info(f"Series ETL: {len(valid_study_ids):,} valid study IDs loaded from PG")
+        # Checked per chunk (only that chunk's studies), so memory stays flat
+        # however many studies the whitelist holds.
+        _valid_sql = text("SELECT study_db_uid FROM etl_didb_studies WHERE study_db_uid = ANY(:ids)")
 
         ora_conn = OracleConnector.get_connection(oracle_source)
         cursor = ora_conn.cursor()
@@ -66,6 +66,8 @@ def run_series_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
                     WHERE study_db_uid IN ({','.join(binds)})
                 """
                 params = dict(zip([b.strip(':') for b in binds], chunk))
+                with pg_engine.connect() as _c:
+                    valid_study_ids = {r[0] for r in _c.execute(_valid_sql, {"ids": [int(x) for x in chunk]})}
                 cursor.execute(query, params)
 
                 while True:
@@ -122,4 +124,6 @@ def run_series_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
         except Exception as e:
             logging.error(f"Failed to update final log: {e}")
 
+    if raise_errors and status == "FAILED":
+        raise RuntimeError(f"{job_name} failed: {error_msg}")
     return total_rows

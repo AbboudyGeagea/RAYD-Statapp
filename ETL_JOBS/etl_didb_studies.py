@@ -3,7 +3,12 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 from db import OracleConnector
 
-def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_live_date):
+def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_live_date,
+                    window=None, raise_errors=False):
+    """window=(date_from, date_to_exclusive or None): pull only studies with a study
+    date in that range (backfill windows, and the first sync's recent days) instead of
+    the full / incremental query. raise_errors: re-raise after logging, so the backfill
+    does not save its checkpoint past a window that failed."""
     job_name = "STUDIES_ETL"
     start_time = datetime.now()
     total_rows = 0
@@ -40,7 +45,12 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
 
         is_fresh_load = (max_uid == 0)
 
-        if is_fresh_load:
+        if window:
+            w_from = window[0].strftime('%Y-%m-%d')
+            w_to = window[1].strftime('%Y-%m-%d') if window[1] else None
+            print(f"[Studies ETL] 🪟 Window load — study dates {w_from} .. {w_to or 'today'}")
+            logging.info(f"Studies ETL: window {w_from} .. {w_to or 'open'}")
+        elif is_fresh_load:
             print(f"[Studies ETL] 🆕 Fresh load detected — pulling ALL studies since {gd_str}")
             logging.info(f"Studies ETL: fresh load, pulling all since {gd_str}")
         else:
@@ -136,7 +146,15 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
 
         def _execute_query(use_join):
             select = _SELECT_WITH_JOIN if use_join else _SELECT_NO_JOIN
-            if is_fresh_load:
+            if window:
+                q = select + (" WHERE s.STUDY_DATE >= TO_DATE(:gd, 'YYYY-MM-DD')"
+                              " AND s.STUDY_DATE >= TO_DATE(:wf, 'YYYY-MM-DD')")
+                binds = {'gd': gd_str, 'wf': w_from}
+                if w_to:
+                    q += " AND s.STUDY_DATE < TO_DATE(:wt, 'YYYY-MM-DD')"
+                    binds['wt'] = w_to
+                cursor.execute(q + " ORDER BY s.STUDY_DB_UID", binds)
+            elif is_fresh_load:
                 q = select + " WHERE s.STUDY_DATE >= TO_DATE(:gd, 'YYYY-MM-DD') ORDER BY s.STUDY_DB_UID"
                 cursor.execute(q, {'gd': gd_str})
             else:
@@ -225,6 +243,8 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
         status = "FAILED"
         error_msg = str(e)
         logging.error(f"Studies ETL Failed: {error_msg}")
+        if raise_errors:
+            raise
 
     finally:
         if log_id:

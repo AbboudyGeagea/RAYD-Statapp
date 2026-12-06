@@ -15,10 +15,18 @@ Execution phases (in order):
   Phase 9 — Procedure clustering (optional TF-IDF + ensemble, etl_phase9_clustering)
   Phase 10 — PACS audit trail: first opens for Report 36 TAT (etl_pacs_audit)
 
+Phases 2-4 only load studies whose rows are missing or incomplete (etl_backfill.
+studies_needing). History older than the last RECENT_DAYS days is not pulled in one go:
+the Backfill step loads it a few study-date windows per night (etl_backfill.py), and a
+first sync on an empty database only takes the recent days.
+
+Only one sync runs at a time (PostgreSQL advisory lock), whoever starts it: the nightly
+scheduler, `python app.py -m`, or the ETL button.
+
 Triggered by APScheduler in app.py or manually via `python app.py -m`.
 """
 import os, sys, logging, gc
-from datetime import datetime
+from datetime import datetime, date, timedelta
 from sqlalchemy import text
 
 # Ensure paths are correct
@@ -41,15 +49,19 @@ from etl_patients_view     import run_patients_etl
 from etl_orders            import run_orders_etl
 from etl_analytics_refresh import refresh_storage_summary
 from etl_pacs_audit        import run_pacs_audit_etl
+from etl_backfill          import run_backfill, load_study_details, recent_from
 
 logger = logging.getLogger("ETL_WORKER")
 
+_ETL_LOCK_KEY = 73_610_001   # pg advisory lock id for "an ETL sync is running"
 
-def execute_sync(app=None):
+
+def execute_sync(app=None, force_backfill=False):
+    """force_backfill: load backfill windows even outside the off-hours window
+    (`python app.py -m --backfill-now`)."""
     if app:
         logger.info("Manual trigger received from App.")
         engine = app.extensions['sqlalchemy'].engine
-        _perform_migration(engine)
     else:
         logger.info("Standalone/Cron trigger started.")
         from sqlalchemy import create_engine
@@ -58,10 +70,32 @@ def execute_sync(app=None):
             logger.error("SQLALCHEMY_DATABASE_URI not set — cannot run standalone ETL.")
             return
         engine = create_engine(uri)
-        _perform_migration(engine)
+
+    # One sync at a time across processes (scheduler thread, manual -m, ETL button).
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock_conn:
+        got = lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _ETL_LOCK_KEY}).scalar()
+        if not got:
+            logger.warning("⏸  [ETL] Another sync is already running — this one is skipped.")
+            print("⏸  Another ETL sync is already running — skipped.")
+            return
+        try:
+            _perform_migration(engine, force_backfill=force_backfill)
+        finally:
+            try:
+                lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ETL_LOCK_KEY})
+            except Exception:
+                pass
 
 
-def _perform_migration(engine):
+def _as_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return datetime.strptime(str(value)[:10], '%Y-%m-%d').date()
+
+
+def _perform_migration(engine, force_backfill=False):
     start_time = datetime.now()
 
     try:
@@ -73,103 +107,38 @@ def _perform_migration(engine):
             res     = conn.execute(text(
                 "SELECT go_live_date FROM go_live_config ORDER BY id DESC LIMIT 1"
             )).fetchone()
-            go_live = res[0] if res else '2000-01-01'
+            go_live = _as_date(res[0]) if res else date(2000, 1, 1)
 
         logger.info(f"🚀 Starting 4TB Sync | Cutoff: {go_live}")
         src = "PROD_ORACLE"
+        upsert = database_module.chunked_upsert
 
         # ── PHASE 1: Studies ──────────────────────────────────────────────
-        logger.info("📋 Phase 1: Studies")
+        # Empty database: only the recent days here; older history comes from the
+        # Backfill step, a few windows per night, never in one pull.
+        with engine.connect() as _c:
+            empty_db = _c.execute(text("SELECT NOT EXISTS (SELECT 1 FROM etl_didb_studies)")).scalar()
+        window = (max(go_live, recent_from()), None) if empty_db else None
+        logger.info("📋 Phase 1: Studies" + (f" (first sync: study dates from {window[0]})" if window else ""))
         s_count, active_ids = run_studies_etl(
-            engine, src, 'etl_didb_studies', database_module.chunked_upsert, go_live
+            engine, src, 'etl_didb_studies', upsert, go_live, window=window
         )
         logger.info(f"✅ Phase 1 done — {s_count:,} studies, {len(active_ids):,} active IDs")
 
+        # ── PHASES 2-4: Series, raw images, image locations ───────────────
+        # Only for studies whose rows are missing or incomplete in RAYD.
         if not active_ids:
-            logger.warning("No active study IDs — skipping phases 2-6.")
+            logger.warning("No active study IDs — skipping phases 2-4.")
         else:
-            # ── PHASE 2: Series ───────────────────────────────────────────
-            logger.info("📋 Phase 2: Series")
-            run_series_etl(engine, src, 'etl_didb_serieses', database_module.chunked_upsert, active_ids)
-            logger.info("✅ Phase 2 done")
+            load_study_details(engine, src, upsert, active_ids, "Phases 2-4")
+            _backfill_study_modality(engine)
 
-            # ── PHASE 2b: Backfill study_modality from series ─────────────
-            # Farah keeps real device AE titles (PFELITION, PFPHOENIX…):
-            # original_storing_ae is left as PACS sent it, unlike CHN's
-            # modality-only mode (migration 0063), which overwrote it.
-            #
-            # study_modality tiers: real modality wins over OT (scanned docs),
-            # OT wins over SR (structured reports), so no study is misfiled.
-            logger.info("📋 Phase 2b: Backfilling study_modality from series")
-            try:
-                with engine.begin() as _c:
-                    # Tier 1: studies with at least one real-modality series
-                    _r1 = _c.execute(text("""
-                        UPDATE etl_didb_studies s
-                        SET study_modality = sub.modality
-                        FROM (
-                            SELECT study_db_uid,
-                                   MODE() WITHIN GROUP (ORDER BY modality) AS modality
-                            FROM etl_didb_serieses
-                            WHERE modality IS NOT NULL AND TRIM(modality) != ''
-                              AND modality NOT IN ('SR', 'OT')
-                            GROUP BY study_db_uid
-                        ) sub
-                        WHERE s.study_db_uid = sub.study_db_uid
-                          AND s.study_modality IS DISTINCT FROM sub.modality
-                    """))
-                    # Tier 2: document-only studies (no real-modality series) -> OT
-                    _r2 = _c.execute(text("""
-                        UPDATE etl_didb_studies s
-                        SET study_modality = sub.modality
-                        FROM (
-                            SELECT ser.study_db_uid,
-                                   MODE() WITHIN GROUP (ORDER BY ser.modality) AS modality
-                            FROM etl_didb_serieses ser
-                            WHERE ser.modality IS NOT NULL AND TRIM(ser.modality) != ''
-                              AND ser.modality != 'SR'
-                              AND NOT EXISTS (
-                                  SELECT 1 FROM etl_didb_serieses x
-                                  WHERE x.study_db_uid = ser.study_db_uid
-                                    AND x.modality IS NOT NULL AND TRIM(x.modality) != ''
-                                    AND x.modality NOT IN ('SR', 'OT')
-                              )
-                            GROUP BY ser.study_db_uid
-                        ) sub
-                        WHERE s.study_db_uid = sub.study_db_uid
-                          AND s.study_modality IS DISTINCT FROM sub.modality
-                    """))
-                    # Tier 3: SR-only studies stay SR (filtered by SR convention)
-                    _c.execute(text("""
-                        UPDATE etl_didb_studies s
-                        SET study_modality = 'SR'
-                        WHERE s.study_modality IS DISTINCT FROM 'SR'
-                          AND EXISTS (
-                              SELECT 1 FROM etl_didb_serieses x
-                              WHERE x.study_db_uid = s.study_db_uid
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM etl_didb_serieses x
-                              WHERE x.study_db_uid = s.study_db_uid
-                                AND x.modality IS NOT NULL AND TRIM(x.modality) != ''
-                                AND x.modality != 'SR'
-                          )
-                    """))
-                logger.info(
-                    f"✅ Phase 2b done — modality: {_r1.rowcount + _r2.rowcount:,} updated"
-                )
-            except Exception as _e:
-                logger.warning(f"Phase 2b (study_modality backfill) skipped: {_e}")
-
-            # ── PHASE 3: Raw Images ───────────────────────────────────────
-            logger.info("📋 Phase 3: Raw Images")
-            run_raw_images_etl(engine, src, 'etl_didb_raw_images', database_module.chunked_upsert, active_ids)
-            logger.info("✅ Phase 3 done")
-
-            # ── PHASE 4: Image Locations (FK depends on raw images) ───────
-            logger.info("📋 Phase 4: Image Locations")
-            run_images_etl(engine, src, 'etl_image_locations', database_module.chunked_upsert, active_ids)
-            logger.info("✅ Phase 4 done")
+        # ── BACKFILL: older history, a few study-date windows per night ───
+        logger.info("📋 Backfill: older history")
+        n_windows = run_backfill(engine, src, upsert, go_live, force=force_backfill)
+        if n_windows:
+            _backfill_study_modality(engine)
+        logger.info(f"✅ Backfill done — {n_windows} window(s) loaded")
 
         # ── PHASE 5: Patients ─────────────────────────────────────────────
         logger.info("📋 Phase 5: Patients")
@@ -180,7 +149,7 @@ def _perform_migration(engine):
 
         # ── PHASE 6: Orders ───────────────────────────────────────────────
         logger.info("📋 Phase 6: Orders")
-        run_orders_etl(engine, src, 'etl_orders', database_module.chunked_upsert, go_live)
+        run_orders_etl(engine, src, 'etl_orders', upsert, go_live)
         logger.info("✅ Phase 6 done")
 
         # ── PHASE 8: AE mappings & procedure codes (before storage rollup) ─
@@ -225,6 +194,75 @@ def _perform_migration(engine):
 
     finally:
         gc.collect()
+
+
+def _backfill_study_modality(engine):
+    """Phase 2b: study_modality from the study's series.
+
+    Farah keeps real device AE titles (PFELITION, PFPHOENIX…): original_storing_ae is
+    left as PACS sent it, unlike CHN's modality-only mode (migration 0063).
+    study_modality tiers: real modality wins over OT (scanned docs), OT wins over SR
+    (structured reports), so no study is misfiled."""
+    logger.info("📋 Phase 2b: Backfilling study_modality from series")
+    try:
+        with engine.begin() as _c:
+            # Tier 1: studies with at least one real-modality series
+            _r1 = _c.execute(text("""
+                UPDATE etl_didb_studies s
+                SET study_modality = sub.modality
+                FROM (
+                    SELECT study_db_uid,
+                           MODE() WITHIN GROUP (ORDER BY modality) AS modality
+                    FROM etl_didb_serieses
+                    WHERE modality IS NOT NULL AND TRIM(modality) != ''
+                      AND modality NOT IN ('SR', 'OT')
+                    GROUP BY study_db_uid
+                ) sub
+                WHERE s.study_db_uid = sub.study_db_uid
+                  AND s.study_modality IS DISTINCT FROM sub.modality
+            """))
+            # Tier 2: document-only studies (no real-modality series) -> OT
+            _r2 = _c.execute(text("""
+                UPDATE etl_didb_studies s
+                SET study_modality = sub.modality
+                FROM (
+                    SELECT ser.study_db_uid,
+                           MODE() WITHIN GROUP (ORDER BY ser.modality) AS modality
+                    FROM etl_didb_serieses ser
+                    WHERE ser.modality IS NOT NULL AND TRIM(ser.modality) != ''
+                      AND ser.modality != 'SR'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM etl_didb_serieses x
+                          WHERE x.study_db_uid = ser.study_db_uid
+                            AND x.modality IS NOT NULL AND TRIM(x.modality) != ''
+                            AND x.modality NOT IN ('SR', 'OT')
+                      )
+                    GROUP BY ser.study_db_uid
+                ) sub
+                WHERE s.study_db_uid = sub.study_db_uid
+                  AND s.study_modality IS DISTINCT FROM sub.modality
+            """))
+            # Tier 3: SR-only studies stay SR (filtered by SR convention)
+            _c.execute(text("""
+                UPDATE etl_didb_studies s
+                SET study_modality = 'SR'
+                WHERE s.study_modality IS DISTINCT FROM 'SR'
+                  AND EXISTS (
+                      SELECT 1 FROM etl_didb_serieses x
+                      WHERE x.study_db_uid = s.study_db_uid
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM etl_didb_serieses x
+                      WHERE x.study_db_uid = s.study_db_uid
+                        AND x.modality IS NOT NULL AND TRIM(x.modality) != ''
+                        AND x.modality != 'SR'
+                  )
+            """))
+        logger.info(
+            f"✅ Phase 2b done — modality: {_r1.rowcount + _r2.rowcount:,} updated"
+        )
+    except Exception as _e:
+        logger.warning(f"Phase 2b (study_modality backfill) skipped: {_e}")
 
 
 def _sync_lookup_tables(engine):

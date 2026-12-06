@@ -3,7 +3,8 @@ from datetime import datetime
 from sqlalchemy import text
 from db import OracleConnector
 
-COMMIT_EVERY = 100_000  # flush to Postgres every N rows
+COMMIT_EVERY = 50_000   # flush to Postgres every N rows (keeps the buffer small on an 8 GB VM)
+FETCH_ROWS   = 10_000   # Oracle fetch size
 
 def run_raw_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, study_uid_whitelist):
     job_name   = "RAW_IMAGES_ETL"
@@ -12,6 +13,10 @@ def run_raw_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, 
     status     = "RUNNING"
     error_msg  = None
     log_id     = None
+
+    if not study_uid_whitelist:
+        print("[Raw Images ETL] ⏭️  No study IDs in whitelist, skipping.")
+        return 0
 
     try:
         with pg_engine.connect() as conn:
@@ -25,10 +30,6 @@ def run_raw_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, 
     except Exception as e:
         logging.error(f"Raw Images log error: {e}")
 
-    if not study_uid_whitelist:
-        print("[Raw Images ETL] ⏭️  No study IDs in whitelist, skipping.")
-        return 0
-
     col_names = [
         'raw_image_db_uid', 'patient_db_uid', 'study_db_uid', 'series_db_uid',
         'study_instance_uid', 'series_instance_uid', 'image_number', 'last_update'
@@ -37,15 +38,14 @@ def run_raw_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, 
     total_chunks = (len(study_uid_whitelist) + 999) // 1000
     print(f"[Raw Images ETL] 🚀 Starting — {len(study_uid_whitelist):,} study IDs across {total_chunks} chunks")
 
-    # Pre-load all valid series IDs from PG to guard against FK violations.
-    # Oracle sometimes has raw images referencing series that were never stored.
-    with pg_engine.connect() as _c:
-        _rows = _c.execute(text("SELECT series_db_uid FROM etl_didb_serieses")).fetchall()
-    valid_series_ids = {r[0] for r in _rows}
-    print(f"[Raw Images ETL] 🔍 {len(valid_series_ids):,} valid series IDs loaded from PG")
+    # FK guard: Oracle sometimes has raw images referencing series that were never
+    # stored. Valid series IDs are loaded per chunk (only that chunk's studies), not
+    # for the whole table, so memory stays flat however many images there are.
+    _valid_sql = text("SELECT series_db_uid FROM etl_didb_serieses WHERE study_db_uid = ANY(:ids)")
 
     ora_conn = OracleConnector.get_connection(oracle_source)
     cursor   = ora_conn.cursor()
+    cursor.arraysize = FETCH_ROWS
 
     try:
         skipped_fk  = 0
@@ -60,11 +60,13 @@ def run_raw_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, 
                 FROM medistore.didb_raw_images
                 WHERE study_db_uid IN ({','.join(binds)})
             """
+            with pg_engine.connect() as _c:
+                valid_series_ids = {r[0] for r in _c.execute(_valid_sql, {"ids": [int(x) for x in chunk]})}
             cursor.execute(query, params)
             print(f"[Raw Images ETL] → Chunk {chunk_num}/{total_chunks}")
 
             while True:
-                batch = cursor.fetchmany(2000)
+                batch = cursor.fetchmany(FETCH_ROWS)
                 if not batch:
                     break
                 # series_db_uid is index 3 — skip rows whose series doesn't exist in PG

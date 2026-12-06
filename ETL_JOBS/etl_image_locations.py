@@ -6,16 +6,19 @@ from etl_settings import ETL_GEAR
 
 logger = logging.getLogger("ETL_WORKER")
 
-COMMIT_EVERY = 100_000  # flush to Postgres every N rows
+COMMIT_EVERY = 50_000   # flush to Postgres every N rows (keeps the buffer small on an 8 GB VM)
 
 
-def run_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, study_uid_whitelist):
+def run_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, study_uid_whitelist,
+                   raise_errors=False):
     job_name   = "IMAGE_LOCATIONS_ETL"
     start_time = datetime.now()
     total_rows = 0
     status     = "RUNNING"
     error_msg  = None
     log_id     = None
+    cursor     = None
+    ora_conn   = None
 
     # ── 1. Open log entry ────────────────────────────────────────────────
     try:
@@ -50,15 +53,14 @@ def run_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
             cursor.arraysize = ETL_GEAR["oracle_prefetch"]
 
             batch_size = ETL_GEAR.get("batch_size", 5000)
-            chunk_size = 1000
+            # 200 studies per chunk: the FK guard below holds that chunk's raw image
+            # IDs in memory. The old code loaded every raw image ID in the table
+            # (24M+ at Farah, ~2 GB) before starting.
+            chunk_size = 200
 
-            # Pre-load valid raw_image_db_uid values from PG to prevent FK violations.
-            with pg_engine.connect() as _c:
-                _rows = _c.execute(text("SELECT raw_image_db_uid FROM etl_didb_raw_images")).fetchall()
-            valid_raw_ids = {r[0] for r in _rows}
+            _valid_sql = text("SELECT raw_image_db_uid FROM etl_didb_raw_images WHERE study_db_uid = ANY(:ids)")
             total_chunks = (len(study_uid_whitelist) + chunk_size - 1) // chunk_size
-            logging.info(f"Image Locations ETL: {len(valid_raw_ids):,} valid raw image IDs loaded from PG")
-            print(f"[Image Locations ETL] 🚀 Starting — {len(study_uid_whitelist):,} study IDs | {len(valid_raw_ids):,} valid raw images")
+            print(f"[Image Locations ETL] 🚀 Starting — {len(study_uid_whitelist):,} study IDs across {total_chunks} chunks")
 
             skipped_fk   = 0
             row_buffer   = []   # accumulate rows; flush every COMMIT_EVERY rows
@@ -93,6 +95,8 @@ def run_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
                     WHERE rn = 1
                 """
 
+                with pg_engine.connect() as _c:
+                    valid_raw_ids = {r[0] for r in _c.execute(_valid_sql, {"ids": [int(x) for x in chunk]})}
                 cursor.execute(query, params)
                 print(f"[Image Locations ETL] → Chunk {chunk_num}/{total_chunks}")
 
@@ -128,6 +132,13 @@ def run_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
         status    = "FAILED"
         error_msg = str(exc)
         logger.error(f"[{job_name}] Error: {error_msg}", exc_info=True)
+        # Close the Oracle session on failure too (it was only closed on success).
+        for _obj in (cursor, ora_conn):
+            try:
+                if _obj is not None:
+                    _obj.close()
+            except Exception:
+                pass
 
     finally:
         if log_id:
@@ -145,4 +156,6 @@ def run_images_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, stud
             except Exception as e:
                 logger.error(f"[{job_name}] Log close error: {e}")
 
+    if raise_errors and status == "FAILED":
+        raise RuntimeError(f"{job_name} failed: {error_msg}")
     return total_rows

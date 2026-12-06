@@ -707,16 +707,31 @@ def create_app():
             logger.info(f"⏰ [ETL] Scheduled ETL Start: {datetime.now()}")
             execute_sync(app)
 
+    # Nightly, at settings.etl_run_time (default 21:00 local), and never at boot:
+    # the 5-hour interval with a run 5 minutes after every restart put a full
+    # sync on the PACS in clinic hours (Farah, 2026-12-06). History is loaded by
+    # the Backfill step, a few windows per night (ETL_JOBS/etl_backfill.py).
+    _run_h, _run_m = 21, 0
+    try:
+        with app.app_context():
+            _rt = db.session.execute(
+                text("SELECT value FROM settings WHERE key = 'etl_run_time'")
+            ).scalar()
+        if _rt:
+            _run_h, _run_m = (int(x) for x in str(_rt).strip().split(':'))
+    except Exception as _e:
+        logger.warning(f"[Scheduler] etl_run_time unreadable, using 21:00: {_e}")
     scheduler.add_job(
         func=scheduled_etl,
-        trigger=IntervalTrigger(hours=5),
-        # First run 5 minutes after boot — otherwise every container restart
-        # (update.sh) pushes the next sync a full 5 hours out.
-        next_run_time=datetime.now() + timedelta(minutes=5),
+        trigger=CronTrigger(hour=_run_h, minute=_run_m),
         id='daily_etl_sync',
-        name='Sync Data from Oracle',
-        replace_existing=True
+        name='Nightly sync from Oracle',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=1800,
     )
+    logger.info(f"⏰ [Scheduler] Nightly ETL at {_run_h:02d}:{_run_m:02d} ({app_config.TZ})")
 
     def scheduled_analytics():
         with app.app_context():
@@ -882,13 +897,14 @@ def create_app():
 if __name__ == '__main__':
     app = create_app()
 
-    # MANUAL TRIGGER: python app.py -m
+    # MANUAL TRIGGER: python app.py -m [--backfill-now]
+    #   --backfill-now: load history windows even outside the off-hours window
     if len(sys.argv) > 1 and sys.argv[1] == '-m':
         with app.app_context():
             try:
                 from ETL_JOBS.etl_runner import execute_sync
                 print("🚀 Manual ETL Trigger Detected...")
-                execute_sync(app)
+                execute_sync(app, force_backfill='--backfill-now' in sys.argv)
                 print("✅ Manual Sync Finished.")
             except Exception as e:
                 print(f"❌ Manual Sync Failed: {e}")

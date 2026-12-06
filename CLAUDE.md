@@ -215,6 +215,13 @@ Carestream PACS; HIS "MyFARAH". HL7 formats differ from every other branch:
 - HIS order control is `SC` (no `NW`), cancellations `CA`, no ADT feed; patient class is always `O`;
   one SCN per study. Amended-ORU format not yet seen.
 - Revenue module kept for the POC: rates are USD per RVU (max 999.99).
+- **ETL is nightly + batched** (few studies, 24M+ images: the first one-shot sync took the PACS
+  and the 8 GB VM to 96–99% RAM, 2026-12-06). One run per night at `settings.etl_run_time`
+  (default 21:00), none at boot; PG advisory lock = never two syncs. Regular phases only touch
+  recent studies (new + last 10 days) and skip studies already complete (series/image counts,
+  locations). History: `ETL_JOBS/etl_backfill.py`, 5-day study-date windows, at most
+  `etl_backfill_days_per_run` days per night, only inside `etl_run_time`..`etl_stop_time`,
+  checkpoint `etl_backfill_through`. `python app.py -m --backfill-now` ignores the off-hours window.
 - Not yet built for Farah: Super Report "Devices" block and a Report Composer device field (both were
   dropped on CHN because it had no device identity).
 
