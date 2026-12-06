@@ -363,10 +363,14 @@ while [ -z "$ORACLE_HOST" ]; do
     read -r -p "  Oracle PACS host IP or hostname (required): " ORACLE_HOST
 done
 
+# Saved as oracle_PACS: the row migration 0004 seeds (with a placeholder host and no
+# password) and the one the Oracle Config page protects. Writing a second row
+# (oracle_ris) left the ETL picking either one, so it could connect to the
+# placeholder host instead of this site's PACS.
 pg_exec "
 INSERT INTO db_params (name, db_role, db_type, host, port, sid, username, password, mode)
 VALUES (
-    'oracle_ris',
+    'oracle_PACS',
     'source',
     'oracle',
     '${ORACLE_HOST}',
@@ -374,7 +378,7 @@ VALUES (
     '${ORACLE_SID}',
     '${ORACLE_USER}',
     '${ORACLE_PASS_ENCRYPTED}',
-    ''
+    'SYSDBA'
 )
 ON CONFLICT (name) DO UPDATE SET
     host     = EXCLUDED.host,
@@ -382,6 +386,7 @@ ON CONFLICT (name) DO UPDATE SET
     sid      = EXCLUDED.sid,
     username = EXCLUDED.username,
     password = EXCLUDED.password;
+DELETE FROM db_params WHERE name = 'oracle_ris';
 "
 ok "Oracle PACS connection saved (${ORACLE_USER}@${ORACLE_HOST}:${ORACLE_PORT}/${ORACLE_SID}) — password pre-encrypted."
 

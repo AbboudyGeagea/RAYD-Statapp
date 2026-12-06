@@ -42,7 +42,14 @@ class OracleConnector:
     @staticmethod
     def get_connection(sysdba=False):
         from utils.crypto import decrypt
-        params = DBParams.query.filter(DBParams.name.ilike('%oracle%')).first()
+        # Deterministic pick: a row with a password (configured) first, then the
+        # primary oracle_PACS row. Without an order, a stale seed row could win.
+        params = (DBParams.query.filter(DBParams.name.ilike('%oracle%'))
+                  .order_by(
+                      ((DBParams.password.isnot(None)) & (DBParams.password != '')).desc(),
+                      (DBParams.name == 'oracle_PACS').desc(),
+                      DBParams.id)
+                  .first())
         if not params:
             raise RuntimeError("No Oracle configuration found in db_params table.")
 
