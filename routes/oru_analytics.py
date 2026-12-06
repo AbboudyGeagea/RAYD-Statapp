@@ -17,7 +17,7 @@ def _modality_sql(alias='r'):
     ORU messages often carry no modality and HL7 orders only exist from the day
     the feed started, so falling back to the order alone left many reports as
     UNK. Order of trust: the ORU itself, the HL7 order, the PACS study with the
-    same accession (modality-group mapping first, see migration 0063), then the
+    same accession (its AE map row first), then the
     procedure code's configured modality.
     """
     joins = f"""

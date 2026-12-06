@@ -12,8 +12,9 @@ Datasets are the rpt.* views of migration 0077: CHN's PACS data only (ported fro
 whose RIS exam and CRN datasets CHN has no source for). A field lives on every dataset
 whose view has its column (same name everywhere, by construction of the views).
 
-No device, room or site: on CHN original_storing_ae holds the modality group (migration
-0063, CLAUDE.md convention 3), so a device field would only repeat the modality.
+No device, room or site field yet: on CHN original_storing_ae held the modality group
+(migration 0063). Farah keeps real device AE titles, so a device field could be added
+(needs a new rpt view column).
 
 Field types and the filters they take:
     date    none | quick | relative (prev/next N hours/days) | fixed (from–to), and days and

@@ -13,6 +13,7 @@ import logging
 from flask import Blueprint, render_template, jsonify, abort
 from flask_login import login_required, current_user
 from sqlalchemy import text
+from utils.worklist_engine import hospital_timezone
 from db import db
 
 logger = logging.getLogger("RESOURCE_MONITOR")
@@ -61,7 +62,7 @@ def resource_monitor_data():
         # ── 10-day trend per endpoint ─────────────────────────────────
         trend_rows = db.session.execute(text("""
             SELECT
-              DATE(captured_at AT TIME ZONE 'Asia/Beirut') AS day,
+              DATE(captured_at AT TIME ZONE :tz) AS day,
               endpoint,
               ROUND(AVG(total_ms)::numeric, 0)::int AS avg_ms,
               COUNT(*)::int AS requests
@@ -70,7 +71,7 @@ def resource_monitor_data():
               AND http_status < 400
             GROUP BY 1, 2
             ORDER BY 1, 3 DESC
-        """)).fetchall()
+        """), {"tz": hospital_timezone() or "UTC"}).fetchall()
 
         # Collect top-6 endpoints by total request count
         ep_counts: dict = {}
@@ -90,13 +91,13 @@ def resource_monitor_data():
 
         # ── Top 10 slowest requests ───────────────────────────────────
         slow_rows = db.session.execute(text("""
-            SELECT id, captured_at AT TIME ZONE 'Asia/Beirut' AS ts,
+            SELECT id, captured_at AT TIME ZONE :tz AS ts,
                    endpoint, total_ms, query_count, username, cache_hit, http_status
             FROM query_audit_log
             WHERE captured_at > NOW() - INTERVAL '10 days'
             ORDER BY total_ms DESC
             LIMIT 10
-        """)).fetchall()
+        """), {"tz": hospital_timezone() or "UTC"}).fetchall()
 
         slowest = []
         for row in slow_rows:

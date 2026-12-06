@@ -13,8 +13,8 @@ drives it. Data checks found on the export are written where they apply (no emer
 patient class, reports that could not be timed).
 
 CHN (ported from LAUMC 2026-11-30): PACS data only. LAUMC's RIS sections (scheduling lead time,
-device utilization), CRN, residents and wet reads are left out; so is "Devices", since CHN's AE
-title is the modality group (CLAUDE.md convention 3). Turnaround is CHN's: first open by a
+device utilization), CRN, residents and wet reads are left out; so is "Devices" (CHN's AE title
+was the modality group; Farah keeps device AEs, so it could come back). Turnaround is CHN's: first open by a
 radiologist to the final report (utils/tat_first_open.py).
 
 Output: the narrative's section format the page already draws ({icon, color, title, bullets}),

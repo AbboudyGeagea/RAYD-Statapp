@@ -5,8 +5,8 @@
  * Shown in a SweetAlert2 modal.
  *
  * Mechanism ported from the Mazloum branch (178e573d). Every text below was checked
- * against CHN's own queries: CHN is a modality-only site (the "AE" columns hold the
- * modality group, migration 0063), its HL7 feeds start on 6 Oct 2026, Report 25 still
+ * against CHN's own queries (Farah branch: AE columns hold the real device AE title,
+ * not CHN's modality group of migration 0063). CHN's HL7 feeds start on 6 Oct 2026, Report 25 still
  * counts TAT from midnight of the study date, and Report 36 counts TAT from the first
  * open (utils/tat_first_open.py). Keys per page: r22-, r25-, r27-, sr-, ri-, yd-, oru-, r36-.
  * Icons are wired by a data attribute, so icons inside HTML injected later work too:
@@ -41,9 +41,9 @@ const ChartExplanations = {
       interpretation: 'If the selected range ends in the middle of a month, that month is incomplete and many doctors will look like they dropped. End the range on the last day of a month for a fair comparison.'
     },
     'r22-tree': {
-      title: 'Modality → Top 5 Procedures',
-      purpose: 'Breaks the period’s studies down by modality, then shows the 5 most common study descriptions in each modality.',
-      valueMeaning: 'Each node shows its study count. Click a node to open or close it. There is no device level: CHN’s PACS overwrites the device AE title, so RAYD groups studies by modality only. UNMAPPED = a modality with no row on the Modality mapping page (rare: the ETL adds new modalities by itself).',
+      title: 'Modality → AE Source → Top 5 Procedures',
+      purpose: 'Breaks the period’s studies down by modality, then by the device AE title that received them, then shows the 5 most common study descriptions per AE.',
+      valueMeaning: 'Each node shows its study count. Click a node to open or close it. UNMAPPED = a modality with no row on the Modality mapping page (rare: the ETL adds new modalities by itself).',
       interpretation: 'A modality much bigger or smaller than usual, or study descriptions under the wrong modality, are worth a look.'
     },
     'r22-top-referrers': {
@@ -124,7 +124,7 @@ const ChartExplanations = {
     'r25-modality-split': {
       title: 'Modality Volume Split',
       purpose: 'Share of the period’s studies by modality.',
-      valueMeaning: 'Each slice is one modality; hover for the count and %. At CHN the modality is the PACS study’s modality group (the PACS does not keep the device identity).',
+      valueMeaning: 'Each slice is one modality; hover for the count and %.',
       interpretation: 'Shows where the workload sits.'
     },
     'r25-duration-tat': {
@@ -143,7 +143,7 @@ const ChartExplanations = {
     'r25-ae-tat': {
       title: 'Best vs Worst AE by Average TAT',
       purpose: 'Average report TAT for each AE, fastest to slowest.',
-      valueMeaning: 'At CHN the AE is the modality group (the PACS overwrites device AE titles), so each bar is a modality. Bar = average TAT in minutes, from midnight of the study date. AEs with fewer than 5 reported studies are left out.',
+      valueMeaning: 'Each bar is a device AE title. Bar = average TAT in minutes, from midnight of the study date. AEs with fewer than 5 reported studies are left out.',
       interpretation: 'Same grouping as Avg TAT by Modality, average only. Modalities differ in reading time, so compare a modality with itself over time.'
     },
     'r25-mod-tat': {
@@ -155,13 +155,13 @@ const ChartExplanations = {
     'r25-eff-score': {
       title: 'Modality Efficiency Score',
       purpose: 'How much technical RVU each modality produced for each 1% of its capacity used.',
-      valueMeaning: 'One bar per modality (CHN’s AE = modality group). Score = RVU ÷ average utilization %. Green = within 75% of the best, blue = 40–75%, amber = below 40%. Modalities with 0% utilization are left out.',
+      valueMeaning: 'One bar per device AE title. Score = RVU ÷ average utilization %. Green = within 75% of the best, blue = 40–75%, amber = below 40%. AEs with 0% utilization are left out.',
       interpretation: 'A low score means the modality is busy compared with the RVU it brings, often because of long, low-RVU exams. RVU defaults to 1 per procedure, so the score only means something once RVUs are set on the Procedures page.'
     },
     'r25-stress-output': {
       title: 'Stress vs Output',
       purpose: 'Each modality’s utilization against its RVU output.',
-      valueMeaning: 'Each dot is a modality (CHN’s AE = modality group). X = average utilization %, Y = total technical RVU, bigger dot = higher utilization. Red = above 85% (the dashed stress line), amber = below 30%, blue = in between.',
+      valueMeaning: 'Each dot is a device AE title. X = average utilization %, Y = total technical RVU, bigger dot = higher utilization. Red = above 85% (the dashed stress line), amber = below 30%, blue = in between.',
       interpretation: 'Low utilization with high RVU is efficient; high utilization with low RVU means the modality is busy with low-value work.'
     },
     'r25-tat-dist': {
@@ -352,7 +352,7 @@ const ChartExplanations = {
     'reports-per-radiologist': {
       title: 'Reports per Radiologist',
       purpose: 'How many reported studies each radiologist signed, split by modality, AE or month.',
-      valueMeaning: 'Rows = the chosen split, columns = radiologists, cells = studies dated in the period that have a final report signed by that radiologist. At CHN the AE is the modality group, so By AE Title mirrors By Modality. The Procedure Breakdown table below does the same for the 60 most common procedure codes. Name variants are merged using the physician alias mapping.',
+      valueMeaning: 'Rows = the chosen split, columns = radiologists, cells = studies dated in the period that have a final report signed by that radiologist. The Procedure Breakdown table below does the same for the 60 most common procedure codes. Name variants are merged using the physician alias mapping.',
       interpretation: 'This table follows the study date, like the rest of the Super Report. Report 36 counts the same reports on the day they were signed, so its totals for a period can differ.'
     },
 
@@ -440,7 +440,7 @@ const ChartExplanations = {
     // ── Dashboard — Yesterday tab ───────────────────────────────────────────
     'yd-glance': {
       title: 'Yesterday at a Glance',
-      purpose: 'Yesterday’s activity (Beirut time) in numbers.',
+      purpose: 'Yesterday’s activity (local time) in numbers.',
       valueMeaning: 'Orders = orders scheduled for yesterday; Cancelled = status CA. Studies = PACS studies dated yesterday, compared with the daily average of the 7 days before. Unique Patients: new = no other study in the past year. ER Patients = studies whose PACS patient location is ER. Peak Hour = the hour with the most scheduled orders.',
       interpretation: 'The figures come from the data sync, which runs every 5 hours, so yesterday is complete only after the first sync of the morning.'
     },
@@ -453,7 +453,7 @@ const ChartExplanations = {
     'yd-ae': {
       title: 'AE Performance',
       purpose: 'How each modality was used yesterday.',
-      valueMeaning: 'At CHN the AE is the modality group (the PACS overwrites device AE titles). Procedures = studies per modality. Utilization = exam minutes ÷ capacity. Exam minutes come from the procedure durations (15 minutes when a procedure has none); capacity comes from the Modality page (the sum of that modality’s devices), then the weekly schedule, else 480 minutes. On Utilization, amber = 85% or more, red = 100% or more.',
+      valueMeaning: 'One row per device AE title. Procedures = studies per AE. Utilization = exam minutes ÷ capacity. Exam minutes come from the procedure durations (15 minutes when a procedure has none); capacity comes from the Modality page (that AE’s daily capacity), then the weekly schedule, else 480 minutes. On Utilization, amber = 85% or more, red = 100% or more.',
       interpretation: 'A modality over 100% usually means its durations or capacity are set wrong, not that it really ran beyond its hours.'
     },
     'yd-reconciliation': {
@@ -529,7 +529,7 @@ const ChartExplanations = {
     'r36-about': {
       title: 'Report 36 — How It Counts',
       purpose: 'The radiologists’ reporting work: how many final reports each radiologist signed, how fast they read (TAT), what they read, when they sign during the day, and what is still waiting for them.',
-      valueMeaning: 'One rule for every count: a report is counted on the day it was FINALIZED, not the study day. A study done on 1 March and signed on 3 March counts once, on 3 March. The radiologist is the one who signed the final report: the signing name in PACS, or the PACS signer login when PACS has no name (for example DBUSTROS). Name variants are merged through the physician alias mapping, and reports with no known signer are left out. Structured reports (SR) generated by PACS are not studies and are never counted. The left-panel filters (patient class, modality, AE, patient location) apply to every panel; at CHN the AE is the modality group.',
+      valueMeaning: 'One rule for every count: a report is counted on the day it was FINALIZED, not the study day. A study done on 1 March and signed on 3 March counts once, on 3 March. The radiologist is the one who signed the final report: the signing name in PACS, or the PACS signer login when PACS has no name (for example DBUSTROS). Name variants are merged through the physician alias mapping, and reports with no known signer are left out. Structured reports (SR) generated by PACS are not studies and are never counted. The left-panel filters (patient class, modality, AE, patient location) apply to every panel.',
       interpretation: 'Use this page for radiologist workload and speed. Report 25 and the Super Report count by study date, so for the same period their totals can differ from this page: a study done on 31 March and signed on 1 April is in March there and in April here.',
       caveats: 'The data comes from the PACS sync, which runs every 5 hours, so the latest few hours may be missing. The sync re-reads studies from the last 10 days only: a report signed more than 10 days after its study date would not reach RAYD (none seen so far; the longest delay measured was 7.5 days). The Unread Backlog card is the one panel that uses the study date instead of the final date (an unread study has no final date).'
     },
@@ -569,7 +569,7 @@ const ChartExplanations = {
     'r36-volume': {
       title: 'Reports per Radiologist',
       purpose: 'How many final reports each radiologist signed in the period, split by modality, AE or month.',
-      valueMeaning: 'Rows = the chosen split, columns = radiologists, cells = final reports signed in the period (counted on the day they were finalized). By Month uses the month of the final signature. At CHN the AE is the modality group, so By AE Title mirrors By Modality. Shading is relative to each radiologist’s own busiest row, so it shows where each person’s work goes, not who did more. TOTAL row and column add up the table. CSV exports all three splits; PDF prints what is on screen.',
+      valueMeaning: 'Rows = the chosen split, columns = radiologists, cells = final reports signed in the period (counted on the day they were finalized). By Month uses the month of the final signature. Shading is relative to each radiologist’s own busiest row, so it shows where each person’s work goes, not who did more. TOTAL row and column add up the table. CSV exports all three splits; PDF prints what is on screen.',
       interpretation: 'Shows who carries which part of the workload. Use By Month to spot absences, holidays or a shift of work between radiologists. The grand total equals the Final Reports counter at the top of the page.'
     },
     'r36-procedures': {

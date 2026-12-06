@@ -31,7 +31,7 @@ def _bool(key: str, default: bool = False) -> bool:
 class Config:
     # ── Core ──────────────────────────────────────────────────
     SECRET_KEY = os.environ.get("SECRET_KEY", "change-me-in-production")
-    TZ         = os.environ.get("TZ", "Asia/Beirut")
+    TZ         = os.environ.get("TZ", "Africa/Abidjan")
 
     # ── Database ──────────────────────────────────────────────
     POSTGRES_USER     = os.environ.get("POSTGRES_USER",     "etl_user")

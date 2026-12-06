@@ -93,15 +93,14 @@ def _perform_migration(engine):
             run_series_etl(engine, src, 'etl_didb_serieses', database_module.chunked_upsert, active_ids)
             logger.info("✅ Phase 2 done")
 
-            # ── PHASE 2b: Backfill study_modality + normalize storing AE ──
-            # MODALITY-ONLY SITE (see migrations/0063): the PACS destroys device
-            # AE identity ('NonDicomAgent' overwrite), so original_storing_ae is
-            # normalized to the MODALITY GROUP every run. Phase 1 re-pulls the
-            # polluted AE from Oracle, so this must run on every sync.
+            # ── PHASE 2b: Backfill study_modality from series ─────────────
+            # Farah keeps real device AE titles (PFELITION, PFPHOENIX…):
+            # original_storing_ae is left as PACS sent it, unlike CHN's
+            # modality-only mode (migration 0063), which overwrote it.
             #
             # study_modality tiers: real modality wins over OT (scanned docs),
             # OT wins over SR (structured reports), so no study is misfiled.
-            logger.info("📋 Phase 2b: Backfilling study_modality + normalizing storing AE")
+            logger.info("📋 Phase 2b: Backfilling study_modality from series")
             try:
                 with engine.begin() as _c:
                     # Tier 1: studies with at least one real-modality series
@@ -156,20 +155,11 @@ def _perform_migration(engine):
                                 AND x.modality != 'SR'
                           )
                     """))
-                    # Normalize: original_storing_ae = modality group, never NULL
-                    _rn = _c.execute(text("""
-                        UPDATE etl_didb_studies
-                        SET original_storing_ae =
-                            COALESCE(NULLIF(TRIM(study_modality), ''), 'OT')
-                        WHERE original_storing_ae IS DISTINCT FROM
-                              COALESCE(NULLIF(TRIM(study_modality), ''), 'OT')
-                    """))
                 logger.info(
-                    f"✅ Phase 2b done — modality: {_r1.rowcount + _r2.rowcount:,} updated, "
-                    f"storing AE normalized: {_rn.rowcount:,}"
+                    f"✅ Phase 2b done — modality: {_r1.rowcount + _r2.rowcount:,} updated"
                 )
             except Exception as _e:
-                logger.warning(f"Phase 2b (modality backfill/normalize) skipped: {_e}")
+                logger.warning(f"Phase 2b (study_modality backfill) skipped: {_e}")
 
             # ── PHASE 3: Raw Images ───────────────────────────────────────
             logger.info("📋 Phase 3: Raw Images")
@@ -193,10 +183,10 @@ def _perform_migration(engine):
         run_orders_etl(engine, src, 'etl_orders', database_module.chunked_upsert, go_live)
         logger.info("✅ Phase 6 done")
 
-        # ── PHASE 8: Modality map & procedure codes (before storage rollup) ─
+        # ── PHASE 8: AE mappings & procedure codes (before storage rollup) ─
         # Must run before Phase 7 so the storage summary can join the
-        # fully-populated aetitle_modality_map.
-        logger.info("📋 Phase 8: Syncing modality map & procedure codes")
+        # fully-populated aetitle_modality_map (including device_description).
+        logger.info("📋 Phase 8: Syncing AE mappings & procedure codes")
         _sync_lookup_tables(engine)
         logger.info("✅ Phase 8 done")
 
@@ -245,19 +235,56 @@ def _sync_lookup_tables(engine):
         # Enable trigram extension for fuzzy matching
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
 
-        # 1. MODALITY-ONLY SITE (see migrations/0063): original_storing_ae holds
-        #    the modality group, so the map gets one row per modality
-        #    (aetitle = modality). SR is never mapped — it stays filtered out.
+        # 1. AE → Modality (one row per device AE): the most frequent real modality
+        #    in that AE's series; SR and OT (scanned documents) only when the AE
+        #    sends nothing else. Never overwrites a row configured on the
+        #    Modality page.
         r = conn.execute(text("""
             INSERT INTO aetitle_modality_map (aetitle, modality, daily_capacity_minutes)
-            SELECT DISTINCT s.original_storing_ae, s.original_storing_ae, 480
-            FROM etl_didb_studies s
-            WHERE s.original_storing_ae IS NOT NULL
-              AND TRIM(s.original_storing_ae) != ''
-              AND s.original_storing_ae != 'SR'
+            SELECT original_storing_ae, modality, 480
+            FROM (
+                SELECT
+                    s.original_storing_ae,
+                    ser.modality,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY s.original_storing_ae
+                        ORDER BY (ser.modality IN ('OT', 'SR')), COUNT(*) DESC
+                    ) AS rn
+                FROM etl_didb_studies s
+                JOIN etl_didb_serieses ser ON ser.study_db_uid = s.study_db_uid
+                WHERE s.original_storing_ae IS NOT NULL
+                  AND TRIM(s.original_storing_ae) != ''
+                  AND UPPER(TRIM(s.original_storing_ae)) != 'NONDICOMAGENT'
+                  AND ser.modality IS NOT NULL
+                  AND TRIM(ser.modality) != ''
+                GROUP BY s.original_storing_ae, ser.modality
+            ) ranked
+            WHERE rn = 1 AND modality != 'SR'
             ON CONFLICT (aetitle) DO NOTHING
         """))
-        logger.info(f"Phase 8 — Step 1 (modality map): {r.rowcount} new modality rows inserted")
+        logger.info(f"Phase 8 — Step 1 (AE→Modality): {r.rowcount} new AEs inserted")
+
+        # 1b. device_description from the series' manufacturer + model name,
+        #     where the station name matches the AE title (only fills blanks).
+        conn.execute(text("""
+            UPDATE aetitle_modality_map m
+            SET device_description = sub.description
+            FROM (
+                SELECT
+                    UPPER(TRIM(ser.station_name)) AS ae,
+                    MODE() WITHIN GROUP (
+                        ORDER BY TRIM(ser.manufacturer || ' ' || COALESCE(ser.manufacturer_model_name, ''))
+                    ) AS description
+                FROM etl_didb_serieses ser
+                WHERE ser.station_name IS NOT NULL AND TRIM(ser.station_name) != ''
+                  AND ser.manufacturer IS NOT NULL AND TRIM(ser.manufacturer) != ''
+                GROUP BY UPPER(TRIM(ser.station_name))
+            ) sub
+            WHERE UPPER(TRIM(m.aetitle)) = sub.ae
+              AND (m.device_description IS NULL OR TRIM(m.device_description) = '')
+              AND sub.description IS NOT NULL AND TRIM(sub.description) != ''
+        """))
+        logger.info("Phase 8 — Step 1b: device_description filled from series")
 
         # 2. Default weekly schedule for any new AEs (uses daily_capacity_minutes from map)
         r = conn.execute(text("""

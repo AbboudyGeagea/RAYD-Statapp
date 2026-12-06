@@ -461,7 +461,7 @@ def hospital_timezone():
     """The zone the app and the hospital run on (config.TZ). Every timestamp RAYD
     stores is naive local time, so hand-written SQL must see the same clock for
     CURRENT_DATE and LOCALTIMESTAMP."""
-    tz = (os.environ.get('TZ') or 'Asia/Beirut').strip()
+    tz = (os.environ.get('TZ') or 'Africa/Abidjan').strip()
     return tz if re.fullmatch(r'[A-Za-z0-9_+\-/]+', tz) else None
 
 

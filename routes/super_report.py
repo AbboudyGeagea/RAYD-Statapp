@@ -12,8 +12,8 @@ Email Server (utils/super_report_email.py, migration 0080). CHN differences:
   - TAT is CHN's: first open by a radiologist -> final report (utils/tat_first_open.py);
     a report with no reader open in the audit copy is counted, never timed.
   - Radiologist counts follow utils/radiologist_sql.py: by the day the report was FINALIZED.
-  - original_storing_ae holds the modality group (CLAUDE.md convention 3); SR is the only
-    modality left out (convention 2).
+  - original_storing_ae holds the device AE title at Farah (the modality group on CHN,
+    migration 0063); SR is the only modality left out (convention 2).
 
 Register in registry.py:
     from routes.super_report import super_report_bp
@@ -450,7 +450,7 @@ def super_report_filters():
                 "SELECT DISTINCT COALESCE(m.modality, s.study_modality) FROM etl_didb_studies s LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(s.original_storing_ae)) = UPPER(TRIM(m.aetitle)) WHERE COALESCE(m.modality, s.study_modality) IS NOT NULL AND COALESCE(m.modality, s.study_modality) != 'SR'"
             ),
             # Spelled as stored, since the filter compares the raw original_storing_ae
-            # (on CHN the modality group, convention 3).
+            # (the device AE title at Farah; the modality group on CHN).
             "storing_ae": distinct(
                 "SELECT DISTINCT original_storing_ae FROM etl_didb_studies WHERE original_storing_ae IS NOT NULL"
             ),

@@ -9,7 +9,7 @@
  *              findings ...) with a question or two to start from, then the saved reports
  *
  * CHN (ported from LAUMC 2026-11-30): PACS data only, no RIS exam, no CRN, no device or
- * room (original_storing_ae holds the modality group on CHN, CLAUDE.md convention 3).
+ * room field (CHN's original_storing_ae was the modality group; Farah keeps device AEs).
  *   sentence   the report read as one sentence; each blue word is clicked to change it:
  *                Show [number of studies] [+ another number]
  *                for each [Modality] and [Month] [+ add]

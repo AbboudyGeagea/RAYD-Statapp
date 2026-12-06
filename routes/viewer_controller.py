@@ -2,6 +2,7 @@
 from flask import Blueprint, render_template, request, abort, Response, jsonify, redirect, url_for
 from flask_login import login_required, current_user
 from sqlalchemy import text
+from utils.worklist_engine import hospital_timezone
 from db import ReportAccessControl, db
 from utils.permissions import permission_required
 
@@ -70,7 +71,7 @@ def viewer_dashboard():
 @login_required
 def daily_briefing():
     try:
-        db.session.execute(text("SET LOCAL timezone = 'Asia/Beirut'"))
+        db.session.execute(text(f"SET LOCAL timezone = '{hospital_timezone() or 'UTC'}'"))
         row = db.session.execute(text("""
             WITH
             latest AS (
@@ -302,7 +303,7 @@ def yesterday_overview():
         # MATERIALIZED forces PG to compute s/o once and reuse across all
         # scalar subqueries.  The first_visit window is capped at 1 year —
         # the old unbounded GROUP BY scanned the entire table every time.
-        db.session.execute(text("SET LOCAL timezone = 'Asia/Beirut'"))
+        db.session.execute(text(f"SET LOCAL timezone = '{hospital_timezone() or 'UTC'}'"))
         kpi = one("""
             WITH
             s AS MATERIALIZED (

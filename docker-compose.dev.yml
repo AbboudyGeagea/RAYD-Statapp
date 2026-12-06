@@ -15,7 +15,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - TZ=Asia/Beirut
+      - TZ=Africa/Abidjan
       - SECRET_KEY=dev-secret-key-change-in-prod
       - POSTGRES_USER=etl_user
       - POSTGRES_PASSWORD=etl_pass
@@ -35,7 +35,7 @@ services:
     container_name: rayd_nlp
     restart: unless-stopped
     environment:
-      - TZ=Asia/Beirut
+      - TZ=Africa/Abidjan
       - POSTGRES_USER=etl_user
       - POSTGRES_PASSWORD=etl_pass
       - POSTGRES_HOST=db

@@ -21,7 +21,7 @@ fi
 if [ ! -f .env ]; then
     echo "Creating default .env ..."
     cat > .env <<'EOF'
-TZ=Asia/Beirut
+TZ=Africa/Abidjan
 SECRET_KEY=dev-secret-key
 POSTGRES_USER=etl_user
 POSTGRES_PASSWORD=etl_pass

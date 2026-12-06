@@ -680,7 +680,7 @@ def create_app():
         logger.info("⏸  [Startup Check] Auto-ETL disabled — trigger manually: python app.py -m")
 
     # --- SCHEDULER (5:00 AM AUTO-SYNC) ---
-    scheduler = BackgroundScheduler(timezone=pytz.timezone("Asia/Beirut"))
+    scheduler = BackgroundScheduler(timezone=pytz.timezone(app_config.TZ))
 
     def scheduled_etl():
         with app.app_context():
@@ -740,7 +740,7 @@ def create_app():
         """Run all confirmed adapter mappings whose etl_schedule matches the current time."""
         with app.app_context():
             try:
-                now_hhmm = datetime.now(pytz.timezone("Asia/Beirut")).strftime('%H:%M')
+                now_hhmm = datetime.now(pytz.timezone(app_config.TZ)).strftime('%H:%M')
                 rows = db.session.execute(text("""
                     SELECT id FROM adapter_mappings
                     WHERE status = 'confirmed'
