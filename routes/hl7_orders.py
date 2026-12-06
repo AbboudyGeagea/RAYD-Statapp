@@ -4,6 +4,9 @@ from sqlalchemy import text
 from db import db, user_has_page
 from datetime import date
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 hl7_orders_bp = Blueprint('hl7_orders', __name__)
 
@@ -46,7 +49,7 @@ def _fetch_orders(date_str=None, modality=None, status=None):
     params  = {}
 
     if date_str:
-        filters.append("DATE(scheduled_datetime) = :date OR DATE(received_at) = :date")
+        filters.append("(DATE(scheduled_datetime) = :date OR DATE(received_at) = :date)")
         params['date'] = date_str
     else:
         today = date.today().isoformat()
@@ -70,7 +73,7 @@ def _fetch_orders(date_str=None, modality=None, status=None):
             procedure_code, procedure_text,
             modality, scheduled_datetime,
             ordering_physician, order_status,
-            message_type
+            message_type, scheduled_ae
         FROM hl7_orders
         WHERE {where}
         ORDER BY received_at DESC
@@ -79,6 +82,116 @@ def _fetch_orders(date_str=None, modality=None, status=None):
 
     rows = db.session.execute(sql, params).fetchall()
     return [dict(r._mapping) for r in rows]
+
+
+# ── Patient waiting time ──────────────────────────────────────────────────────
+# Clock starts when the patient is due: the later of arrival (first ORC-5 = IP
+# message, else when the order reached RAYD) and the scheduled time (pre-booked
+# orders arrive days early). It stops when the PACS SCN says the images arrived.
+# All of them are RAYD-clock times except scheduled_datetime (HIS clock).
+# One visit = one patient + one images time (several exams, one session).
+_WAIT_START = "GREATEST(COALESCE(in_progress_at, received_at), scheduled_datetime)"
+_WAIT_MAX_MIN = 720   # waits above 12 h are mismatches, left out of the averages
+
+_WAIT_BASE = f"""
+    SELECT patient_id, patient_name, procedure_code, procedure_text, modality,
+           scheduled_ae, performed_ae, images_at, in_progress_at, received_at, order_status,
+           {_WAIT_START} AS wait_start
+      FROM hl7_orders
+     WHERE (message_type IS NULL OR message_type NOT LIKE 'ADT%')
+       AND COALESCE(order_status, '') <> 'CA'
+       AND (CAST(:modality AS TEXT) IS NULL OR modality = :modality)
+"""
+
+
+def _fetch_waiting(date_str, modality=None):
+    """Waiting-time summary, per-AE breakdown, imaged visits and (today) patients
+    still waiting, for one day. Returns a JSON-ready dict."""
+    from datetime import datetime
+    now = datetime.now()   # same clock as received_at / images_at (set by the listener)
+    p = {'d': date_str, 'modality': modality or None, 'now': now, 'max': _WAIT_MAX_MIN}
+
+    visits = db.session.execute(text(f"""
+        WITH w AS ({_WAIT_BASE}), v AS (
+            SELECT patient_id, images_at,
+                   MAX(patient_name) AS patient_name,
+                   STRING_AGG(DISTINCT COALESCE(procedure_text, procedure_code), ' + ') AS procedures,
+                   MAX(modality) AS modality, MAX(scheduled_ae) AS scheduled_ae,
+                   MAX(performed_ae) AS performed_ae, MIN(wait_start) AS wait_start
+              FROM w
+             WHERE images_at IS NOT NULL AND images_at::date = CAST(:d AS DATE)
+             GROUP BY patient_id, images_at
+        )
+        SELECT *, GREATEST(0, EXTRACT(EPOCH FROM images_at - wait_start) / 60.0) AS wait_min
+          FROM v ORDER BY images_at DESC
+    """), p).mappings().fetchall()
+
+    waiting = []
+    if date_str == now.date().isoformat():
+        waiting = db.session.execute(text(f"""
+            WITH w AS ({_WAIT_BASE})
+            SELECT patient_id, MAX(patient_name) AS patient_name,
+                   STRING_AGG(DISTINCT COALESCE(procedure_text, procedure_code), ' + ') AS procedures,
+                   MAX(modality) AS modality, MAX(scheduled_ae) AS scheduled_ae,
+                   MIN(wait_start) AS wait_start,
+                   EXTRACT(EPOCH FROM CAST(:now AS TIMESTAMP) - MIN(wait_start)) / 60.0 AS wait_min
+              FROM w
+             WHERE images_at IS NULL
+               AND COALESCE(order_status, '') <> 'CM'
+               AND wait_start::date = CAST(:d AS DATE)
+               -- arrived (IP) or ordered today: a pre-booked no-show is not "waiting"
+               AND (in_progress_at IS NOT NULL OR received_at::date = CAST(:d AS DATE))
+               AND wait_start <= CAST(:now AS TIMESTAMP)
+             GROUP BY patient_id
+             ORDER BY MIN(wait_start)
+        """), p).mappings().fetchall()
+
+    vals = sorted(float(v['wait_min']) for v in visits
+                  if v['wait_min'] is not None and float(v['wait_min']) <= _WAIT_MAX_MIN)
+
+    def _pct(q):
+        if not vals:
+            return None
+        k = (len(vals) - 1) * q
+        lo, hi = int(k), min(int(k) + 1, len(vals) - 1)
+        return round(vals[lo] + (vals[hi] - vals[lo]) * (k - lo), 1)
+
+    by_ae = {}
+    for v in visits:
+        w = v['wait_min']
+        if w is None or float(w) > _WAIT_MAX_MIN:
+            continue
+        ae = v['performed_ae'] or v['scheduled_ae'] or '—'
+        by_ae.setdefault(ae, []).append(float(w))
+
+    def _row(r):
+        out = dict(r)
+        for k, val in out.items():
+            if hasattr(val, 'isoformat'):
+                out[k] = val.isoformat()
+            elif k == 'wait_min' and val is not None:
+                out[k] = round(float(val), 1)
+        return out
+
+    return {
+        'summary': {
+            'visits':     len(vals),
+            'excluded':   len(visits) - len(vals),
+            'avg':        round(sum(vals) / len(vals), 1) if vals else None,
+            'median':     _pct(0.5),
+            'p90':        _pct(0.9),
+            'max':        round(vals[-1], 1) if vals else None,
+            'waiting':    len(waiting),
+            'longest_waiting': round(max((float(w['wait_min']) for w in waiting), default=0), 1) if waiting else None,
+        },
+        'by_ae': sorted(
+            ({'ae': ae, 'visits': len(ws), 'avg': round(sum(ws) / len(ws), 1),
+              'max': round(max(ws), 1)} for ae, ws in by_ae.items()),
+            key=lambda r: -r['visits']),
+        'visits':  [_row(v) for v in visits[:300]],
+        'waiting': [_row(w) for w in waiting],
+        'max_wait_min': _WAIT_MAX_MIN,
+    }
 
 
 def _fetch_filter_options():
@@ -107,9 +220,16 @@ def hl7_orders_page():
     orders              = _fetch_orders(date_str, modality or None, status or None)
     modalities, statuses = _fetch_filter_options()
     performed, cancelled = _count_orders(date_str)
+    try:
+        waiting = _fetch_waiting(date_str, modality or None)
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"[hl7_orders] waiting-time query failed: {e}", exc_info=True)
+        waiting = None
 
     return render_template(
         'hl7_orders.html',
+        waiting    = waiting,
         orders     = orders,
         date_str   = date_str,
         modalities = modalities,
@@ -194,4 +314,12 @@ def hl7_orders_data():
             if hasattr(v, 'isoformat'):
                 o[k] = v.isoformat()
 
-    return jsonify({"orders": orders, "total": performed, "cancelled": cancelled})
+    try:
+        waiting = _fetch_waiting(date_str, modality or None)
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"[hl7_orders] waiting-time query failed: {e}", exc_info=True)
+        waiting = None
+
+    return jsonify({"orders": orders, "total": performed, "cancelled": cancelled,
+                    "waiting": waiting})

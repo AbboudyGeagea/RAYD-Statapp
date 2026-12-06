@@ -337,6 +337,27 @@
     to   { opacity: 1; transform: translateY(0); }
   }
 
+  /* ── Patient waiting time ── */
+  .wait-panel { margin-bottom: 20px; }
+  .wait-head { display:flex; align-items:baseline; gap:12px; margin-bottom:10px; }
+  .wait-title { font-family: var(--mono); font-size: 11px; color: var(--text-bright); text-transform: uppercase; letter-spacing: 0.1em; }
+  .wait-note { font-size: 11px; color: var(--text-dim); }
+  .wait-kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:10px; margin-bottom:12px; }
+  .wait-kpi { background: var(--surface); border:1px solid var(--border); border-radius:6px; padding:10px 14px; }
+  .wait-kpi .k { font-family: var(--mono); font-size: 9px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.1em; }
+  .wait-kpi .v { font-family: var(--mono); font-size: 20px; color: var(--text-bright); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .wait-kpi .v small { font-size: 11px; color: var(--text-dim); margin-left: 2px; }
+  .wait-grid { display:grid; grid-template-columns: minmax(220px, 1fr) 2fr 2fr; gap:12px; }
+  @media (max-width: 1200px) { .wait-grid { grid-template-columns: 1fr; } }
+  .wait-box { border:1px solid var(--border); border-radius:6px; overflow:auto; max-height: 320px; }
+  .wait-box h4 { position: sticky; top: 0; background: var(--surface); font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.1em; padding: 8px 12px; border-bottom: 1px solid var(--border2); }
+  .wait-box td { padding: 6px 12px; font-size: 11px; }
+  .wait-box .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .wait-empty { padding: 16px 12px; font-size: 11px; color: var(--text-dim); }
+  .w-ok   { color: var(--green); }
+  .w-warn { color: var(--yellow); }
+  .w-bad  { color: var(--red); }
+
   /* Scrollbar */
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
@@ -479,6 +500,28 @@
 
 <!-- ── Table ── -->
 <div class="main">
+  <!-- ── Patient waiting time (HIS order → PACS SCN images) ── -->
+  <div class="wait-panel" id="waitPanel">
+    <div class="wait-head">
+      <span class="wait-title">Patient waiting time</span>
+      <span class="wait-note">From arrival (or the scheduled time, if later) to the first images in the PACS. One row per patient visit.</span>
+    </div>
+    <div class="wait-kpis">
+      <div class="wait-kpi"><div class="k">Patients imaged</div><div class="v" id="wkVisits">—</div></div>
+      <div class="wait-kpi"><div class="k">Average wait</div><div class="v" id="wkAvg">—</div></div>
+      <div class="wait-kpi"><div class="k">Median wait</div><div class="v" id="wkMedian">—</div></div>
+      <div class="wait-kpi"><div class="k">90% seen within</div><div class="v" id="wkP90">—</div></div>
+      <div class="wait-kpi"><div class="k">Longest wait</div><div class="v" id="wkMax">—</div></div>
+      <div class="wait-kpi"><div class="k">Waiting now</div><div class="v" id="wkWaiting">—</div></div>
+      <div class="wait-kpi"><div class="k">Longest current wait</div><div class="v" id="wkLongest">—</div></div>
+    </div>
+    <div class="wait-grid">
+      <div class="wait-box"><h4>By AE title</h4><div id="waitByAe"></div></div>
+      <div class="wait-box"><h4>Waiting now</h4><div id="waitNow"></div></div>
+      <div class="wait-box"><h4>Imaged</h4><div id="waitDone"></div></div>
+    </div>
+  </div>
+
   <div class="table-wrap">
     {% if orders %}
     <table id="ordersTable">
@@ -492,6 +535,7 @@
           <th>Accession</th>
           <th>Procedure</th>
           <th>Modality</th>
+          <th>Sched. AE</th>
           <th>Scheduled</th>
           <th>Physician</th>
           <th>Status</th>
@@ -534,6 +578,7 @@
               <span class="td-dim">—</span>
             {% endif %}
           </td>
+          <td class="td-mono td-dim">{{ o.scheduled_ae or '—' }}</td>
           <td class="td-mono td-dim">
             {{ o.scheduled_datetime.strftime('%Y-%m-%d %H:%M') if o.scheduled_datetime else '—' }}
           </td>
@@ -596,6 +641,7 @@
 
       document.getElementById('performedCount').textContent = data.total;
       document.getElementById('cancelledCount').textContent = data.cancelled || 0;
+      renderWaiting(data.waiting);
       updateLastRefresh();
 
       if (data.total === 0) return;
@@ -613,6 +659,7 @@
           <td class="td-mono">${escHtml(o.accession_number) || '—'}</td>
           <td>${escHtml(o.procedure_text || o.procedure_code) || '—'}</td>
           <td>${o.modality ? `<span class="modality-tag">${escHtml(o.modality)}</span>` : '<span class="td-dim">—</span>'}</td>
+          <td class="td-mono td-dim">${escHtml(o.scheduled_ae) || '—'}</td>
           <td class="td-mono td-dim">${fmtDate(o.scheduled_datetime)}</td>
           <td>${escHtml(o.ordering_physician) || '—'}</td>
           <td><span class="${statusBadgeClass(o.order_status)}">${escHtml(o.order_status) || '—'}</span></td>
@@ -623,6 +670,67 @@
     }
   }
 
+  // ── Patient waiting time ────────────────────────────────────────────────────
+  function fmtWait(min) {
+    if (min === null || min === undefined) return '—';
+    const m = Math.round(min);
+    if (m < 60) return `${m}<small>min</small>`;
+    return `${Math.floor(m / 60)}<small>h</small> ${String(m % 60).padStart(2, '0')}<small>min</small>`;
+  }
+  function waitClass(min) {
+    if (min === null || min === undefined) return '';
+    return min > 60 ? 'w-bad' : min > 30 ? 'w-warn' : 'w-ok';
+  }
+  function setKpi(id, html) { const el = document.getElementById(id); if (el) el.innerHTML = html; }
+
+  function renderWaiting(w) {
+    const panel = document.getElementById('waitPanel');
+    if (!panel) return;
+    if (!w) { panel.style.display = 'none'; return; }
+    panel.style.display = '';
+    const s = w.summary || {};
+    setKpi('wkVisits',  s.visits ?? 0);
+    setKpi('wkAvg',     fmtWait(s.avg));
+    setKpi('wkMedian',  fmtWait(s.median));
+    setKpi('wkP90',     fmtWait(s.p90));
+    setKpi('wkMax',     fmtWait(s.max));
+    setKpi('wkWaiting', isToday() ? (s.waiting ?? 0) : '—');
+    setKpi('wkLongest', isToday() ? `<span class="${waitClass(s.longest_waiting)}">${fmtWait(s.longest_waiting)}</span>` : '—');
+
+    const empty = msg => `<div class="wait-empty">${msg}</div>`;
+    const table = rows => `<table><tbody>${rows}</tbody></table>`;
+
+    document.getElementById('waitByAe').innerHTML = (w.by_ae || []).length
+      ? table(w.by_ae.map(r => `<tr>
+          <td class="td-mono">${escHtml(r.ae)}</td>
+          <td class="num td-dim">${r.visits} pt</td>
+          <td class="num ${waitClass(r.avg)}">avg ${fmtWait(r.avg)}</td>
+          <td class="num td-dim">max ${fmtWait(r.max)}</td></tr>`).join(''))
+      : empty('No imaged patients yet.');
+
+    document.getElementById('waitNow').innerHTML = !isToday()
+      ? empty('Live list shows today only.')
+      : (w.waiting || []).length
+        ? table(w.waiting.map(r => `<tr>
+            <td class="td-mono td-dim">${fmtTime(r.wait_start).slice(0,5)}</td>
+            <td class="td-patient-name">${escHtml(r.patient_name || r.patient_id) || '—'}</td>
+            <td class="td-dim">${escHtml(r.procedures) || '—'}</td>
+            <td class="td-mono td-dim">${escHtml(r.scheduled_ae) || ''}</td>
+            <td class="num ${waitClass(r.wait_min)}">${fmtWait(r.wait_min)}</td></tr>`).join(''))
+        : empty('Nobody waiting.');
+
+    document.getElementById('waitDone').innerHTML = (w.visits || []).length
+      ? table(w.visits.map(r => `<tr>
+          <td class="td-mono td-dim">${fmtTime(r.wait_start).slice(0,5)} → ${fmtTime(r.images_at).slice(0,5)}</td>
+          <td class="td-patient-name">${escHtml(r.patient_name || r.patient_id) || '—'}</td>
+          <td class="td-dim">${escHtml(r.procedures) || '—'}</td>
+          <td class="td-mono td-dim">${escHtml(r.performed_ae || r.scheduled_ae) || ''}</td>
+          <td class="num ${r.wait_min > w.max_wait_min ? 'td-dim' : waitClass(r.wait_min)}"
+              title="${r.wait_min > w.max_wait_min ? 'Over 12 h: probably a mismatch, left out of the averages' : ''}">${fmtWait(r.wait_min)}</td></tr>`).join(''))
+      : empty('No images received from the PACS for this day.');
+  }
+
+  renderWaiting({{ waiting | tojson }});
   updateLastRefresh();
   setInterval(refreshOrders, 30000);
 

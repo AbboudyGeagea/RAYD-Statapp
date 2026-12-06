@@ -304,6 +304,9 @@ def register_blueprints(app):
         'ai_report':       (report_ai_bp,        {}, [('/report/ai',                  'AI Report')]),
     }
     for feature, (bp, kwargs, fallbacks) in feature_map.items():
+        if feature == 'er_dashboard' and not app.config.get("ER_ENABLED", False):
+            logger.info("  er_dashboard: hidden (ER_ENABLED=false)")
+            continue
         if lic.get(feature, False):
             app.register_blueprint(bp, **kwargs)
             logger.info(f"  {feature}: enabled")
@@ -343,4 +346,5 @@ def register_blueprints(app):
         return {
             "license":              lic,
             "portal_admin_enabled": "portal_admin" in app.blueprints,
+            "er_enabled":           "er" in app.blueprints,
         }

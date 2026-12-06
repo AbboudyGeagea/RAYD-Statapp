@@ -192,6 +192,24 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
 8. **Qwen prompt format** — ChatML: `<|im_start|>system\n...<|im_end|>\n<|im_start|>user\n...<|im_end|>\n<|im_start|>assistant\n`
 9. **Password encryption** — Oracle and external DB passwords are encrypted via `utils/crypto.py` using `SECRET_KEY`.
 
+## Farah site (branch `Farah`, forked from CHN)
+
+Carestream PACS; HIS "MyFARAH". HL7 formats differ from every other branch:
+- **HIS ORM^O01**: one message per status change of the same order (new MSH-10 each time) → the
+  listener updates the row by accession instead of inserting. OBR-19 = **scheduled AE**
+  (`hl7_orders.scheduled_ae`, e.g. PFELITION), OBR-24 empty → modality from
+  `aetitle_modality_map` (scheduled AE) or procedure prefix (IRM→MR…). ORC-5 `IP` → `in_progress_at`.
+- **PACS SCN** (MSH-5 = SCN, ORC-1 XO): images arrived. No accession: PID-3 `MRN$$$internal`,
+  OBX `IMAGES` = performed AE, OBX `SUID` = Study Instance UID. Matched to the patient's open
+  order → sets `images_at`, `performed_ae`, status CM. One `hl7_scn_studies` row per SUID.
+- **Patient waiting time** (HL7 Orders page): `GREATEST(COALESCE(in_progress_at, received_at),
+  scheduled_datetime)` → `images_at`, per patient visit (migration 0081).
+- **ORU**: no accession, free-text procedure (OBR-4 "Pied D"), radiologist in OBR-32 sub-components
+  (`&Seydou&Traore`), all OBX ids `BODY`, signing time OBX-14 → accession/modality inferred from the
+  patient's order; impression = text after CONCLUSION/RESULTATS heading. French text.
+- **ER hidden**: `ER_ENABLED` env flag (default false) gates the ER blueprint, home card, Report 25 tiles.
+- Convention 3 (modality-only AE) is CHN's PACS behaviour; not yet verified at Farah.
+
 ## Dev Workflow
 
 ```bash

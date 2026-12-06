@@ -53,6 +53,9 @@ class Config:
     # ── Live AE Feed ──────────────────────────────────────────
     LIVE_FEED_ENABLED = _bool("LIVE_FEED_ENABLED", default=True)
 
+    # ── ER Dashboard (Farah: off until the site confirms an ER department) ──
+    ER_ENABLED = _bool("ER_ENABLED", default=False)
+
 
 
 # Single instance imported everywhere
