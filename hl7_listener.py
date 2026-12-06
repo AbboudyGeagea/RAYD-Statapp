@@ -480,7 +480,7 @@ _HL7_ESC = re.compile(r'\\[A-Za-z.]+\\')
 def _clean_obx_text(val):
     """Strip HL7 escape sequences and tidy whitespace."""
     val = _HL7_ESC.sub(' ', val)
-    val = val.replace('\.br\\', ' ').replace('\\.br\\', ' ')
+    val = val.replace('\\.br\\', ' ')
     return ' '.join(val.split())
 
 

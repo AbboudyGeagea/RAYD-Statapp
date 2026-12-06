@@ -6,7 +6,7 @@
  *
  * Mechanism ported from the Mazloum branch (178e573d). Every text below was checked
  * against CHN's own queries (Farah branch: AE columns hold the real device AE title,
- * not CHN's modality group of migration 0063). CHN's HL7 feeds start on 6 Oct 2026, Report 25 still
+ * not CHN's modality group of migration 0063). HL7 feeds start at the site's go-live, Report 25 still
  * counts TAT from midnight of the study date, and Report 36 counts TAT from the first
  * open (utils/tat_first_open.py). Keys per page: r22-, r25-, r27-, sr-, ri-, yd-, oru-, r36-.
  * Icons are wired by a data attribute, so icons inside HTML injected later work too:
@@ -26,7 +26,7 @@ const ChartExplanations = {
       purpose: 'Non-cancelled HL7 orders in the selected period (by scheduled date, or received date when there is none) that have no PACS study with the same accession number and were not linked by hand.',
       valueMeaning: 'One number. Each orphan is an order the hospital placed that never turned into a study RAYD can see.',
       interpretation: 'A small steady number is normal: an exam ordered in several parts is often stored under one accession. A sudden rise usually means accession numbers are not reaching PACS, or exams are being done without their order.',
-      caveats: 'CHN’s HL7 order feed starts on 6 October 2026, so a period before that date shows no orphans.'
+      caveats: 'The HL7 order feed starts at go-live, so a period before that date shows no orphans.'
     },
     'r22-early-churn': {
       title: 'Early Churn Warning',
@@ -135,8 +135,8 @@ const ChartExplanations = {
     },
     'r25-util-matrix': {
       title: 'Utilization & Revenue Matrix',
-      purpose: 'How much of each modality’s opening time was used, per weekday.',
-      valueMeaning: 'One row per modality: CHN’s PACS does not keep device identity, so capacity is set per modality (the sum of the site’s devices of that type). Cell = exam minutes on that weekday ÷ (opening minutes for that weekday × number of those weekdays in the period). Exam minutes come from the procedure durations; opening minutes from the modality capacity or weekly schedule. Red > 85%, green 30–85%, amber < 30%, grey = 0% (no exams, or no opening hours set for that day). RVU = technical RVU total.',
+      purpose: 'How much of each device’s opening time was used, per weekday.',
+      valueMeaning: 'One row per device (storing AE title), with the capacity set for it on the Modality page. Cell = exam minutes on that weekday ÷ (opening minutes for that weekday × number of those weekdays in the period). Exam minutes come from the procedure durations; opening minutes from the device capacity or weekly schedule. Red > 85%, green 30–85%, amber < 30%, grey = 0% (no exams, or no opening hours set for that day). RVU = technical RVU total.',
       interpretation: 'Red means the modality is overbooked on that day; amber means spare capacity.',
       caveats: 'New procedure codes start at 15 minutes and 1 RVU until real values are entered on Mapping → Procedures, and opening hours come from the Modality page. Check those first when a value looks off.'
     },
@@ -205,7 +205,7 @@ const ChartExplanations = {
       purpose: 'Exam speed and issue rate for each technician, from the HL7 orders.',
       valueMeaning: 'Done TAT = minutes from the order’s scheduled time to when the exam was marked done (or, if it was never marked, when the scanner finished in PACS). Scanner TAT = scheduled time to scanner completion. vs Team = difference from the department average. Issues % = exams with at least one flag. Exams over 24 hours are kept out of the averages and counted under Outliers.',
       interpretation: 'Compare technicians who work on the same modality (Main Type). A high Issues % deserves a look at that technician’s flagged exams below.',
-      caveats: 'CHN’s HL7 order feed starts on 6 October 2026: earlier periods have no technician data.'
+      caveats: 'The HL7 order feed starts at go-live: earlier periods have no technician data.'
     },
     'r25-tech-by-mod': {
       title: 'By Modality',
@@ -410,7 +410,7 @@ const ChartExplanations = {
       purpose: 'The most common findings in reports for this doctor’s patients.',
       valueMeaning: 'From HL7 report messages analysed by the NLP worker, matched to studies by accession number. Only affirmed findings count: a finding written as negative (e.g. “no fracture”) is not counted. Top 20, in the History Window.',
       interpretation: 'Shows the case mix behind the referrals; useful when discussing protocols with the doctor.',
-      caveats: 'CHN’s HL7 report feed starts on 6 October 2026: older studies have no findings.'
+      caveats: 'The HL7 report feed starts at go-live, and Farah’s reports are in French while the NLP vocabulary is English: findings are sparse.'
     },
     'ri-critical': {
       title: 'Critical Findings',
