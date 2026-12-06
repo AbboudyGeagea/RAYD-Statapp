@@ -25,6 +25,8 @@ Settings (table `settings`, all optional):
   etl_backfill_days_per_run  int      study-date days loaded per sync     (default 30)
   etl_backfill_window_days   int      days per window                     (default 5)
   etl_backfill_through       date     last study date loaded (written here)
+  etl_run_time_after_backfill 'HH:MM' once history is complete, etl_run_time is set to
+                                      this (e.g. 05:00) and the job is rescheduled
 """
 import logging
 from datetime import date, datetime, time, timedelta
@@ -42,6 +44,7 @@ DEFAULTS = {
     'etl_backfill_window_days': '5',
 }
 THROUGH_KEY = 'etl_backfill_through'
+AFTER_KEY = 'etl_run_time_after_backfill'
 
 _NEEDS_CHUNK = 5000
 
@@ -207,6 +210,7 @@ def run_backfill(engine, src, upsert, go_live, force=False):
 
     if through >= target_end:
         logger.info(f"✅ [Backfill] History complete through {through} — nothing to load.")
+        _switch_to_normal_schedule(engine)
         return 0
 
     limit = min(target_end, through + timedelta(days=days_per_run))
@@ -245,4 +249,20 @@ def run_backfill(engine, src, upsert, go_live, force=False):
         windows += 1
         logger.info(f"✅ [{tag}] Done — history loaded through {through}")
 
+    if through >= target_end:
+        logger.info(f"✅ [Backfill] History complete through {through}.")
+        _switch_to_normal_schedule(engine)
     return windows
+
+
+def _switch_to_normal_schedule(engine):
+    """Once history is complete, move the nightly run to etl_run_time_after_backfill
+    (e.g. 05:00; app.py reschedules the job after the run). No-op when unset."""
+    after = _get(engine, AFTER_KEY)
+    if not after:
+        return
+    after = parse_hhmm(after, DEFAULTS['etl_run_time']).strftime('%H:%M')
+    current = parse_hhmm(_get(engine, 'etl_run_time'), DEFAULTS['etl_run_time']).strftime('%H:%M')
+    if after != current:
+        _set(engine, 'etl_run_time', after)
+        logger.info(f"⏰ [Backfill] History complete — nightly run moves from {current} to {after}.")

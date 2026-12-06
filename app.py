@@ -723,7 +723,7 @@ def create_app():
         logger.warning(f"[Scheduler] etl_run_time unreadable, using 21:00: {_e}")
     scheduler.add_job(
         func=scheduled_etl,
-        trigger=CronTrigger(hour=_run_h, minute=_run_m),
+        trigger=CronTrigger(hour=_run_h, minute=_run_m, timezone=scheduler.timezone),
         id='daily_etl_sync',
         name='Nightly sync from Oracle',
         replace_existing=True,
@@ -732,6 +732,38 @@ def create_app():
         misfire_grace_time=1800,
     )
     logger.info(f"⏰ [Scheduler] Nightly ETL at {_run_h:02d}:{_run_m:02d} ({app_config.TZ})")
+
+    # Follow settings.etl_run_time without a restart: the backfill moves it (e.g.
+    # 01:00 -> 05:00) once history is complete, and an admin may change it.
+    _etl_time = {'hm': (_run_h, _run_m)}
+
+    def _watch_etl_schedule():
+        try:
+            with app.app_context():
+                rt = db.session.execute(
+                    text("SELECT value FROM settings WHERE key = 'etl_run_time'")
+                ).scalar()
+                db.session.remove()
+            if not rt:
+                return
+            hm = tuple(int(x) for x in str(rt).strip().split(':'))
+            if hm != _etl_time['hm'] and 0 <= hm[0] < 24 and 0 <= hm[1] < 60:
+                scheduler.reschedule_job('daily_etl_sync', trigger=CronTrigger(hour=hm[0], minute=hm[1], timezone=scheduler.timezone))
+                logger.info(f"⏰ [Scheduler] Nightly ETL moved from "
+                            f"{_etl_time['hm'][0]:02d}:{_etl_time['hm'][1]:02d} to {hm[0]:02d}:{hm[1]:02d}")
+                _etl_time['hm'] = hm
+        except Exception as e:
+            logger.warning(f"[Scheduler] etl_run_time check failed: {e}")
+
+    scheduler.add_job(
+        func=_watch_etl_schedule,
+        trigger=IntervalTrigger(minutes=10),
+        id='etl_schedule_watch',
+        name='Follow settings.etl_run_time',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
 
     def scheduled_analytics():
         with app.app_context():

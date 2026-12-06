@@ -222,6 +222,8 @@ Carestream PACS; HIS "MyFARAH". HL7 formats differ from every other branch:
   locations). History: `ETL_JOBS/etl_backfill.py`, 5-day study-date windows, at most
   `etl_backfill_days_per_run` days per night, only inside `etl_run_time`..`etl_stop_time`,
   checkpoint `etl_backfill_through`. `python app.py -m --backfill-now` ignores the off-hours window.
+  When history is complete, `etl_run_time` is set to `etl_run_time_after_backfill` (Farah: 01:00 → 05:00);
+  a 10-minute scheduler job follows `etl_run_time` changes without a restart.
 - Not yet built for Farah: Super Report "Devices" block and a Report Composer device field (both were
   dropped on CHN because it had no device identity).
 
