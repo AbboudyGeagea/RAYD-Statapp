@@ -9,17 +9,6 @@ Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 
 ## Where we stopped (2026-12-07) — START HERE in a new session
 
-**7 Dec evening, last commit 9c557357 (full suite 1,604 passed). Nothing deployed since 3 Dec.**
-The next deploy brings migrations 0183, 0184, 0186, 0187, 0188 and: the RIS steps re-read fix
-(ETL_JOBS/etl_ris_pps.py: last 30 days nightly, once back to 2026-07-01, RH + SJH databases),
-Report 36's "RIS procedures" column, Report 27 HIS tab without the HIS accession column, small
-backups. After deploy + one night: rerun scripts/sql/report36_vs_ris_signed.sql for November.
-Waiting on the operator: (1) the CRN year run of scripts/sql/critical_results_simple_oracle.sql
-(row count, first_open_resident filled?) and yes/no on a Report 37 "Critical results" view
-(the ETL would copy a yes/no per note; changes the rule "note text is never read", so ask
-first); (2) 3A, what hurts in the Composer; (3) read docs/LAUMC_SUPPORT_GUIDE_PART5.md (D3).
-Intermedic support work (guide D1/D2/D4/D5, handover) is set aside by the operator for now.
-
 ### Pending table (7 Dec evening) — every open point; end each reply with it, kept current
 
 | # | Item | Status / next step |
@@ -42,6 +31,19 @@ Intermedic support work (guide D1/D2/D4/D5, handover) is set aside by the operat
 | 17 | R2I: 595 missing CMs, ORC-9 empty | Waiting on the RIS side |
 | 35 | Report AI forecasts | Verdict ~18 Dec |
 | 20, 30 | CRN go-live; amended reports | Parked; on hold |
+
+### Details (7 Dec evening)
+
+**7 Dec evening, last commit 9c557357 (full suite 1,604 passed). Nothing deployed since 3 Dec.**
+The next deploy brings migrations 0183, 0184, 0186, 0187, 0188 and: the RIS steps re-read fix
+(ETL_JOBS/etl_ris_pps.py: last 30 days nightly, once back to 2026-07-01, RH + SJH databases),
+Report 36's "RIS procedures" column, Report 27 HIS tab without the HIS accession column, small
+backups. After deploy + one night: rerun scripts/sql/report36_vs_ris_signed.sql for November.
+Waiting on the operator: (1) the CRN year run of scripts/sql/critical_results_simple_oracle.sql
+(row count, first_open_resident filled?) and yes/no on a Report 37 "Critical results" view
+(the ETL would copy a yes/no per note; changes the rule "note text is never read", so ask
+first); (2) 3A, what hurts in the Composer; (3) read docs/LAUMC_SUPPORT_GUIDE_PART5.md (D3).
+Intermedic support work (guide D1/D2/D4/D5, handover) is set aside by the operator for now.
 
 **7 Dec: the operator's list "that we must do today".** Built, tested (full suite 1,597 passed),
 waiting for the deploy (brings migration 0187 too, plus everything of 3 Dec):
