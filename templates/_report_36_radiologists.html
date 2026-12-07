@@ -40,10 +40,10 @@
                         <p class="chart-card-title mb-2">{{ title }}{{ info(key, 'this table') }}</p>
                         <div style="max-height:320px;overflow-y:auto;">
                         <table class="r36-tbl">
-                            <thead><tr><th>{{ 'Radiologist' if first == 'name' else 'Modality' }}</th><th>Measured</th><th>Median</th><th>90th pct</th>{% for l in rt.bands %}<th>{{ l }}</th>{% endfor %}</tr></thead>
+                            <thead><tr><th>{{ 'Radiologist' if first == 'name' else 'Modality' }}</th><th>Measured</th><th>RIS procedures{{ info('r36-reading-procedures') }}</th><th>Median</th><th>90th pct</th>{% for l in rt.bands %}<th>{{ l }}</th>{% endfor %}</tr></thead>
                             <tbody>
                             {% for r in rows %}
-                            <tr><td>{{ r[first] }}</td><td>{{ r.n }} / {{ r.studies }}</td><td>{{ hours(r.median_h) }}</td><td>{{ hours(r.p90_h) }}</td>
+                            <tr><td>{{ r[first] }}</td><td>{{ r.n }} / {{ r.studies }}</td><td>{{ '{:,}'.format(r.procedures or 0) }}</td><td>{{ hours(r.median_h) }}</td><td>{{ hours(r.p90_h) }}</td>
                                 {% for b in r.bands %}<td>{% if b.pct is not none %}{{ '%.0f' | format(b.pct) }}%{% else %}–{% endif %}</td>{% endfor %}</tr>
                             {% endfor %}
                             </tbody>

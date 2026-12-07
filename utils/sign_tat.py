@@ -109,7 +109,15 @@ SELECT g.study_db_uid, g.arrived_at, g.signed_at, g.signer, g.modality, g.patien
          WHERE e.study_instance_uid = g.uid AND e.kind IN ('open', 'lock')) AS first_open_at,
        (SELECT MIN(e.event_at) FROM etl_pacs_audit_events e
          WHERE e.study_instance_uid = g.uid AND e.kind IN ('open', 'lock')
-           AND e.user_name = g.signer) AS signer_open_at
+           AND e.user_name = g.signer) AS signer_open_at,
+       -- the RIS procedures of this study: its own steps, and the steps on the same report that
+       -- have no study of their own (abdomen + pelvis = one study, two procedures; item 2B)
+       (SELECT COUNT(*) FROM std_pps p WHERE p.study_db_uid = g.study_db_uid)
+     + (SELECT COUNT(*) FROM std_pps p
+         WHERE p.study_db_uid IS NULL
+           AND p.report_key IN (SELECT k.report_key FROM std_pps k
+                                 WHERE k.study_db_uid = g.study_db_uid AND k.report_key IS NOT NULL))
+         AS ris_procedures
 FROM signed g
 LEFT JOIN physician_alias_map alias ON alias.dismissed = false AND alias.alias = g.signer
 """
@@ -167,7 +175,8 @@ def _cases(rows):
             case[key] = _minutes(r[start_col], r['signed_at'])
         case['reading_to_sign'] = _minutes(r['reading_open_at'], r['signed_at'])
         case.update(modality=r['modality'], patient_class=r['patient_class_bucket'],
-                    wet_read=r['wetread_at'] is not None)
+                    wet_read=r['wetread_at'] is not None,
+                    procedures=int(r.get('ris_procedures') or 0))
         cases.append(case)
     return cases
 
@@ -202,7 +211,8 @@ def build(start, end, params=None, filters=''):
 
 def _kpi(cases):
     values = [c['reading_to_sign'] for c in cases]
-    return {**_stats(values), 'studies': len(cases), 'bands': _bands(values)}
+    return {**_stats(values), 'studies': len(cases), 'bands': _bands(values),
+            'procedures': sum(c.get('procedures', 0) for c in cases)}
 
 
 def _grouped(cases, field):

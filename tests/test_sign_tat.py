@@ -196,6 +196,24 @@ def test_reading_tat_per_radiologist_and_modality():
     assert [(r['modality'], r['studies']) for r in out['by_modality']] == [('CT', 8)]
 
 
+def test_ris_procedures_count_the_steps_on_the_same_report():
+    """Item 2B: abdomen + pelvis are one PACS study and one report, two RIS procedures; only one
+    step links to the study. Both count, so the tab ties out with the RIS's own list."""
+    reading_studies()
+    try:
+        sql("""INSERT INTO std_pps (pps_key, study_db_uid, report_key) VALUES
+               (880001, 1, 900),           -- study 1: abdomen, linked
+               (880002, NULL, 900),        -- study 1: pelvis, same report, no study of its own
+               (880003, NULL, 901),        -- another report, nobody's study: not counted
+               (880004, 7, NULL)           -- study 7: one procedure, no report key
+            """)
+        out = reading()
+        assert [(r['name'], r['studies'], r['procedures']) for r in out['by_rad']] == [('Rad Two', 8, 3)]
+        assert out['kpi']['all']['procedures'] == 3
+    finally:
+        sql("DELETE FROM std_pps WHERE pps_key BETWEEN 880001 AND 880004")
+
+
 def test_the_three_clocks_end_at_the_same_approval():
     reading_studies()
 

@@ -844,6 +844,12 @@ const ChartExplanations = {
       valueMeaning: 'Measured / approved studies, median and 90th percentile in hours, and the share in each band, per modality.',
       interpretation: 'MRI and CT take longer to read than X-ray by nature; compare a modality with itself over time.'
     },
+    'r36-reading-procedures': {
+      title: 'RIS procedures',
+      purpose: 'The same approved studies counted the way the RIS counts them: one per procedure ordered.',
+      valueMeaning: 'Procedures on the RIS behind the approved studies. Abdomen and pelvis scanned together are one study and one report here, but two procedures on the RIS, so this number is higher than the studies.',
+      interpretation: 'Use it to tie out with a RIS list of reports per radiologist. The reading times are measured per study, once per scan.'
+    },
     'r36-cmp-exam': {
       title: 'RIS exam done → approval',
       purpose: 'The full turnaround seen from the RIS: from the technologist marking the exam done to the radiologist\'s approval.',
