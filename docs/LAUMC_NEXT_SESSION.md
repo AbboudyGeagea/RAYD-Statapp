@@ -20,6 +20,29 @@ Waiting on the operator: (1) the CRN year run of scripts/sql/critical_results_si
 first); (2) 3A, what hurts in the Composer; (3) read docs/LAUMC_SUPPORT_GUIDE_PART5.md (D3).
 Intermedic support work (guide D1/D2/D4/D5, handover) is set aside by the operator for now.
 
+### Pending table (7 Dec evening) — every open point; end each reply with it, kept current
+
+| # | Item | Status / next step |
+|---|------|--------------------|
+| Deploy | 3 Dec + 7 Dec work, small backups, RIS steps fix, Report 36 RIS procedures, Report 27 HIS tab (migrations 0183, 0184, 0186, 0187, 0188) | **Waiting for the operator.** `cd /opt/rayd && sudo git fetch -q origin && sudo git checkout origin/LAUMC -- update.sh scripts && sudo bash update.sh LAUMC && sudo bash scripts/healthcheck.sh`. A plain `update.sh` would run the OLD script once, hence the checkout first |
+| 2B | Report 36 vs RIS, reports signed per radiologist | Explained (procedures vs studies; abdomen + pelvis). 7 Dec November rerun (before deploy): same as the morning, section D empty (same radiologist on both sides), E 120 of 160 unlinked procedures share the report. **After deploy + the 05:00 import** (no manual run: `app.py -m` is the full import, and a `create_app()` in `python -c` would start a second scheduler and HL7 listener): `cd /opt/rayd && sudo git show origin/LAUMC:scripts/sql/report36_vs_ris_signed.sql \| sudo docker exec -i rayd_db psql -U etl_user -d etl_db`; section A's "(not approved)" (154) should drop to about the RIS's own count, `settings.ris_pps_catchup_done` set |
+| 1 | CRN: flagged studies, resident's first open, FOUND / REPORTED notes, 30-min compliance | Operator running `scripts/sql/critical_results_simple_oracle.sql` for 2026 (one query, Ctrl+Enter). **Waiting:** row count, `first_open_resident` filled or not, errors. Then **yes/no on a Report 37 "Critical results" view** (ETL copies a yes/no per note, text stays in PACS: changes the rule "note text is never read", ask first) |
+| Backups | Small nightly, complete on Sunday | After the first night: `sudo bash /opt/rayd/scripts/backup.sh list` (expected a few GB small, ~10–20 GB complete) |
+| 2A, 2C, 2D | Report 36 name, saved filters, ER moved to Report 38 | Built, waiting deploy |
+| 3A | Report Composer too complicated | Guide in Docs + Exams note built. **Waiting:** which screen hurts most, before any redesign |
+| 3B | Composer CT count ≠ Report 22 | Explained (RIS procedures by appointment date vs PACS studies by study date); confirm with the operator's own example after deploy |
+| 4A, 4C | Report 27 name; cancellations HIS vs RIS card | Built, waiting deploy |
+| 4B | MRN / visit / accession in Report 27's HIS tab | Checked on production (PID-3 = PACS MRN 99.3 %, PV1-19 83 %, no HIS accession); accession column removed, visit from any message (9c557357), waiting deploy |
+| 5A, 5B | RIS Room filter; dark filter values | Built, waiting deploy; **look at 5B on screen** after deploy |
+| D3 | Support guide Part 5 (why numbers differ) | Written, `docs/LAUMC_SUPPORT_GUIDE_PART5.md`; operator to read |
+| Support | Intermedic handover: guide D1, D2, D4, D5; decisions A1, S3, S5, V4, A3; P2–P4, P6, P8; phase H | **Set aside by the operator (7 Dec)**; plan unchanged in "Support handover to Intermedic" below |
+| CT tie-out | Report 22 CT October: 4 studies, 7 exams to name; BAY85CT stays CT? | Waiting the operator (two Excel files after deploy); `scripts/sql/report22_ct_october_check.sql` |
+| Users tab | "Users tab filters not working" | Work in tests; waiting: which page, which filter, what happens |
+| 44 | PDF per report | Layout agreed; waiting: larger / coloured SJH logo, the curehealthtech line, which reports after the Super Report |
+| 17 | R2I: 595 missing CMs, ORC-9 empty | Waiting on the RIS side |
+| 35 | Report AI forecasts | Verdict ~18 Dec |
+| 20, 30 | CRN go-live; amended reports | Parked; on hold |
+
 **7 Dec: the operator's list "that we must do today".** Built, tested (full suite 1,597 passed),
 waiting for the deploy (brings migration 0187 too, plus everything of 3 Dec):
 
