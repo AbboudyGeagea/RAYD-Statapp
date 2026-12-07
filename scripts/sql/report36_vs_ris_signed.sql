@@ -16,7 +16,7 @@
 --       copy holds them, ER left out (since 7 Dec), and the left panel's filters (the URL sent had
 --       patient class O = outpatients only, and April to July, not November).
 -- Below: A = the RIS's way, B = Report 36's way, C = where they part, D = the same study credited
--- to two people. Names: RIS = its staff list; PACS = the login and its alias (Mapping).
+-- to two people, E = why a RIS procedure has no PACS study of its own. Names: RIS = its staff list; PACS = the login and its alias (Mapping).
 
 \if :{?d_from} \else \set d_from 2026-11-01 \endif
 \if :{?d_to}   \else \set d_to   2026-11-30 \endif
@@ -137,7 +137,49 @@ pair AS (
 )
 SELECT ris_approver, ris_login, COALESCE(pacs_login, '(no PACS approval)') AS pacs_first_approver, COUNT(*) AS studies
 FROM pair
-WHERE pacs_login IS NULL OR LOWER(SPLIT_PART(pacs_login, '@', 1)) <> LOWER(COALESCE(ris_login, ''))
+WHERE pacs_login IS NULL OR LOWER(SPLIT_PART(pacs_login, '@', 1)) <> LOWER(SPLIT_PART(COALESCE(ris_login, ''), '@', 1))
 GROUP BY 1, 2, 3
 ORDER BY 4 DESC
 LIMIT 40;
+
+\echo
+\echo '== E. RIS procedures with no PACS study of their own: why'
+WITH ris AS (
+    SELECT p.pps_key, p.patient_person_key, p.study_db_uid, p.report_key, p.study_instance_uid,
+           p.discontinued_reason, p.procedure_name, p.start_datetime::date AS day,
+           r.approved_by_resource_id_key AS appr
+    FROM std_pps p
+    LEFT JOIN std_reports r ON r.report_key = p.report_key AND r.is_max_version
+    WHERE p.modality_key = :ris_key
+      AND p.start_datetime >= DATE :'d_from' AND p.start_datetime < DATE :'d_to' + 1
+),
+un AS (
+    SELECT u.*,
+           CASE
+             WHEN u.report_key IS NOT NULL AND EXISTS (SELECT 1 FROM ris k WHERE k.study_db_uid IS NOT NULL
+                       AND k.report_key = u.report_key)
+               THEN '1 same report as a procedure that has the PACS study (one report, several procedures)'
+             WHEN EXISTS (SELECT 1 FROM ris k WHERE k.study_db_uid IS NOT NULL
+                       AND k.patient_person_key = u.patient_person_key AND k.day = u.day)
+               THEN '2 same patient, same day, another procedure has the PACS study (scanned together)'
+             WHEN NULLIF(BTRIM(u.discontinued_reason), '') IS NOT NULL THEN '3 discontinued on the RIS'
+             WHEN u.study_instance_uid IS NULL THEN '4 no study UID on the RIS step'
+             ELSE '5 study not found in the PACS copy'
+           END AS why
+    FROM ris u WHERE u.study_db_uid IS NULL
+)
+SELECT why, COUNT(*) AS procedures, COUNT(*) FILTER (WHERE appr IS NOT NULL) AS approved_on_ris
+FROM un GROUP BY 1 ORDER BY 1;
+
+\echo
+\echo '== E2. The procedures most often without a PACS study of their own (top 15)'
+WITH ris AS (
+    SELECT p.procedure_name, p.study_db_uid
+    FROM std_pps p
+    WHERE p.modality_key = :ris_key
+      AND p.start_datetime >= DATE :'d_from' AND p.start_datetime < DATE :'d_to' + 1
+)
+SELECT COALESCE(procedure_name, '(none)') AS procedure, COUNT(*) FILTER (WHERE study_db_uid IS NULL) AS without_study,
+       COUNT(*) AS performed
+FROM ris GROUP BY 1 HAVING COUNT(*) FILTER (WHERE study_db_uid IS NULL) > 0
+ORDER BY 2 DESC LIMIT 15;
