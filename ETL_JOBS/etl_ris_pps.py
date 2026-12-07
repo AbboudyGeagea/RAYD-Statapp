@@ -15,7 +15,14 @@ key (MODALITY.MODALITY_KEY), not a modality-type key, so this is more precise th
 modality-type-level resolution used elsewhere; matches aetitle_modality_map.aetitle.
 
 Watermark: MAX(pps_key) already loaded (fixed 2026-07-30 — see run_ris_pps_etl), plus
-the go-live cutoff for the initial fresh load only.
+the go-live cutoff for the initial fresh load only. A step changes after the night it is first
+copied: its report is attached when the radiologist reports, its status and end time move. So
+every night also re-reads the steps that STARTED in the last REREAD_DAYS days and updates the
+rows already here (2026-12-07, item 2B: with the key watermark alone, 154 of November's 530
+CTHD steps had no report in RAYD, the RIS had one). Update only, never insert: a step the site
+route has moved to its hospital's database stays there. Once, the re-read reaches back to
+CATCHUP_FROM, the steps copied once since the watermark began (setting RIS_PPS_CATCHUP_KEY
+records it). A site database's own copy is not refreshed this way.
 
 The enrichment pass (run_pps_study_enrichment) is the actual empirical test of whether
 PPS.STUDY_INSTANCE_UID is the clean RIS<->PACS join docs/LAUMC_NEXT_SESSION.md's blocked
@@ -27,7 +34,7 @@ through its order's accession when that names exactly one PACS study (_ENRICH_BY
 """
 import os
 import logging
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from sqlalchemy import text
 from db import OracleConnector
 try:
@@ -39,6 +46,9 @@ _PPS_TABLE      = os.getenv("RAYD_RIS_PPS_TABLE", "PPS")
 _SPS_CODE_TABLE = os.getenv("RAYD_RIS_SPS_CODE_TABLE", "SPS_CODE")
 _MODALITY_TABLE = os.getenv("RAYD_RIS_MODALITY_TABLE", "MODALITY")
 _FETCH_BATCH = 1000
+REREAD_DAYS = 30                      # steps started this many days ago or later are re-read
+CATCHUP_FROM = date(2026, 7, 1)       # once: the key watermark began on 2026-07-30
+RIS_PPS_CATCHUP_KEY = 'ris_pps_catchup_done'
 
 _SAFE_DATE_MIN = datetime(1900, 1, 1)
 _SAFE_DATE_MAX = datetime(9999, 12, 31)
@@ -123,6 +133,29 @@ _UPSERT_PPS_SQL = text("""
         last_update = EXCLUDED.last_update
 """)
 
+_PPS_COLUMNS = (
+    'patient_person_key', 'performed_procedure_step_id', 'pps_instance_uid', 'study_instance_uid',
+    'pps_code_key', 'procedure_code', 'procedure_name', 'description', 'start_datetime',
+    'end_datetime', 'discontinued_reason', 'modality_key', 'performing_ae_title',
+    'patient_folder_key', 'report_key', 'dictation_key', 'status_key', 'priority_key',
+    'status_reason_key', 'created_by_person_key', 'created_date', 'worklist_flagset', 'linked_id',
+    'birads_key', 'created_by_mpps', 'considered_for_review', 'followup_override', 'radiation_dose',
+    'radiation_dose_units', 'inv_auto_populate_flag', 'external_reporting_action', 'cr_message_key',
+    'primary_tech_person_key', 'protocol_key', 'protocol_status_key', 'last_update')
+
+# The nightly re-read: rows already here only (see module docstring); study_db_uid is left alone.
+_UPDATE_PPS_SQL = text(
+    "UPDATE std_pps SET " + ", ".join(f"{c} = :{c}" for c in _PPS_COLUMNS) + " WHERE pps_key = :pps_key")
+
+
+def reread_from(conn, today=None):
+    """The first START_DATETIME day re-read tonight: REREAD_DAYS back, or CATCHUP_FROM once."""
+    since = (today or date.today()) - timedelta(days=REREAD_DAYS)
+    done = conn.execute(text("SELECT value FROM settings WHERE key = :k"),
+                        {"k": RIS_PPS_CATCHUP_KEY}).scalar()
+    return since if done else min(since, CATCHUP_FROM)
+
+
 # The empirical join test — see module docstring.
 _ENRICH_STUDY_UID_SQL = text("""
     UPDATE std_pps p
@@ -202,8 +235,15 @@ def run_ris_pps_etl(pg_engine, oracle_source, go_live_date):
     except Exception as e:
         logging.warning(f"RIS PPS ETL: could not read watermark, falling back to full pull: {e}")
         watermark = None
+    try:
+        with pg_engine.connect() as conn:
+            reread_day = reread_from(conn)
+    except Exception as e:
+        logging.warning(f"RIS PPS ETL: could not read {RIS_PPS_CATCHUP_KEY}, re-reading {REREAD_DAYS} days: {e}")
+        reread_day = date.today() - timedelta(days=REREAD_DAYS)
 
     is_fresh_load = not watermark
+    updated = 0
 
     # NOTE: TECHNURSE_NOTES / DEMONSTRATION_NOTES are deliberately NOT in this SELECT.
     #
@@ -234,14 +274,16 @@ def run_ris_pps_etl(pg_engine, oracle_source, go_live_date):
         LEFT JOIN {_SPS_CODE_TABLE} sc ON sc.SPS_CODE_KEY = p.PPS_CODE_KEY
         LEFT JOIN {_MODALITY_TABLE} m ON m.MODALITY_KEY = p.MODALITY_KEY
         WHERE p.START_DATETIME >= TO_DATE(:cutoff, 'YYYY-MM-DD')
-        {"" if is_fresh_load else "AND p.PPS_KEY > :watermark"}
+        {"" if is_fresh_load else
+         "AND (p.PPS_KEY > :watermark OR p.START_DATETIME >= TO_DATE(:reread, 'YYYY-MM-DD'))"}
     """
 
     ora_conn = OracleConnector.get_connection(oracle_source)
     cursor   = ora_conn.cursor()
 
     try:
-        mode_str = f"fresh load, cutoff: {gd_str}" if is_fresh_load else f"incremental, watermark pps_key>{watermark}"
+        mode_str = (f"fresh load, cutoff: {gd_str}" if is_fresh_load else
+                    f"incremental, watermark pps_key>{watermark}, re-read from {reread_day}")
         logging.info(f"RIS PPS ETL starting — {mode_str}")
         print(f"[RIS PPS ETL] 🚀 Starting ({_PPS_TABLE} ⋈ {_SPS_CODE_TABLE} ⋈ {_MODALITY_TABLE}) — "
               f"{mode_str} — TECHNURSE_NOTES/DEMONSTRATION_NOTES excluded")
@@ -249,6 +291,7 @@ def run_ris_pps_etl(pg_engine, oracle_source, go_live_date):
         params = {"cutoff": gd_str}
         if not is_fresh_load:
             params["watermark"] = watermark
+            params["reread"] = reread_day.strftime('%Y-%m-%d')
         cursor.execute(query, params)
 
         batch_num = 0
@@ -311,16 +354,27 @@ def run_ris_pps_etl(pg_engine, oracle_source, go_live_date):
                 })
 
             if params:
+                new_rows = [r for r in params if is_fresh_load or r["pps_key"] > watermark]
+                old_rows = [r for r in params if not (is_fresh_load or r["pps_key"] > watermark)]
                 with pg_engine.begin() as conn:
-                    conn.execute(_UPSERT_PPS_SQL, params)
-                total += len(params)
+                    if new_rows:
+                        conn.execute(_UPSERT_PPS_SQL, new_rows)
+                    if old_rows:
+                        conn.execute(_UPDATE_PPS_SQL, old_rows)
+                        updated += len(old_rows)
+                total += len(new_rows)
 
             if batch_num % 50 == 0:
                 print(f"[RIS PPS ETL] 📦 {total:,} rows loaded")
 
         status = "SUCCESS"
-        print(f"[RIS PPS ETL] ✅ Done — {total:,} PPS rows, {skipped} skipped (no key), "
-              f"{cardiology} cardiology steps left out")
+        if not is_fresh_load:
+            with pg_engine.begin() as conn:
+                conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, :v) "
+                                  "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
+                             {"k": RIS_PPS_CATCHUP_KEY, "v": datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
+        print(f"[RIS PPS ETL] ✅ Done — {total:,} new PPS rows, {updated:,} re-read, "
+              f"{skipped} skipped (no key), {cardiology} cardiology steps left out")
         logging.info(f"RIS PPS ETL complete: {total:,} rows, {skipped} skipped, {cardiology} cardiology left out")
 
     except Exception as e:
