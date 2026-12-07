@@ -1,7 +1,7 @@
 -- scripts/sql/critical_results_oracle.sql — critical results (CRN) from PACS: flagged studies,
 -- first open by a resident, the "found" / "reported" critical notes, and the 30-minute check
 -- (operator requests 2026-12-01 and 2026-12-07, item 1). READ-ONLY, run by a person in SQL
--- Developer (F5, "Run Script") on the PACS database, signed in as at LAUMC (SYS). RAYD never
+-- Developer (F5, "Run Script"; DBeaver does not read DEFINE) on the PACS database. RAYD never
 -- runs it. Export each result grid with right-click > Export > Excel.
 --
 -- Set the period below (study date, from and to, both included). The audit trail holds about
@@ -14,10 +14,11 @@
 --                    one of them means "not critical", add it to the NOT IN list in crit_flag.
 --   First open       AUDITING.AUDIT_LOG, as RAYD's nightly copy reads it (ETL_JOBS/
 --                    etl_pacs_audit.py): images displayed ("Instances Used / Access") or the
---                    study locked for reading in the workstation. A resident is a login in the
---                    PACS group "residents", a radiologist one in "radiologists" or "mammography"
---                    (MEDILINK.SECM_USERS / SECM_USER_IN_GROUP / SECM_GROUPS, as Report 36).
---                    The audit time is the reading station's clock.
+--                    study locked for reading in the workstation. Who is who comes from the same
+--                    audit trail (2026-12-07: the hospital's SQL Developer account may not read
+--                    the PACS groups, MEDILINK.SECM_GROUPS / SECM_USER_IN_GROUP): a login that
+--                    approved a report in the period is a radiologist, one that only signed wet
+--                    reads a resident. The audit time is the reading station's clock.
 --   Critical notes   DIDB_STUDY_DATA, TYPE 1, not deleted, not blank: the sticky notes (113000)
 --                    and the critical-results messages (114000 "Critical Results found...",
 --                    114002 "Critical Results reported..."). A note counts when its text holds
@@ -90,23 +91,31 @@ studies AS (
       AND (f.STUDY_DB_UID IS NOT NULL
            OR s.STUDY_DB_UID IN (SELECT STUDY_DB_UID FROM note_sum))
 ),
-readers AS (                                -- PACS reading groups, per login
-    SELECT login, MIN(rank_) AS rank_
-    FROM (
-        SELECT LOWER(TRIM(u.LOGIN_ID)) AS login,
-               CASE LOWER(TRIM(g.GROUP_NAME)) WHEN 'residents' THEN 1 ELSE 2 END AS rank_
-        FROM medilink.secm_users u
-        JOIN medilink.secm_groups g ON g.DBID = u.SECURITY_GROUP_ID
-        WHERE LOWER(TRIM(g.GROUP_NAME)) IN ('residents', 'radiologists', 'mammography')
-        UNION ALL
-        SELECT LOWER(TRIM(u.LOGIN_ID)),
-               CASE LOWER(TRIM(g.GROUP_NAME)) WHEN 'residents' THEN 1 ELSE 2 END
-        FROM medilink.secm_user_in_group uig
-        JOIN medilink.secm_users u  ON u.DBID = uig.USER_DBID
-        JOIN medilink.secm_groups g ON g.DBID = uig.GROUP_DBID
-        WHERE LOWER(TRIM(g.GROUP_NAME)) IN ('residents', 'radiologists', 'mammography')
+readers AS (                                -- who reads, from their own signatures in the audit trail:
+    SELECT login,                           -- approved in the period = radiologist (2), only wet
+           CASE WHEN MAX(CASE WHEN kind = 'approve' THEN 1 ELSE 0 END) = 1 THEN 2 ELSE 1 END AS rank_
+    FROM (                                  -- reads = resident (1); RAYD's nightly copy's rules
+        SELECT /*+ INDEX(g AUDIT_EVENT_DATE_INX) */
+               CASE WHEN INSTR(g.DESCRIPTION, 'ApprovedSign Complete') > 0
+                      OR REGEXP_LIKE(g.DESCRIPTION, '\(07a1,2a\)[^"]*"PENDING APPROVED *"') THEN 'approve'
+                    ELSE 'wetread' END AS kind,
+               COALESCE(LOWER(TRIM(g.USER_NAME)),
+                        LOWER(TRIM(REGEXP_SUBSTR(g.DESCRIPTION, '\(07a1,d6\)[^"]*"([^"]*)"', 1, 1, NULL, 1))),
+                        LOWER(TRIM(REGEXP_SUBSTR(g.DESCRIPTION, '\(07a1,4a\)[^"]*"([^"]*)"', 1, 1, NULL, 1))),
+                        NULLIF(LOWER(TRIM(REGEXP_SUBSTR(g.DESCRIPTION, '\(07a1,42\)[^"]*"([^"]*)"', 1, 1, NULL, 1))),
+                               'not assigned')) AS login
+        FROM auditing.audit_log g
+        WHERE g.EVENT_DATE >= DATE '&&date_from'
+          AND g.EVENT_DATE <  DATE '&&date_to' + 8
+          AND g.CATEGORY = 'PHI Access'
+          AND g.SUB_CATEGORY = 'Instances Used'
+          AND g.ACTION = 'Modify'
+          AND g.SOURCE = 'Vue PACS Client'
+          AND (INSTR(g.DESCRIPTION, 'ApprovedSign Complete') > 0
+               OR REGEXP_LIKE(g.DESCRIPTION, '\(07a1,2a\)[^"]*"(PENDING APPROVED|WETREAD) *"'))
     )
-    GROUP BY login                          -- residents beats radiologists (as Report 36)
+    WHERE login IS NOT NULL
+    GROUP BY login
 ),
 opens AS (                                  -- opens and reading locks on these studies only
     SELECT /*+ INDEX(a AUDIT_EVENT_DATE_INX) */
@@ -219,19 +228,31 @@ studies AS (
            OR (s.CRITICAL_RESULTS_STATUS IS NOT NULL
                AND UPPER(TRIM(s.CRITICAL_RESULTS_STATUS)) NOT IN ('NONE', 'N', 'NO', '0')))
 ),
-readers AS (
-    SELECT login, MIN(rank_) AS rank_ FROM (
-        SELECT LOWER(TRIM(u.LOGIN_ID)) AS login,
-               CASE LOWER(TRIM(g.GROUP_NAME)) WHEN 'residents' THEN 1 ELSE 2 END AS rank_
-        FROM medilink.secm_users u JOIN medilink.secm_groups g ON g.DBID = u.SECURITY_GROUP_ID
-        WHERE LOWER(TRIM(g.GROUP_NAME)) IN ('residents', 'radiologists', 'mammography')
-        UNION ALL
-        SELECT LOWER(TRIM(u.LOGIN_ID)), CASE LOWER(TRIM(g.GROUP_NAME)) WHEN 'residents' THEN 1 ELSE 2 END
-        FROM medilink.secm_user_in_group uig
-        JOIN medilink.secm_users u ON u.DBID = uig.USER_DBID
-        JOIN medilink.secm_groups g ON g.DBID = uig.GROUP_DBID
-        WHERE LOWER(TRIM(g.GROUP_NAME)) IN ('residents', 'radiologists', 'mammography')
-    ) GROUP BY login
+readers AS (                                -- who reads, from their own signatures in the audit trail:
+    SELECT login,                           -- approved in the period = radiologist (2), only wet
+           CASE WHEN MAX(CASE WHEN kind = 'approve' THEN 1 ELSE 0 END) = 1 THEN 2 ELSE 1 END AS rank_
+    FROM (                                  -- reads = resident (1); RAYD's nightly copy's rules
+        SELECT /*+ INDEX(g AUDIT_EVENT_DATE_INX) */
+               CASE WHEN INSTR(g.DESCRIPTION, 'ApprovedSign Complete') > 0
+                      OR REGEXP_LIKE(g.DESCRIPTION, '\(07a1,2a\)[^"]*"PENDING APPROVED *"') THEN 'approve'
+                    ELSE 'wetread' END AS kind,
+               COALESCE(LOWER(TRIM(g.USER_NAME)),
+                        LOWER(TRIM(REGEXP_SUBSTR(g.DESCRIPTION, '\(07a1,d6\)[^"]*"([^"]*)"', 1, 1, NULL, 1))),
+                        LOWER(TRIM(REGEXP_SUBSTR(g.DESCRIPTION, '\(07a1,4a\)[^"]*"([^"]*)"', 1, 1, NULL, 1))),
+                        NULLIF(LOWER(TRIM(REGEXP_SUBSTR(g.DESCRIPTION, '\(07a1,42\)[^"]*"([^"]*)"', 1, 1, NULL, 1))),
+                               'not assigned')) AS login
+        FROM auditing.audit_log g
+        WHERE g.EVENT_DATE >= DATE '&&date_from'
+          AND g.EVENT_DATE <  DATE '&&date_to' + 8
+          AND g.CATEGORY = 'PHI Access'
+          AND g.SUB_CATEGORY = 'Instances Used'
+          AND g.ACTION = 'Modify'
+          AND g.SOURCE = 'Vue PACS Client'
+          AND (INSTR(g.DESCRIPTION, 'ApprovedSign Complete') > 0
+               OR REGEXP_LIKE(g.DESCRIPTION, '\(07a1,2a\)[^"]*"(PENDING APPROVED|WETREAD) *"'))
+    )
+    WHERE login IS NOT NULL
+    GROUP BY login
 ),
 first_open AS (
     SELECT TRIM(a.STUDY_INSTANCE_UID) AS uid_,
