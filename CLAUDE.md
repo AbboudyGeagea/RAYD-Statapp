@@ -259,8 +259,10 @@ etl_didb_studies
                                      -- (etl_didb_studies.CARDIOLOGY_AES, operator 2026-11-17)
 
 etl_patient_view
-  patient_db_uid BIGINT PK, patient_id TEXT, patient_name TEXT, dob DATE, sex TEXT,
-  patient_class TEXT, patient_location TEXT
+  patient_db_uid BIGINT PK, id TEXT (PACS ID), fallback_id TEXT (= FALLBACK_PID, the MRN: equals
+  the HIS's PID-3 for 99.3 % of exams, 7 Dec 2026), birth_date, sex, gender, age_group,
+  number_of_patient_studies / _series / _images, mdl_patient_dbid -- no name (rule: names only
+  in hl7_* tables)
 
 etl_orders
   order_dbid BIGINT PK, patient_dbid TEXT, study_db_uid BIGINT,

@@ -148,6 +148,19 @@ def test_the_tab_for_rh(feeds):
     assert [c['his_no'] for c in s['not_on_ris']] == ['0019400004', '0019400013', '0019400015']
 
 
+def test_the_visit_number_comes_from_any_message_of_the_order(feeds):
+    """7 Dec: PV1-19 is filled in 83 % of the HIS's messages; a cancellation may come without it,
+    so the order keeps the visit of its other messages."""
+    sql("""UPDATE hl7_orders SET raw_message = replace(raw_message, 'PV1|1|O|CTSCAN^^^^^^1000',
+                                                   'PV1|1|O|CTSCAN^^^^^^1000' || repeat('|', 16) || '1234567890')
+           WHERE placer_order_number = '0019400003' AND raw_message LIKE '%ORC|NW|%'""")
+    from utils.rh_scope import rh_scope
+    with rh_scope():
+        cases, _ = his_ris.build(date(2026, 11, 18), date(2026, 11, 19), site('RH'))
+    three = next(c for c in cases if c['his_no'] == '0019400003')
+    assert three['control'] == 'CA' and three['visit'] == '1234567890'
+
+
 def test_an_order_not_performed_yet_takes_the_room_the_ris_booked(feeds):
     """Migration 0172: the booked room before the 90-day guess; the room it was performed in
     still wins over its booking."""

@@ -166,11 +166,11 @@
     {% if his.not_on_ris %}
     <div class="overflow-x-auto p-2">
         <table class="w-full text-left hr-table">
-            <thead><tr><th>HIS order</th><th>MRN</th><th>Visit number</th><th>HIS accession</th><th>Ordered</th><th>Last HIS message</th><th>Procedure</th><th>Room</th><th>HIS location</th><th>Class</th></tr></thead>
+            <thead><tr><th>HIS order</th><th>MRN</th><th>Visit number</th><th>Ordered</th><th>Last HIS message</th><th>Procedure</th><th>Room</th><th>HIS location</th><th>Class</th></tr></thead>
             <tbody>
             {% for c in his.not_on_ris %}
             <tr><td class="font-bold text-white">{{ c.his_no }}</td><td>{{ c.patient_id or '–' }}</td><td>{{ c.visit or '–' }}</td>
-                <td>{{ c.his_accession or '–' }}</td><td>{{ c.ordered }}</td><td>{{ c.control }}</td>
+                <td>{{ c.ordered }}</td><td>{{ c.control }}</td>
                 <td>{{ c.procedure }}</td><td>{{ c.room }}</td><td>{{ c.location }}</td><td>{{ c.patient_class }}</td></tr>
             {% endfor %}
             </tbody>

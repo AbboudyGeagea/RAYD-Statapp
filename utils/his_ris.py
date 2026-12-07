@@ -98,7 +98,7 @@ COLUMNS = (
     ('HIS order number', 'his_no'), ('Ordered on the HIS', 'ordered'), ('Last HIS message', 'control'),
     ('HIS messages', 'messages'), ('Procedure code', 'procedure_code'), ('Procedure', 'procedure'),
     ('Room', 'room'), ('Room decided by', 'room_how'), ('HIS location', 'location'), ('Patient class', 'patient_class'),
-    ('MRN', 'patient_id'), ('Visit number', 'visit'), ('HIS accession', 'his_accession'),
+    ('MRN', 'patient_id'), ('Visit number', 'visit'),
     ('Outcome', 'outcome_label'), ('Cancelled', 'cancelled_where'), ('RIS orders', 'ris_orders'), ('Registered on the RIS', 'registered'),
     ('HIS to RIS (minutes)', 'his_to_ris_min'), ('Accession', 'accessions'), ('Appointment', 'appointment'),
     ('Exam done', 'exam_done'), ('HIS to exam done (hours)', 'his_to_done_h'),
@@ -110,7 +110,6 @@ WITH msgs AS (
            COALESCE(h.message_datetime, h.received_at) AS at, h.received_at,
            UPPER(BTRIM(substring(h.raw_message from 'ORC\\|([^|]*)'))) AS control,
            h.procedure_code, h.procedure_text, h.patient_location, h.patient_class, h.patient_id,
-           h.accession_number AS his_accession,
            BTRIM(split_part(split_part(substring(h.raw_message from 'PV1\\|[^\\r]*'), '|', 20), '^', 1)) AS visit,
            BTRIM(split_part(split_part(substring(h.raw_message from 'PV1\\|[^\\r]*'), '|', 4), '^', 7)) AS facility,
            UPPER(BTRIM(split_part(split_part(substring(h.raw_message from 'ORC\\|[^\\r]*'), '|', 18), '^', 1))) AS entering
@@ -122,11 +121,14 @@ ranked AS (
     SELECT m.*, MIN(m.at) OVER (PARTITION BY m.his_no) AS ordered_at,
            COUNT(*) OVER (PARTITION BY m.his_no) AS messages,
            BOOL_OR(m.control = 'NW') OVER (PARTITION BY m.his_no) AS billed,
+           -- the visit of any message of the order: a cancellation may come without PV1-19
+           MAX(NULLIF(m.visit, '')) OVER (PARTITION BY m.his_no) AS any_visit,
            ROW_NUMBER() OVER (PARTITION BY m.his_no ORDER BY m.at DESC, m.received_at DESC) AS rn
     FROM msgs m
 )
 SELECT his_no, ordered_at, messages, billed, control, procedure_code, procedure_text,
-       patient_location, patient_class, patient_id, his_accession, visit, facility, entering
+       patient_location, patient_class, patient_id, COALESCE(NULLIF(visit, ''), any_visit) AS visit,
+       facility, entering
 FROM ranked
 WHERE rn = 1 AND ordered_at >= :start AND ordered_at < :end
 """
@@ -353,7 +355,7 @@ def _shape(row, ris, copied_until):
         'location': _clean(row['patient_location']) or UNKNOWN,
         'patient_class': _clean(row['patient_class']) or UNKNOWN,
         'patient_id': _clean(row['patient_id']), 'ris': ris,
-        'visit': _clean(row.get('visit')), 'his_accession': _clean(row.get('his_accession')),
+        'visit': _clean(row.get('visit')),
         'facility': _clean(row.get('facility')), 'entering': _clean(row.get('entering')),
     }
     case['outcome'] = _outcome(case, copied_until)

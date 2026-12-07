@@ -150,6 +150,7 @@ def test_cancellations_are_compared_on_both_sides(control, ris, expected):
 def test_his_columns_carry_mrn_visit_and_accession():
     from utils import his_ris
     keys = [k for _, k in his_ris.COLUMNS]
-    assert {'patient_id', 'visit', 'his_accession', 'cancelled_where'} <= set(keys)
+    assert {'patient_id', 'visit', 'cancelled_where'} <= set(keys)
+    assert 'his_accession' not in keys          # the HIS sends no accession (0 of 11,367, 7 Dec)
     assert dict(his_ris.COLUMNS)['MRN'] == 'patient_id'
     assert "'|', 20)" in his_ris._HIS_SQL                                 # PV1-19

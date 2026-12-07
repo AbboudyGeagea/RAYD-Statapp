@@ -484,8 +484,8 @@ const ChartExplanations = {
     'r27-his-missing': {
       title: 'HIS orders not on the RIS',
       purpose: 'The orders placed on the HIS that no RIS order carries, although the nightly RIS copy came after them.',
-      valueMeaning: 'HIS order number, the patient MRN (PID-3), the visit number (PV1-19) and the accession the HIS sent (when it sends one), when it was placed, its latest HIS message, procedure, the HIS location and class. No names.',
-      interpretation: 'Check them on the RIS: never registered, registered under another order, or cancelled on paper only.'
+      valueMeaning: 'HIS order number, the patient MRN (PID-3), the visit number (PV1-19, from any message of the order), when it was placed, its latest HIS message, procedure, the HIS location and class. No names.',
+      interpretation: 'Check them on the RIS: never registered, registered under another order, or cancelled on paper only. There is no accession number: the RIS gives it when it registers the order, and the HIS sends none; search the RIS by MRN or HIS order number.'
     },
     'live-board': {
       title: 'Live Department',
