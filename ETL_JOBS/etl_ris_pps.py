@@ -22,7 +22,8 @@ rows already here (2026-12-07, item 2B: with the key watermark alone, 154 of Nov
 CTHD steps had no report in RAYD, the RIS had one). Update only, never insert: a step the site
 route has moved to its hospital's database stays there. Once, the re-read reaches back to
 CATCHUP_FROM, the steps copied once since the watermark began (setting RIS_PPS_CATCHUP_KEY
-records it). A site database's own copy is not refreshed this way.
+records it). The same update goes to each hospital's own database, where the site route
+moved its steps (utils/site_db.site_engines).
 
 The enrichment pass (run_pps_study_enrichment) is the actual empirical test of whether
 PPS.STUDY_INSTANCE_UID is the clean RIS<->PACS join docs/LAUMC_NEXT_SESSION.md's blocked
@@ -146,6 +147,22 @@ _PPS_COLUMNS = (
 # The nightly re-read: rows already here only (see module docstring); study_db_uid is left alone.
 _UPDATE_PPS_SQL = text(
     "UPDATE std_pps SET " + ", ".join(f"{c} = :{c}" for c in _PPS_COLUMNS) + " WHERE pps_key = :pps_key")
+
+
+def _update_site_databases(rows):
+    """The re-read rows on each hospital's own database too: the steps the site route moved
+    there are no longer here (update only, so a step that was never moved changes nothing)."""
+    try:
+        from utils.site_db import site_engines
+        engines = site_engines()
+    except Exception:
+        return
+    for site_id, engine in engines.items():
+        try:
+            with engine.begin() as conn:
+                conn.execute(_UPDATE_PPS_SQL, rows)
+        except Exception as e:                  # one site's database never stops the copy
+            logging.warning(f"RIS PPS ETL: re-read not applied on site {site_id}'s database: {e}")
 
 
 def reread_from(conn, today=None):
@@ -362,6 +379,8 @@ def run_ris_pps_etl(pg_engine, oracle_source, go_live_date):
                     if old_rows:
                         conn.execute(_UPDATE_PPS_SQL, old_rows)
                         updated += len(old_rows)
+                if old_rows:
+                    _update_site_databases(old_rows)
                 total += len(new_rows)
 
             if batch_num % 50 == 0:

@@ -339,6 +339,13 @@ def has_site_databases():
     return bool(_engines)
 
 
+def site_engines():
+    """{site_id: engine} of the sites with their own database (not the main one); no app
+    context needed. For background work that writes rows already moved to a site, such as the
+    RIS steps re-read (ETL_JOBS/etl_ris_pps.py)."""
+    return dict(_engines)
+
+
 def each_site_id():
     """Every site with a database, the default site (main database) first."""
     d = default_site_id()

@@ -107,6 +107,29 @@ def test_a_step_below_the_watermark_that_is_not_here_is_not_inserted(monkeypatch
     assert scalar("SELECT COUNT(*) FROM std_pps WHERE pps_key = 930003") == 0
 
 
+def test_a_step_moved_to_its_hospitals_database_is_updated_there(monkeypatch):
+    from utils.site_db import site_engines
+    engines = list(site_engines().values())
+    assert engines, 'the test SJH database is set up by conftest'
+    sjh = engines[0]
+    sql("INSERT INTO std_pps (pps_key) VALUES (930004)")
+    if scalar("SELECT MAX(pps_key) FROM std_pps") != 930004:
+        pytest.skip('another test left a higher step key')
+    with sjh.begin() as conn:
+        conn.execute(text("DELETE FROM std_pps WHERE pps_key = 930003"))
+        conn.execute(text("INSERT INTO std_pps (pps_key, status_key) VALUES (930003, 100)"))
+    try:
+        run(monkeypatch, [row(930003, report_key=8, status_key=130)])
+
+        with sjh.connect() as conn:
+            assert conn.execute(text("SELECT report_key, status_key FROM std_pps WHERE pps_key = 930003")
+                                ).one() == (8, 130)
+        assert scalar("SELECT COUNT(*) FROM std_pps WHERE pps_key = 930003") == 0     # not back on RH
+    finally:
+        with sjh.begin() as conn:
+            conn.execute(text("DELETE FROM std_pps WHERE pps_key = 930003"))
+
+
 def test_after_the_catchup_only_the_last_30_days_are_re_read():
     from db import db
     from ETL_JOBS.etl_ris_pps import reread_from
