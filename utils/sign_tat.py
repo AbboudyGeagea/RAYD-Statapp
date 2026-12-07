@@ -112,11 +112,11 @@ SELECT g.study_db_uid, g.arrived_at, g.signed_at, g.signer, g.modality, g.patien
            AND e.user_name = g.signer) AS signer_open_at,
        -- the RIS procedures of this study: its own steps, and the steps on the same report that
        -- have no study of their own (abdomen + pelvis = one study, two procedures; item 2B)
+       -- (from the study's own steps to the unlinked ones on their report: migration 0188's index)
        (SELECT COUNT(*) FROM std_pps p WHERE p.study_db_uid = g.study_db_uid)
-     + (SELECT COUNT(*) FROM std_pps p
-         WHERE p.study_db_uid IS NULL
-           AND p.report_key IN (SELECT k.report_key FROM std_pps k
-                                 WHERE k.study_db_uid = g.study_db_uid AND k.report_key IS NOT NULL))
+     + (SELECT COUNT(DISTINCT p.pps_key) FROM std_pps k
+          JOIN std_pps p ON p.report_key = k.report_key AND p.study_db_uid IS NULL
+         WHERE k.study_db_uid = g.study_db_uid AND k.report_key IS NOT NULL)
          AS ris_procedures
 FROM signed g
 LEFT JOIN physician_alias_map alias ON alias.dismissed = false AND alias.alias = g.signer
