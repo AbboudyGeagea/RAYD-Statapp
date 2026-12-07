@@ -65,8 +65,9 @@ routes/
                                    are PACS study filters); links to Report 40 when it may be opened
   report_25.py                  — shift & device utilization (its four turnaround copies went to
                                    Report 36 on 2026-11-23, item 14c: a note links there)
-  report_36.py                  — Report 36, Radiology Reporting Analytics: every TAT (operator
-                                   2026-11-19), each tab loaded alone. Tab "Time bands" (item 14a,
+  report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
+                                   2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
+                                   report_filters.er_study_sql = Report 38's rule); saved presets. Tab "Time bands" (item 14a,
                                    utils/tat_bands.py): wet read and approval per person, modality
                                    and patient type, from RIS exam done or PACS arrival, in bands
                                    the hospital sets (settings tat_bands_wetread / _approve, saved
@@ -87,7 +88,7 @@ routes/
                                    the RIS and/or PACS, utils/staff_status.py), their activity in
                                    the period, Excel for the manager, and the switch (settings
                                    capability) that makes every report read "Former staff" for them
-  report_27.py                  — Report 27, RIS orders vs PACS; its second tab (?tab=his) is HIS
+  report_27.py                  — Report 27, "HIS vs RIS vs PACS" (card, 0187): RIS orders vs PACS; its second tab (?tab=his) is HIS
                                    orders vs RIS (item 1, utils/his_ris.py): the HIS's ORMs
                                    (hl7_orders, MSH-3 in settings his_sending_apps, default SAP_P)
                                    matched to etl_orders by HIS order number; hospital from the RIS
@@ -427,7 +428,7 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
    multi-select dropdowns each with an "Apply filter" tick named like `sidebar_filters` reads
    them, one **Generate** button; optional hidden fields, Excel button posting with the CSRF
    token, Include/Exclude per filter). `utils/report_filters.panel_filters()` builds the
-   dropdowns. Reports 22, 25, 34, 35, 36, 37, 38 and the Super Report use it (2026-11-14,
+   dropdowns. The device dropdown lists RIS rooms (2026-12-07): `picked()` turns a room into its AE titles. Reports 22, 25, 34, 35, 36, 37, 38 and the Super Report use it (2026-11-14,
    `tests/test_report_filter_panel.py`), and Report 38, the ER dashboard. The ORU tab (`/oru`)
    stays a standalone page (operator, 2026-11-14), and so does Report AI (`/report/ai`,
    operator, 2026-11-18).

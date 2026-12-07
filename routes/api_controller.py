@@ -23,7 +23,7 @@ def filter_options():
         db.session.rollback()
         return jsonify({"classes": [], "locations": [], "statuses": [],
                         "aetitles": [], "modalities": [], "sex_values": [],
-                        "error": str(e)})
+                        "rooms": [], "room_aetitles": {}, "error": str(e)})
 
 # --- Helper Function for Authentication (Reused from Dashboard) ---
 

@@ -31,7 +31,7 @@ from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
 from utils.site_db import served_site_id   # the site this database serves (item 13a)
 from utils.report_filters import (panel_filters, rh_device_sql, sidebar_filters as _sidebar_filters,
-                                  picked, picked_sql)
+                                  picked, picked_sql, er_study_sql)
 from utils.radiologist_resolve import rad_alias_join_sql, rad_display_sql
 from utils.pacs_roles import role_lookup_cte as _role_lookup_cte, role_precedence as _role_precedence
 from utils.ae_display import ae_display_sql
@@ -156,6 +156,12 @@ def get_gold_standard_data(form_data):
             "aetitle IN (SELECT UPPER(TRIM(aetitle)) FROM aetitle_modality_map WHERE site_id = :rh_site_id)"
         )
 
+    # Report 36 asks for its workload tab without ER studies (item 2D, 2026-12-07); the key is
+    # set by routes/report_36._gold only, never by Report 25's own panel.
+    exclude_er = form_data.get("exclude_er") == "1"
+    if exclude_er:
+        where_clauses.append(f"NOT {er_study_sql('')}")
+
     # Build secondary filter fragments for raw SQL queries against etl_didb_studies (prefix "s.")
     # aetitle_modality_map is joined whenever a modality filter OR the site rule needs it —
     # every _sec_filters consumer below must therefore use the join unconditionally once either
@@ -171,6 +177,8 @@ def get_gold_standard_data(form_data):
         _sec_filters += f" AND UPPER(TRIM(s.patient_location)) IN {picked_sql('locations')}"
     if rh_site_id is not None:
         _sec_filters += " AND m.site_id = :rh_site_id"
+    if exclude_er:
+        _sec_filters += f" AND NOT {er_study_sql('s.')}"
     # Whether secondary queries need the modality JOIN
     _sec_needs_mod_join = "modalities" in params or rh_site_id is not None
 

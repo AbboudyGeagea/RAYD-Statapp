@@ -84,6 +84,27 @@
 </div>
 
 <div class="data-card">
+    <div class="card-header">Cancellations: HIS vs RIS<i class="bi bi-info-circle chart-info-icon" data-explain="r27-his-cancels" role="button" tabindex="0" aria-label="About this table" title="About this table"></i></div>
+    <div class="p-4">
+        <p class="text-[11px] text-slate-500 mb-2">Cancelled on the HIS: {{ '{:,}'.format(his.cancel_his) }} orders.
+            Cancelled on the RIS: {{ '{:,}'.format(his.cancel_ris) }}. Only the rows below "Cancelled on both" are a difference between the two systems.</p>
+        {% set most_c = his.cancels | map(attribute='orders') | max %}
+        <table class="w-full">
+            <tbody>
+            {% for o in his.cancels %}
+            <tr>
+                <td class="w-80 text-sm {{ 'text-slate-400' if o.key == 'both' else 'text-white font-semibold' }} py-1">{{ o.label }}</td>
+                <td class="py-1"><div class="hr-bar"><div class="{{ 'muted' if o.key == 'both' else 'warn' }}" style="width:{{ (100 * o.orders / most_c) | round(1) if most_c else 0 }}%"></div></div></td>
+                <td class="w-24 text-right text-sm py-1">{{ '{:,}'.format(o.orders) }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <p class="text-[11px] text-slate-500 mt-2">The Excel download says, for every order, where it was cancelled (column "Cancelled").</p>
+    </div>
+</div>
+
+<div class="data-card">
     <div class="card-header">
         <span>Breakdown<i class="bi bi-info-circle chart-info-icon ml-1" data-explain="r27-his-breakdown" role="button" tabindex="0" aria-label="About this table" title="About this table"></i></span>
         <label class="normal-case font-semibold tracking-normal text-slate-400">By
@@ -145,10 +166,11 @@
     {% if his.not_on_ris %}
     <div class="overflow-x-auto p-2">
         <table class="w-full text-left hr-table">
-            <thead><tr><th>HIS order</th><th>Ordered</th><th>Last HIS message</th><th>Procedure</th><th>Room</th><th>HIS location</th><th>Class</th></tr></thead>
+            <thead><tr><th>HIS order</th><th>MRN</th><th>Visit number</th><th>HIS accession</th><th>Ordered</th><th>Last HIS message</th><th>Procedure</th><th>Room</th><th>HIS location</th><th>Class</th></tr></thead>
             <tbody>
             {% for c in his.not_on_ris %}
-            <tr><td class="font-bold text-white">{{ c.his_no }}</td><td>{{ c.ordered }}</td><td>{{ c.control }}</td>
+            <tr><td class="font-bold text-white">{{ c.his_no }}</td><td>{{ c.patient_id or '–' }}</td><td>{{ c.visit or '–' }}</td>
+                <td>{{ c.his_accession or '–' }}</td><td>{{ c.ordered }}</td><td>{{ c.control }}</td>
                 <td>{{ c.procedure }}</td><td>{{ c.room }}</td><td>{{ c.location }}</td><td>{{ c.patient_class }}</td></tr>
             {% endfor %}
             </tbody>

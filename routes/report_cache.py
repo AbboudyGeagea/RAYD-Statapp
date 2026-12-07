@@ -173,7 +173,7 @@ def get_filter_options(db) -> dict:
         return entry["data"]
 
     data = {"classes": [], "locations": [], "statuses": [], "aetitles": [], "modalities": [],
-            "sex_values": [], "aetitle_labels": {}}
+            "sex_values": [], "aetitle_labels": {}, "rooms": [], "room_aetitles": {}}
 
     # NOTE: values are TRIM'd (and deduped post-TRIM) so what's offered in the
     # dropdown exactly matches what report filters search for. Report filter
@@ -245,6 +245,41 @@ def get_filter_options(db) -> dict:
         logger.error("filter_options[aetitle_labels] failed: %s", exc)
         db.session.rollback()
 
+    # RIS rooms, for the left panel's device filter (operator 2026-12-07, item 5A: "switch
+    # aetitle to RIS Room Name"): one entry per room, the room's RIS name; a picked room stands
+    # for its AE titles (utils.report_filters.picked). The same devices as "aetitles" above.
+    try:
+        rows = db.session.execute(text(_ROOMS_SQL)).fetchall()
+        data["room_aetitles"] = {r[0]: list(r[1]) for r in rows if r[0]}
+        data["rooms"] = sorted(data["room_aetitles"], key=str.upper)
+    except Exception as exc:
+        logger.error("filter_options[rooms] failed: %s", exc)
+        db.session.rollback()
+
     with _lock:
         _store[key] = {"data": data, "ts": time.time()}
     return data
+
+
+# Room name: the RIS's name of the device's room (the RIS row of its room code), else its own
+# room name without a workstation suffix ("CT Room - 750 HD (GE) · AWS"), else its AE title.
+_ROOMS_SQL = """
+SELECT label, ARRAY_AGG(ae ORDER BY ae) FROM (
+    SELECT DISTINCT TRIM(m.aetitle) AS ae,
+           COALESCE((SELECT NULLIF(BTRIM(r.room_name), '') FROM aetitle_modality_map r
+                      WHERE r.room_code = m.room_code AND r.ris_modality_key IS NOT NULL
+                        AND r.site_id IS NOT DISTINCT FROM m.site_id
+                        AND NULLIF(BTRIM(r.room_name), '') IS NOT NULL
+                      ORDER BY r.id LIMIT 1),
+                    NULLIF(BTRIM(split_part(m.room_name, ' · ', 1)), ''),
+                    TRIM(m.aetitle)) AS label
+    FROM aetitle_modality_map m
+    JOIN (SELECT DISTINCT UPPER(TRIM(storing_ae)) AS k FROM etl_didb_studies
+          WHERE storing_ae IS NOT NULL AND TRIM(storing_ae) != '') s ON s.k = UPPER(TRIM(m.aetitle))
+    WHERE m.site_id = rayd_served_site_id()
+    UNION
+    SELECT DISTINCT TRIM(storing_ae), TRIM(storing_ae) FROM etl_didb_studies
+    WHERE storing_ae IS NOT NULL AND TRIM(storing_ae) != '' AND rayd_served_site_id() IS NULL
+) x
+GROUP BY label
+"""

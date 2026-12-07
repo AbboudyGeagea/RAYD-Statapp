@@ -59,6 +59,7 @@ from sqlalchemy import text
 from db import db
 
 TITLE = 'HIS orders vs RIS'
+REPORT_TITLE = 'HIS vs RIS vs PACS'           # Report 27's card (operator, 2026-12-07)
 DEFAULT_HIS_APPS = ('SAP_P',)
 HIS_FACILITY_SITES = {'1000': 'RH', '2000': 'SJH'}   # PV1-3.7, the HIS's hospital code
 SJH_SUFFIX = '-J'                                    # SJH's HIS locations and units: EM-J, MRI-J
@@ -97,8 +98,8 @@ COLUMNS = (
     ('HIS order number', 'his_no'), ('Ordered on the HIS', 'ordered'), ('Last HIS message', 'control'),
     ('HIS messages', 'messages'), ('Procedure code', 'procedure_code'), ('Procedure', 'procedure'),
     ('Room', 'room'), ('Room decided by', 'room_how'), ('HIS location', 'location'), ('Patient class', 'patient_class'),
-    ('Patient ID', 'patient_id'),
-    ('Outcome', 'outcome_label'), ('RIS orders', 'ris_orders'), ('Registered on the RIS', 'registered'),
+    ('MRN', 'patient_id'), ('Visit number', 'visit'), ('HIS accession', 'his_accession'),
+    ('Outcome', 'outcome_label'), ('Cancelled', 'cancelled_where'), ('RIS orders', 'ris_orders'), ('Registered on the RIS', 'registered'),
     ('HIS to RIS (minutes)', 'his_to_ris_min'), ('Accession', 'accessions'), ('Appointment', 'appointment'),
     ('Exam done', 'exam_done'), ('HIS to exam done (hours)', 'his_to_done_h'),
 )
@@ -109,6 +110,8 @@ WITH msgs AS (
            COALESCE(h.message_datetime, h.received_at) AS at, h.received_at,
            UPPER(BTRIM(substring(h.raw_message from 'ORC\\|([^|]*)'))) AS control,
            h.procedure_code, h.procedure_text, h.patient_location, h.patient_class, h.patient_id,
+           h.accession_number AS his_accession,
+           BTRIM(split_part(split_part(substring(h.raw_message from 'PV1\\|[^\\r]*'), '|', 20), '^', 1)) AS visit,
            BTRIM(split_part(split_part(substring(h.raw_message from 'PV1\\|[^\\r]*'), '|', 4), '^', 7)) AS facility,
            UPPER(BTRIM(split_part(split_part(substring(h.raw_message from 'ORC\\|[^\\r]*'), '|', 18), '^', 1))) AS entering
     FROM public.hl7_orders h
@@ -123,7 +126,7 @@ ranked AS (
     FROM msgs m
 )
 SELECT his_no, ordered_at, messages, billed, control, procedure_code, procedure_text,
-       patient_location, patient_class, patient_id, facility, entering
+       patient_location, patient_class, patient_id, his_accession, visit, facility, entering
 FROM ranked
 WHERE rn = 1 AND ordered_at >= :start AND ordered_at < :end
 """
@@ -309,6 +312,38 @@ def _outcome(case, copied_until):
     return 'not_on_ris'
 
 
+# Cancellations seen from both sides (operator, 2026-12-07, item 4C): "Cancelled on the HIS"
+# and "Cancelled on the RIS" above are exclusive outcomes, so their counts say nothing about
+# whether the two systems agree. Here: cancelled on both, on the HIS only (the RIS order still
+# open, or done, or there is none), on the RIS only (the HIS order still live).
+CANCELS = (
+    ('both', 'Cancelled on both'),
+    ('his_open', 'Cancelled on the HIS only: still open on the RIS'),
+    ('his_done', 'Cancelled on the HIS only: done on the RIS'),
+    ('his_none', 'Cancelled on the HIS only: never on the RIS'),
+    ('ris_only', 'Cancelled on the RIS only: still live on the HIS'),
+)
+CANCEL_LABELS = {'both': 'HIS and RIS', 'his_open': 'HIS only', 'his_done': 'HIS only',
+                 'his_none': 'HIS only', 'ris_only': 'RIS only'}
+
+
+def _cancel(case):
+    ris = case['ris']
+    his_ca = case['control'] == 'CA'
+    ris_ca = bool(ris) and all(r['order_status'] == 'CA' for r in ris)
+    if his_ca and ris_ca:
+        return 'both'
+    if his_ca:
+        if not ris:
+            return 'his_none'
+        if any(r['order_status'] == 'CM' or r['exam_done_at'] for r in ris):
+            return 'his_done'
+        return 'his_open'
+    if ris_ca:
+        return 'ris_only'
+    return None
+
+
 def _shape(row, ris, copied_until):
     case = {
         'his_no': row['his_no'], 'ordered_at': row['ordered_at'], 'messages': int(row['messages']),
@@ -318,10 +353,13 @@ def _shape(row, ris, copied_until):
         'location': _clean(row['patient_location']) or UNKNOWN,
         'patient_class': _clean(row['patient_class']) or UNKNOWN,
         'patient_id': _clean(row['patient_id']), 'ris': ris,
+        'visit': _clean(row.get('visit')), 'his_accession': _clean(row.get('his_accession')),
         'facility': _clean(row.get('facility')), 'entering': _clean(row.get('entering')),
     }
     case['outcome'] = _outcome(case, copied_until)
     case['outcome_label'] = OUTCOME_LABELS[case['outcome']]
+    case['cancel'] = _cancel(case)
+    case['cancelled_where'] = CANCEL_LABELS.get(case['cancel'], '')
     registered = min((r['order_created_at'] for r in ris if r['order_created_at']), default=None)
     done = min((r['exam_done_at'] for r in ris if r['exam_done_at']), default=None)
     appointment = min((r['scheduled_datetime'] for r in ris if r['scheduled_datetime']), default=None)
@@ -440,6 +478,9 @@ def build(start, end, site_id):
     summary = {
         'kpi': _block(cases),
         'outcomes': [{'key': k, 'label': label, 'orders': sum(c['outcome'] == k for c in cases)} for k, label in OUTCOMES],
+        'cancels': [{'key': k, 'label': label, 'orders': sum(c['cancel'] == k for c in cases)} for k, label in CANCELS],
+        'cancel_his': sum(1 for c in cases if c['control'] == 'CA'),
+        'cancel_ris': sum(1 for c in cases if c['cancel'] in ('both', 'ris_only')),
         'breakdowns': {k: _breakdown(cases, k) for k, _ in DIMENSIONS},
         'not_on_ris': [c for c in cases if c['outcome'] == 'not_on_ris'][:200],
         'unknown_site': unknown_site, 'not_billed': not_billed,

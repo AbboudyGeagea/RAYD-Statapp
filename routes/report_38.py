@@ -27,11 +27,9 @@ REPORT_ID = 38
 report_38_bp = Blueprint('report_38', __name__)
 DEFAULT_SLA_HOURS = 1
 
-_ER_WHERE = """(
-    UPPER(COALESCE(s.patient_location, '')) = 'ER'
-    OR s.patient_class ILIKE '%ER%'
-    OR s.patient_class ILIKE '%Emergency%'
-)"""
+# The one ER rule, shared with Report 36, which leaves these studies out (item 2D, 2026-12-07).
+from utils.report_filters import er_study_sql
+_ER_WHERE = er_study_sql('s.')
 
 # s.study_time is a column on etl_didb_studies that the ETL job never actually writes
 # to (confirmed: ETL_JOBS/etl_didb_studies.py has no study_time in its column list) --

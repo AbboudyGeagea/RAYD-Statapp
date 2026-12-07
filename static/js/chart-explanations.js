@@ -475,10 +475,16 @@ const ChartExplanations = {
       valueMeaning: 'Room, one per order: the room the RIS performed the exam in. An order not performed yet takes the room the RIS booked it on (the booked room is where the exam ends up in more than 99 % of cases). One not booked yet takes the room this hospital performed that procedure in most over the last 90 days, else the procedure\'s only bookable room in the RIS booking rules (MODALITY_SCHEDULE); several bookable rooms and no recent exam = "Room not decided"; "No room in the RIS lookup" = the RIS does not know the code. The line above the table says how many came each way; each room\'s row downloads its orders as Excel. On the RIS = share of the orders already copied that have a RIS order. HIS → RIS = minutes from the order on the HIS to its registration on the RIS (median). HIS → done = hours to the exam done (median).',
       interpretation: 'A ward with many orders not on the RIS, or a long HIS → RIS time, points at orders that reach radiology late or not at all.'
     },
+    'r27-his-cancels': {
+      title: 'Cancellations: HIS vs RIS',
+      purpose: 'Whether the HIS and the RIS agree on which orders were cancelled.',
+      valueMeaning: 'Cancelled on both = the HIS cancelled it and every RIS order made from it is cancelled. Cancelled on the HIS only = the HIS cancelled it but the RIS order is still open, was done anyway, or was never made. Cancelled on the RIS only = radiology cancelled it but the HIS still has it live.',
+      interpretation: 'The rows other than "Cancelled on both" are the real difference between the two systems: an order still open on the RIS after the ward cancelled it, or cancelled by radiology without the HIS knowing.'
+    },
     'r27-his-missing': {
       title: 'HIS orders not on the RIS',
       purpose: 'The orders placed on the HIS that no RIS order carries, although the nightly RIS copy came after them.',
-      valueMeaning: 'HIS order number, when it was placed, its latest HIS message, procedure, the HIS location and class. Patient ID is in the Excel download; no names.',
+      valueMeaning: 'HIS order number, the patient MRN (PID-3), the visit number (PV1-19) and the accession the HIS sent (when it sends one), when it was placed, its latest HIS message, procedure, the HIS location and class. No names.',
       interpretation: 'Check them on the RIS: never registered, registered under another order, or cancelled on paper only.'
     },
     'live-board': {

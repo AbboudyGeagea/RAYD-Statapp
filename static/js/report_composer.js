@@ -1111,10 +1111,21 @@ function renderSQL() {
   const p = Object.entries(sqlInfo.params || {});
   $('params').innerHTML = p.length ? p.map(([k, v]) => `<div><span class="pk">:${esc(k)}</span> <span class="pv">= ${esc(Array.isArray(v) ? JSON.stringify(v) : v)}</span></div>`).join('') : '<div class="pv">No parameters.</div>';
 }
+// Counting RIS exams is not counting PACS studies (operator 2026-12-07, item 3B: "CT last month"
+// did not match): one exam per procedure ordered, cancelled ones included, on its appointment
+// date, while Report 22 counts PACS studies, one per scan session, on the study date. Two
+// procedures scanned together (CT chest + abdomen) are two exams and one study.
+const EXAMS_NOTE = '<div class="rc-note info"><i class="bi bi-info-circle" aria-hidden="true"></i> '
+  + 'This counts <b>RIS exams</b>: one per procedure ordered, cancelled ones included unless you leave them out, '
+  + 'on the date chosen (the appointment by default). Report 22 counts <b>PACS studies</b>: one per scan session, '
+  + 'on the study date, so two procedures scanned together are two exams and one study. '
+  + 'To get Report 22’s number, start from <b>Studies (PACS)</b>.</div>';
 function renderHandNote() {
   const hand = handMode();
-  $('rc-handnote').hidden = !hand;
-  $('rc-handnote').innerHTML = hand ? '<div class="rc-note info"><i class="bi bi-code-slash" aria-hidden="true"></i> This report is written in SQL: the answer is the query’s own. <button type="button" class="rc-link" data-act="open-sql">Open the SQL</button></div>' : '';
+  const exams = !hand && S && D().dataset === 'exams';
+  $('rc-handnote').hidden = !hand && !exams;
+  $('rc-handnote').innerHTML = hand ? '<div class="rc-note info"><i class="bi bi-code-slash" aria-hidden="true"></i> This report is written in SQL: the answer is the query’s own. <button type="button" class="rc-link" data-act="open-sql">Open the SQL</button></div>'
+    : (exams ? EXAMS_NOTE : '');
 }
 $('rc-handnote').addEventListener('click', e => { if (e.target.closest('[data-act="open-sql"]')) openDrawer(); });
 $('btn-copy-sql').onclick = () => {

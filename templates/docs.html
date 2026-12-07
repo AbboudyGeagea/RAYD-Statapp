@@ -233,6 +233,7 @@
                 <div class="nav-item" data-topic="audit"      data-group="analytics" onclick="showTopic('audit',this)"><i class="bi bi-clipboard-data"    style="color:#a78bfa"></i> Audit &amp; Comparison</div>
                 <div class="nav-item" data-topic="storage"    data-group="analytics" onclick="showTopic('storage',this)"><i class="bi bi-hdd-stack"         style="color:#f43f5e"></i> Storage Audit</div>
                 <div class="nav-item" data-topic="superreport" data-group="analytics" onclick="showTopic('superreport',this)"><i class="bi bi-stars"           style="color:#fbbf24"></i> Super Report</div>
+                <div class="nav-item" data-topic="composer"   data-group="analytics" onclick="showTopic('composer',this)"><i class="bi bi-pencil-square"    style="color:#60a5fa"></i> Report Composer</div>
 
                 <!-- Configuration -->
                 <div class="nav-group-label" data-group="config">Configuration</div>
@@ -1084,6 +1085,53 @@
                         </div>
                         <p class="chart-q">Can I run the same monthly CT performance report without re-configuring filters every time?</p>
                         <p class="chart-a">Yes — save your filter set with a name once. Date ranges are stored as relative types ("last 30 days") so the same saved report produces fresh results every re-run. Reduces monthly preparation from several minutes to a single click.</p>
+                    </div>
+                </div>
+
+
+                <!-- ══ REPORT COMPOSER (operator 2026-12-07, item 3A) ══════ -->
+                <div class="topic-panel" id="topic-composer">
+                    <div class="flex items-center gap-3 mb-1">
+                        <span class="tag tag-text" style="background:rgba(96,165,250,0.15);color:#60a5fa;">Report Composer</span>
+                        <h1 class="topic-title">Report Composer: your own report in one sentence</h1>
+                    </div>
+                    <p class="topic-desc">For a question no numbered report answers. You build one sentence, for example
+                        <b>"Show number of exams for each Room during last month"</b>, and the answer appears under it at once.
+                        Every word in <span style="color:#60a5fa">blue</span> can be clicked and changed. Nothing you do here changes any data.</p>
+
+                    <div class="chart-card">
+                        <span class="chart-card-title">1. Start: what are you counting?</span>
+                        <p class="chart-q">The first screen asks "What do you want to know?" and shows one tile per kind of data.</p>
+                        <p class="chart-a"><b>Exams (RIS)</b>: what the RIS booked and did, one row per procedure ordered (booked, arrived, done, cancelled).
+                            <b>Studies (PACS)</b>: what was scanned, one row per scan session in the PACS: <b>counted the way Report 22 counts</b>.
+                            <b>Reports</b>, <b>Findings</b>, <b>Series</b>, <b>Storage</b> and <b>CRN</b> are the others.
+                            Each tile has ready questions under it: click one and you have a working report to adjust.</p>
+                    </div>
+
+                    <div class="chart-card">
+                        <span class="chart-card-title">2. Read and change the sentence</span>
+                        <p class="chart-q">Show <b>[what]</b> for each <b>[group]</b> during <b>[period]</b> using the <b>[date]</b> where <b>[conditions]</b>.</p>
+                        <p class="chart-a"><b>what</b>: a count, or a time such as the median turnaround.
+                            <b>for each</b>: how to split it (Room, Modality, Month, Radiologist...), up to four; tick "Put ... across the top" for a grid.
+                            <b>during</b>: the period, with one-click choices (last month, after hours, weekends).
+                            <b>using the ... date</b>: which date decides the period (appointment, exam done, study date, report signed).
+                            <b>where</b>: keep only some rows, for example Patient type is Emergency, or leave cancelled exams out.</p>
+                    </div>
+
+                    <div class="chart-card">
+                        <span class="chart-card-title">3. See it, keep it, send it</span>
+                        <p class="chart-q">Views: table, bars, stacked bars, line, pie, heatmap or the list of rows. Click any number to see the rows behind it.</p>
+                        <p class="chart-a">Under "More (...)": save it under a name (and in a folder, shared or not), see earlier versions, send it by email on a schedule as Excel,
+                            or delete it. Saved reports are on the start screen.</p>
+                    </div>
+
+                    <div class="chart-card">
+                        <span class="chart-card-title">Why is my number not the same as Report 22?</span>
+                        <p class="chart-q">Example: "CT last month" gives more in the Composer than in Report 22.</p>
+                        <p class="chart-a">Check three things in the sentence. <b>1. The tile</b>: Exams (RIS) counts procedures. One scan session with two procedures
+                            (CT chest and CT abdomen) is 2 exams and 1 PACS study. Report 22 counts PACS studies: start from <b>Studies (PACS)</b>.
+                            <b>2. Cancelled exams</b>: Exams (RIS) includes them until you add "where Exam status is not Cancelled".
+                            <b>3. The date</b>: Exams use the appointment date by default, Report 22 the study date. An exam booked for the 31st and scanned on the 1st falls in different months.</p>
                     </div>
                 </div>
 

@@ -129,11 +129,15 @@ def check_import(main, now):
                                 "ORDER BY start_time DESC LIMIT 1")).first()
         failed = [r[0] for r in c.execute(text(
             "SELECT DISTINCT job_name FROM etl_job_log WHERE status = 'FAILED' "
-            "AND start_time > now() - make_interval(hours => :h) ORDER BY 1"), {'h': max_h})]
+            "AND start_time > CAST(:now AS timestamp) - make_interval(hours => :h) ORDER BY 1"),
+            {'h': max_h, 'now': now})]
+        # start_time is hospital time written by Python, like `now`; the database's own clock
+        # (UTC on the server) would shift both windows by two hours
         stuck = [r[0] for r in c.execute(text(
             "SELECT DISTINCT job_name FROM etl_job_log WHERE status = 'RUNNING' "
-            "AND start_time < now() - interval '4 hours' "
-            "AND start_time > now() - make_interval(hours => :h) ORDER BY 1"), {'h': max_h})]
+            "AND start_time < CAST(:now AS timestamp) - interval '4 hours' "
+            "AND start_time > CAST(:now AS timestamp) - make_interval(hours => :h) ORDER BY 1"),
+            {'h': max_h, 'now': now})]
     h = _hours(last_ok, now)
     fix = ('Open the ETL Control Room for the error. Usually the PACS or RIS server could not be '
            'reached: check with IT, then run the import again from the Control Room.')

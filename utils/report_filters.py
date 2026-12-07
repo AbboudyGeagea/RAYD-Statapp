@@ -24,15 +24,53 @@ from utils.site_db import served_site_id   # the site this database serves (item
 REPORTS_WITHOUT_IMAGES_AES = ('LAUMCWFM1AR',)
 
 
+# The parameters of the device filter. Since 2026-12-07 (operator, item 5A) its dropdown lists
+# RIS room names, one per room, instead of AE titles: picked() turns a room back into the AE
+# titles of its devices, so every query keeps comparing storing_ae, and an old address that
+# names an AE title (?aetitle=CT99) still works.
+AE_FIELDS = ("aetitle", "f_ae")
+
+
 def picked(form_data, field):
     """
     The values picked in a multi-select sidebar filter, blanks dropped, otherwise as sent.
+    For the device filter (AE_FIELDS), a RIS room picked stands for the AE titles in it.
 
     Normalise them in SQL with picked_sql(), never here: str.strip() also removes tabs,
     line breaks and non-breaking spaces while SQL TRIM removes spaces only, so a value
     cleaned in Python can stop matching the very row the dropdown took it from.
     """
-    return sorted({v for v in form_data.getlist(field) if v and v.strip(' ')})
+    values = sorted({v for v in form_data.getlist(field) if v and v.strip(' ')})
+    if field in AE_FIELDS and values:
+        return room_aetitles(values)
+    return values
+
+
+def room_aetitles(values):
+    """The AE titles behind the RIS rooms in `values` (/api/filter-options' room_aetitles);
+    a value that is not a room (an AE title) is kept as it is."""
+    try:
+        from db import db
+        from routes.report_cache import get_filter_options
+        rooms = get_filter_options(db).get("room_aetitles") or {}
+    except Exception:                       # no request or no database: the values as sent
+        rooms = {}
+    out = set()
+    for v in values:
+        out.update(rooms.get(v) or [v])
+    return sorted(out)
+
+
+def er_study_sql(alias="s."):
+    """
+    SQL condition: the study is an ER study, as Report 38 (the ER dashboard) counts it. Report
+    36 leaves these out (operator 2026-12-07, item 2D: ER turnaround is on Report 38), so the
+    two reports split the studies with one rule. alias is the studies table's prefix ("s.", or
+    "" for Report 25's template columns).
+    """
+    return (f"(UPPER(COALESCE({alias}patient_location, '')) = 'ER'"
+            f" OR COALESCE({alias}patient_class, '') ILIKE '%ER%'"
+            f" OR COALESCE({alias}patient_class, '') ILIKE '%Emergency%')")
 
 
 def picked_sql(bind):
@@ -84,7 +122,7 @@ def rh_device_sql(alias='m'):
 PANEL_FILTERS = {
     "patient_class":    ("class_enabled", "Patient Class",    "classes"),
     "modality":         ("mod_enabled",   "Modality",         "modalities"),
-    "aetitle":          ("ae_enabled",    "AE Title",         "aetitles"),
+    "aetitle":          ("ae_enabled",    "RIS Room",         "rooms"),
     "patient_location": ("loc_enabled",   "Patient Location", "locations"),
 }
 
@@ -115,8 +153,10 @@ def panel_filters(form_data, names=None, specs=PANEL_FILTERS, modes=False):
     return out
 
 
-def sidebar_filters(form_data):
+def sidebar_filters(form_data, exclude_er=False):
     """
+    exclude_er=True leaves out ER studies (er_study_sql; Report 36, item 2D).
+
     Left-sidebar filter set (date range, patient class, modality, AE title,
     patient location) plus the RH-only site scope. Mirrors the report_template
     wrapper query's own where_clauses/_sec_filters construction (that one stays
@@ -149,5 +189,8 @@ def sidebar_filters(form_data):
     if rh_site_id is not None:
         params["rh_site_id"] = rh_site_id
         clause += " AND m.site_id = :rh_site_id"
+
+    if exclude_er:
+        clause += f" AND NOT {er_study_sql('s.')}"
 
     return params, clause, start, end

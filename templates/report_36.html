@@ -1,9 +1,9 @@
-{% from '_report_filter_panel.html' import filter_panel_head, filter_panel %}
+{% from '_report_filter_panel.html' import filter_panel_head, filter_panel, report_presets %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>RAYD PRO | Radiology Reporting Analytics</title>
+    <title>RAYD PRO | Radiologist TAT &amp; Reporting Analytics</title>
     <script src="{{ url_for('static', filename='js/tailwind.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
@@ -68,11 +68,15 @@
     {% include '_header.html' %}
     <div class="flex flex-1 overflow-hidden">
 
-    {{ filter_panel(display_start, display_end, filters) }}
+    {% call filter_panel(display_start, display_end, filters) %}
+    {{ report_presets(36) }}
+    {% endcall %}
 
     <main class="flex-1 flex flex-col overflow-hidden">
         <header class="h-20 border-b border-[#28332e] flex items-center justify-between px-10 bg-[#181f1c]/95 backdrop-blur-xl z-10 shrink-0">
-            <p class="text-sm font-black text-white uppercase tracking-widest">Radiology Reporting Analytics</p>
+            <p class="text-sm font-black text-white uppercase tracking-widest">Radiologist TAT &amp; Reporting Analytics</p>
+            <p class="text-xs text-zinc-500">ER studies are left out here: their turnaround, per radiologist too, is on
+                <a href="/viewer/38" class="text-[#60a5fa] hover:underline">Report 38, the ER dashboard</a>.</p>
         </header>
 
         <div class="flex-1 overflow-y-auto p-8">

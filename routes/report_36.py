@@ -42,13 +42,20 @@ from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
 from utils.site_db import served_site_id   # the site this database serves (item 13a)
-from utils.report_filters import panel_filters, sidebar_filters as _sidebar_filters
+from utils.report_filters import panel_filters, sidebar_filters
 from utils.pacs_roles import role_lookup_cte, role_precedence
 from routes.report_25 import get_gold_standard_data
 
 logger = logging.getLogger("report_36")
 
 report_36_bp = Blueprint("report_36", __name__)
+
+
+def _sidebar_filters(form_data):
+    """The left panel's filters, ER studies left out (operator 2026-12-07, item 2D): ER
+    turnaround, per radiologist too, is on Report 38, the ER dashboard, which counts exactly
+    the studies left out here (utils.report_filters.er_study_sql)."""
+    return sidebar_filters(form_data, exclude_er=True)
 
 
 
@@ -600,8 +607,12 @@ def _bands(form_data):
 
 
 def _gold(form_data):
-    """Report 25's dataset (cached under report 25 by get_gold_standard_data itself)."""
-    gold, _start, _end = get_gold_standard_data(form_data)
+    """Report 25's dataset without ER studies (cached under report 25 by get_gold_standard_data
+    itself; the exclude_er key keeps it apart from Report 25's own, which keeps ER)."""
+    from werkzeug.datastructures import MultiDict
+    fd = MultiDict(form_data)
+    fd['exclude_er'] = '1'
+    gold, _start, _end = get_gold_standard_data(fd)
     return gold or {}
 
 

@@ -1,13 +1,36 @@
 # LAUMC — To do
 
-Updated 2026-12-02. This file holds only what is still open. What was built is in the commit
+Updated 2026-12-07. This file holds only what is still open. What was built is in the commit
 messages, and the July version of this file (history, punch list round 2) is in git history.
 Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 `LAUMC_OPEN_QUESTIONS.md` (vendor questions), `LAUMC_DATA_REQUEST.md` (discovery record).
 
 ---
 
-## Where we stopped (2026-12-03) — START HERE in a new session
+## Where we stopped (2026-12-07) — START HERE in a new session
+
+**7 Dec: the operator's list "that we must do today".** Built, tested (full suite 1,597 passed),
+waiting for the deploy (brings migration 0187 too, plus everything of 3 Dec):
+
+| # | Ask | Status |
+|---|-----|--------|
+| 1 A-C | CRN on PACS: flagged studies, first open by a resident, notes with "reported" / "found", 30-min compliance | **Script** `scripts/sql/critical_results_oracle.sql` (operator runs it in SQL Developer, F5; set the period at the top, a month or a quarter at a time): A = the flag's values (if one means "not critical", add it to the NOT IN list), B = one row per study flagged or carrying a critical note: MRN, accession, first open by resident and by radiologist (audit trail, PACS groups), first "found" / "reported" note times (DIDB_STUDY_DATA TYPE 1, text never shown), minutes, `within_30_min` YES / NO / NOTE BEFORE OPEN / NO OPEN / NO NOTE; C = compliance per month and hospital. Not run against Oracle yet: first run may need a fix. Clock: open = station clock, note = server clock. If wanted as a monthly report in RAYD: the ETL would copy the flag and the note's word (not its text) |
+| 2A | Report 36 card name with radiologist TAT | Done: "Radiologist TAT & Reporting Analytics" (0187, page title) |
+| 2B | RIS query vs RAYD, reports signed per radiologist | **Waiting for the operator's RIS query and the RAYD URL.** Note: 2D changes Report 36's counts (ER out) |
+| 2C | Save filter option on Report 36 | Done: the shared "Saved presets" (as Report 22) under its panel |
+| 2D | ER studies out of Report 36, into the ER card | Done: every tab of Report 36 (and its workload tab's Report 25 data) leaves out exactly what Report 38 counts (`report_filters.er_study_sql`: location ER or class ER / Emergency); Report 38 already has TAT by radiologist; a line on Report 36 links to it. "Waiting to be read" (RIS snapshot) is unchanged |
+| 3A | Report Composer too complicated | Guide in plain words in the app: Docs > Report Composer (start tiles, the sentence, views, saving, why numbers differ). Easier approach: **ask the operator what exactly hurts** before redesigning again |
+| 3B | Composer numbers not equal (CT last month) | Cause: the Exams (RIS) tile counts procedures (one per exam, cancelled included, by appointment date); Report 22 counts PACS studies by study date. Sample data, October CT: 573 RIS exams (29 cancelled, 544 with a study) vs 401 PACS studies (several procedures in one scan). The Composer now says so under the sentence on the Exams tile; Studies (PACS) gives Report 22's way. Confirm on production with the operator's own example |
+| 4A | Report 27 renamed HIS VS RIS VS PACS | Done (0187, page title) |
+| 4B | HIS orders not on the RIS: MRN, accession, visit number | Done: MRN (PID-3), visit number (PV1-19), HIS accession (ORC-3 / OBR-3, when the HIS sends one) in the table and the Excel. **Check on production** that PID-3 is the MRN and PV1-19 is filled |
+| 4C | "What became of the HIS orders": difference at cancellation only | Done: new card "Cancellations: HIS vs RIS": cancelled on both / on the HIS only (still open, done anyway, never on the RIS) / on the RIS only; Excel column "Cancelled" |
+| 5A | Left panels: AE title → RIS Room Name | Done: the dropdown is "RIS Room", one entry per room (the RIS's room name); a room picked counts all its AE titles; old addresses with an AE title still work. Every report on the shared panel and Report 22 |
+| 5B | White background on the values | Done: chosen values and the open list styled dark (light on the light theme). Look at it after the deploy |
+
+Also fixed: System Status's "import steps failed / stuck" compared with the database clock instead
+of hospital time (would have shifted by 2 h on the UTC server).
+
+## Where we stopped (2026-12-03)
 
 **3 Dec, afternoon.** Also built: Administration > **System Status** (V1 checks, V3 page, V4 alert emails, V7 who changed what, migration 0186), logs kept 5 weeks, README, the read-only Oracle account request (P1). See "Phase P" in the support section for what is left before the documents.
 

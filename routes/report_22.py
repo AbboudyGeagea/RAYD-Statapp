@@ -201,7 +201,7 @@ def _build_volume(cte, where, params):
 _PANEL = {
     "f_status": ("f_status_active", "Study Status", "statuses"),
     "f_mod":    ("f_mod_active",    "Modality",     "modalities"),
-    "f_ae":     ("f_ae_active",     "AE Title",     "aetitles"),
+    "f_ae":     ("f_ae_active",     "RIS Room",     "rooms"),
 }
 
 
