@@ -14,7 +14,7 @@ waiting for the deploy (brings migration 0187 too, plus everything of 3 Dec):
 
 | # | Ask | Status |
 |---|-----|--------|
-| 1 A-C | CRN on PACS: flagged studies, first open by a resident, notes with "reported" / "found", 30-min compliance | **Script** `scripts/sql/critical_results_oracle.sql` (operator runs it in SQL Developer, F5; set the period at the top, a month or a quarter at a time): A = the flag's values (if one means "not critical", add it to the NOT IN list), B = one row per study flagged or carrying a critical note: MRN, accession, first open by resident and by radiologist (audit trail, PACS groups), first "found" / "reported" note times (DIDB_STUDY_DATA TYPE 1, text never shown), minutes, `within_30_min` YES / NO / NOTE BEFORE OPEN / NO OPEN / NO NOTE; C = compliance per month and hospital. Not run against Oracle yet: first run may need a fix. Clock: open = station clock, note = server clock. If wanted as a monthly report in RAYD: the ETL would copy the flag and the note's word (not its text) |
+| 1 A-C | CRN on PACS: flagged studies, first open by a resident, notes with "reported" / "found", 30-min compliance | **Use `scripts/sql/critical_results_simple_oracle.sql`** (7 Dec, operator found the long one too hard): one query, no DEFINE, SQL Developer or DBeaver, Ctrl+Enter, whole year 2026; one row per study: flag, wet-read resident's first open, first open by anyone + who, first FOUND / REPORTED note, within_30 from the resident's open (else anyone's). The hospital's SQL account cannot read the PACS groups (ORA-01031 on MEDILINK.SECM_GROUPS / SECM_USER_IN_GROUP). Query A: the PACS critical flag is unused (1 of 13,963 studies, Nov-Dec). First test (Nov): 2 studies, both NO (35 and 59 min). Waiting: the year's run; yes/no on a Report 37 "Critical results" view (ETL would copy a yes/no per note, text stays in PACS). Older long version: `scripts/sql/critical_results_oracle.sql` |
 | 2A | Report 36 card name with radiologist TAT | Done: "Radiologist TAT & Reporting Analytics" (0187, page title) |
 | 2B | RIS query vs RAYD, reports signed per radiologist | **Explained and built, waiting deploy (migration 0188).** scripts/sql/report36_vs_ris_signed.sql on production: same radiologist credited for ~99.7 % of studies; the gap is RIS procedures vs PACS studies (Apr-Jul CTHD: 2,243 procedures, 1,499 studies; 680 of the 744 procedures without a study share the report of the one that has it: abdomen + pelvis). Report 36's Radiologists tab now shows 'RIS procedures' next to the studies (utils/sign_tat.py). November's 154 'not approved' RIS procedures: a RAYD bug, fixed (waiting deploy). Since 2026-07-30 ETL_JOBS/etl_ris_pps.py read only steps above MAX(pps_key), so a step was copied once, before its report existed, and its report_key / status / end time never came (29 % of November's CTHD steps vs 2.5 % of Apr-Jul). Now every night also re-reads steps started in the last 30 days (update only, never insert: the site route's SJH steps stay moved); the first night after deploy reaches back to 2026-07-01 once (settings ris_pps_catchup_done). The same update goes to SJH's database for the steps the site route moved there. Audit 7 Dec: no other copy has this bug (site PPS read in full nightly; visits copied once but read by no report; events and person references are one-time rows; orders and RIS reports re-read changes). After deploy rerun scripts/sql/report36_vs_ris_signed.sql for November: section A's '(not approved)' should drop to the RIS's own count |
 | 2C | Save filter option on Report 36 | Done: the shared "Saved presets" (as Report 22) under its panel |
@@ -496,7 +496,7 @@ Estimates in working days (build + test). Each task is done when its **Done when
 |---|-------|------|-------|--------|
 | D1 | 1–3: getting started, routine, running the server | 1.5 | S and V done | To do |
 | D2 | 4: troubleshooting (13 entries) | 1.5 | V done | To do |
-| D3 | 5: why numbers differ from PACS | 1 | — | To do |
+| D3 | 5: why numbers differ from PACS | 1 | — | **Written 7 Dec**: `docs/LAUMC_SUPPORT_GUIDE_PART5.md` (entries 30–40 plus 39a procedures vs studies, 39b which date, 39c groups left out on purpose; the check scripts table). To review with the operator |
 | D4 | 6: administration | 1 | V7 for section 50 | To do |
 | D5 | 7 + appendices: boundaries, escalation, command sheet, glossary | 0.5 | D5 decision | To do |
 
@@ -619,6 +619,9 @@ For answering users' questions. Plain words, one example each.
 37. **Times come from the station's clock** (PACS audit trail) — small differences in turnaround.
 38. **Data is one day late** — reports read last night's import, except the live board.
 39. **Modality comes from the device mapping**, not from the study.
+39a. **One RIS exam can be several procedures but one PACS study** — abdomen + pelvis; Report 36's RIS procedures column.
+39b. **Each report counts by its own date** — study, appointment, performed, signature.
+39c. **Some reports leave a group out on purpose** — Report 36 without ER, audit copy since January, Report 37's departments.
 40. **How to check a figure against PACS** — the comparison scripts CHT provides, who may run them.
 
 #### Part 6 — Administration in RAYD
