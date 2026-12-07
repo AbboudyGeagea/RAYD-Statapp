@@ -617,6 +617,27 @@ def test_reports_and_findings(full_study):
     assert findings == [(100, 'Pleural Effusion'), (100, 'Pneumothorax'), (101, 'Pneumothorax')]
 
 
+def test_the_report_radiologist_is_named(full_study):
+    """Migration 0189 (operator, 2026-12-07: "still showing the ID, not the name"): the RIS
+    report's approver comes as a resource key, the live ORU's as an email; both read the RIS
+    staff name. An ID no staff row holds stays as it is (DR1)."""
+    resource(63586, 'Sami', 'Saad', 'RAD')
+    sql("""INSERT INTO std_resources_ris (resource_id_key, first_name, last_name, role_code,
+                                          primary_email_address)
+           VALUES (63590, ' Rana ', 'Khoury', 'RAD', 'rana.khoury@umc.test')""")
+    oru(102, 'ACC102', labels=['Fracture'], phys='63586')
+    oru(103, 'ACC103', phys=' Rana.Khoury@UMC.test ')
+    got = {r['report_id']: r['radiologist'] for r in sql('SELECT * FROM rpt.reports')}
+    assert got == {100: 'DR1', 101: 'DR1', 102: 'Sami Saad', 103: 'Rana Khoury'}
+    assert one('rpt.findings', "report_id = 102")['radiologist'] == 'Sami Saad'
+    assert one('rpt.crn')['radiologist'] is None                    # the CRN names no one yet
+    sql("UPDATE crn_notifications SET signing_radiologist = '63586'")
+    assert one('rpt.crn')['radiologist'] == 'Sami Saad'
+    res = run_defn({'dataset': 'reports', 'criteria': {'radiologist': {'values': ['Sami Saad']}},
+                    'output': {'kind': 'table', 'rows': 'radiologist', 'measures': ['count']}})
+    assert res['rows'] == [['Sami Saad', 1]]
+
+
 def test_storage(app):
     ae('CT_1', 'CT')
     sql("""INSERT INTO summary_storage_daily (study_date, modality, procedure_code, total_gb,

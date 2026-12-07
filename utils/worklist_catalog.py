@@ -307,8 +307,8 @@ FIELDS = [
      'group': True, 'hint': 'Name variants merged by the physician aliases (Modality / Procedures).'},
     {'id': 'radiologist', 'label': 'Radiologist (report)', 'tab': 'report', 'type': 'multi',
      'col': 'radiologist', 'datasets': {R, F, C}, 'options': 'distinct', 'group': True,
-     'hint': 'Reports and findings: the physician ID on the report. CRN: the signing '
-             'radiologist.'},
+     'hint': 'The radiologist who approved the report, by name (the RIS staff list); '
+             'an ID no staff member holds is shown as it is.'},
     {'id': 'referring', 'label': 'Referring physician', 'tab': 'report', 'type': 'text',
      'col': 'referring', 'datasets': {EX, ST}, 'group': True,
      'hint': 'First and last name as PACS has them; "EXTERNAL DOC" is shown as External referrals.'},
@@ -743,7 +743,8 @@ COLUMN_DOCS = {
         'accession':         'Accession number the report is for.',
         'patient_id':        'Patient ID on the report (RIS reports: the RIS MRN), else the PACS '
                              'study\'s.',
-        'radiologist':       'Physician ID on the report.',
+        'radiologist':       'Radiologist who approved the report, by name (RIS staff list), else '
+                             'the ID on the report.',
         'modality':          'Modality of the PACS study (AE map first), else the report\'s.',
         'procedure':         'Procedure name on the report, else the study description, else '
                              'the code.',
@@ -771,7 +772,8 @@ COLUMN_DOCS = {
         'report_id':         'Row number of the report the finding is in.',
         'accession':         'Accession number of the report.',
         'patient_id':        'Patient ID of the report.',
-        'radiologist':       'Physician ID on the report.',
+        'radiologist':       'Radiologist who approved the report, by name (RIS staff list), else '
+                             'the ID on the report.',
         'modality':          'Modality of the report\'s study.',
         'procedure':         'Procedure of the report.',
         'device':            'AE title of the study\'s device.',
