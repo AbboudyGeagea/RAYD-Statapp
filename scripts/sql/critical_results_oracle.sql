@@ -12,6 +12,9 @@
 --   Critical flag    DIDB_STUDIES.CRITICAL_RESULTS_STATUS and CRITICAL_RESULTS_UPDATE_DATE
 --                    (operator 2026-12-01, not the RIS). Query A shows the values it holds: if
 --                    one of them means "not critical", add it to the NOT IN list in crit_flag.
+--                    Hardly used at LAUMC: 1 study of 13,963 (1 Nov - 7 Dec 2026, '3DELIVERED'),
+--                    so the critical notes below are what finds the critical results.
+--                    STUDY_DATE carries a time: the period runs to the end of date_to.
 --   First open       AUDITING.AUDIT_LOG, as RAYD's nightly copy reads it (ETL_JOBS/
 --                    etl_pacs_audit.py): images displayed ("Instances Used / Access") or the
 --                    study locked for reading in the workstation. Who is who comes from the same
@@ -43,7 +46,7 @@ DEFINE date_to   = '2026-12-31'
 SELECT s.CRITICAL_RESULTS_STATUS, COUNT(*) AS studies,
        MIN(s.STUDY_DATE) AS first_study, MAX(s.STUDY_DATE) AS last_study
 FROM medistore.didb_studies s
-WHERE s.STUDY_DATE BETWEEN DATE '&&date_from' AND DATE '&&date_to'
+WHERE s.STUDY_DATE >= DATE '&&date_from' AND s.STUDY_DATE < DATE '&&date_to' + 1
 GROUP BY s.CRITICAL_RESULTS_STATUS
 ORDER BY COUNT(*) DESC;
 
@@ -51,7 +54,7 @@ ORDER BY COUNT(*) DESC;
 WITH crit_flag AS (
     SELECT s.STUDY_DB_UID
     FROM medistore.didb_studies s
-    WHERE s.STUDY_DATE BETWEEN DATE '&&date_from' AND DATE '&&date_to'
+    WHERE s.STUDY_DATE >= DATE '&&date_from' AND s.STUDY_DATE < DATE '&&date_to' + 1
       AND s.CRITICAL_RESULTS_STATUS IS NOT NULL
       AND UPPER(TRIM(s.CRITICAL_RESULTS_STATUS)) NOT IN ('NONE', 'N', 'NO', '0')
 ),
@@ -86,7 +89,7 @@ studies AS (
            CASE WHEN f.STUDY_DB_UID IS NOT NULL THEN 'Y' ELSE 'N' END AS flagged
     FROM medistore.didb_studies s
     LEFT JOIN crit_flag f ON f.STUDY_DB_UID = s.STUDY_DB_UID
-    WHERE s.STUDY_DATE BETWEEN DATE '&&date_from' AND DATE '&&date_to'
+    WHERE s.STUDY_DATE >= DATE '&&date_from' AND s.STUDY_DATE < DATE '&&date_to' + 1
       AND NVL(s.STUDY_MODALITY, 'X') <> '\SR\'
       AND (f.STUDY_DB_UID IS NOT NULL
            OR s.STUDY_DB_UID IN (SELECT STUDY_DB_UID FROM note_sum))
@@ -222,7 +225,7 @@ studies AS (
                 THEN 1 ELSE 0 END AS flagged
     FROM medistore.didb_studies s
     LEFT JOIN notes n ON n.STUDY_DB_UID = s.STUDY_DB_UID
-    WHERE s.STUDY_DATE BETWEEN DATE '&&date_from' AND DATE '&&date_to'
+    WHERE s.STUDY_DATE >= DATE '&&date_from' AND s.STUDY_DATE < DATE '&&date_to' + 1
       AND NVL(s.STUDY_MODALITY, 'X') <> '\SR\'
       AND (n.STUDY_DB_UID IS NOT NULL
            OR (s.CRITICAL_RESULTS_STATUS IS NOT NULL
