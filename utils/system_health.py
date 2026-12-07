@@ -254,6 +254,16 @@ def check_certificate():
     return [_check('certificate', 'HTTPS certificate', 'ok', f'valid until {when} ({days} days)')]
 
 
+def _last_full_hours(folder, now):
+    """Hours since the last complete backup (scripts/backup.sh LAST_FULL: weekly or full), or None
+    when there is none yet (the first Sunday after the deploy)."""
+    try:
+        with open(os.path.join(folder, 'LAST_FULL'), encoding='utf-8') as f:
+            return _hours(dt.datetime.strptime(f.readline().strip(), '%Y-%m-%d %H:%M:%S'), now)
+    except (OSError, ValueError):
+        return None
+
+
 def check_backup(now):
     folder = os.path.join(LOG_ROOT, 'backup')
     try:
@@ -281,6 +291,15 @@ def check_backup(now):
     if 'COPY FAILED' in status:
         return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, but the copy off the server failed',
                        'Is the backup share mounted (RAYD_BACKUP_COPY_TO in .env)? ' + log)]
+    if 'WARNING' in status:
+        return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, ' + status.split('WARNING: ', 1)[-1].strip(),
+                       'Free disk space (sudo bash /opt/rayd/scripts/backup.sh list; old dumps, '
+                       'docker image prune -f), then run one: sudo bash /opt/rayd/scripts/backup.sh full. ' + log)]
+    full_h = _last_full_hours(folder, now)
+    if full_h is not None and full_h >= 8 * 24:
+        return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, but the last complete one is {_ago(full_h)}',
+                       'The Sunday backup is the complete one: read its log, free disk space if it says so, '
+                       'then: sudo bash /opt/rayd/scripts/backup.sh full. ' + log)]
     if 'not set' in status:
         return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, kept on this server only',
                        'Set RAYD_BACKUP_COPY_TO in .env to the hospital\'s backup share, so a lost '

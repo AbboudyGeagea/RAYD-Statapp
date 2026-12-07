@@ -145,6 +145,7 @@ if [ -f "$BACKUP_ROOT/LAST_OK" ]; then
     elif [ "$H" -ge 26 ]; then line WARN "backup" "last good one ${H} h ago — is the cron line there? ls /etc/cron.d/rayd-backup"
     elif echo "$STATUS" | grep -q FAILED; then line WARN "backup" "last good one ${H} h ago, but the latest attempt failed: ${STATUS#* * }"
     elif echo "$STATUS" | grep -q 'COPY FAILED'; then line WARN "backup" "${H} h ago, but the copy off the server failed"
+    elif echo "$STATUS" | grep -q 'WARNING'; then line WARN "backup" "${H} h ago, ${STATUS##*WARNING: }"
     elif echo "$STATUS" | grep -q 'not set'; then line WARN "backup" "${H} h ago, kept on this server only (RAYD_BACKUP_COPY_TO not set)"
     else line OK "backup" "${H} h ago, copied off the server"; fi
 else

@@ -15,7 +15,7 @@ and `rayd_db` (PostgreSQL: one database per hospital).
 | Send CHT what they need | `sudo bash /opt/rayd/scripts/support_bundle.sh` (no patient data) |
 | Update RAYD (when CHT asks) | `cd /opt/rayd && sudo bash update.sh LAUMC` |
 | Undo the last update | `sudo bash /opt/rayd/update.sh --rollback` (add `--with-database` to restore the databases too) |
-| Back up now / list backups | `sudo bash /opt/rayd/scripts/backup.sh` / `... backup.sh list` (nightly at 02:00 by itself) |
+| Back up now / list backups | `sudo bash /opt/rayd/scripts/backup.sh` / `... backup.sh list` (nightly at 02:00 by itself: small, without the per-image PACS rows; complete on Sundays, or `backup.sh full`) |
 | Restore a backup | `sudo bash /opt/rayd/scripts/restore.sh list`, then `restore.sh <backup>` — read its first lines first |
 
 The support guide (how RAYD runs, daily checks, troubleshooting, why figures can differ from the

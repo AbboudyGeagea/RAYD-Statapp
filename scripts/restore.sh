@@ -17,6 +17,11 @@
 # rows again; HL7 messages are not sent again. That is why a backup of the current state is taken
 # first (kind before-restore), so a restore can itself be undone.
 #
+# SMALL BACKUPS (every one but the Sunday "weekly" and a "full", scripts/backup.sh): they hold
+# no rows of etl_didb_raw_images and etl_image_locations, so those two come back EMPTY. No page
+# reads them (the storage figures are in summary_storage_daily, restored) and new studies fill
+# them again each night. To have their rows too, restore the last weekly / full backup instead.
+#
 # How: each database is restored into <db>__restoring next to the live one. Only when that has
 # worked are the two swapped (the live one renamed <db>__replaced_<time>, then dropped at the end).
 # A restore that fails leaves the live database as it was. The app and NLP worker are stopped
@@ -65,6 +70,12 @@ echo "  Restore from : $SRC"
 sed -n 's/^started   /  Backup taken : /p; s/^code      /  Its code     : /p' "$SRC/MANIFEST.txt"
 echo "  Running code : $(rayd_version)"
 echo "  Databases    : $DBS"
+if grep -q '^rows out' "$SRC/MANIFEST.txt"; then
+    echo "  Content      : small backup: $(sed -n 's/^rows out  \([^(]*\).*/\1/p' "$SRC/MANIFEST.txt")come back EMPTY"
+    echo "                 (no page reads them; storage figures are kept; refilled for new studies each night)"
+else
+    echo "  Content      : complete"
+fi
 [ $GLOBALS = 1 ] && echo "  + database roles (globals.sql)"
 [ $CONFIG = 1 ]  && echo "  + .env, certificates, nginx (overwritten)"
 echo "  Everything written to these databases since the backup is LOST (HL7 received since,"
@@ -149,7 +160,7 @@ for db in $DBS; do
     old="${db}__replaced_$STAMP"
     if db_exists "$old"; then
         if [ $SAFETY = 1 ]; then
-            sql "DROP DATABASE \"$old\"" postgres >/dev/null && say "dropped $old (kept in the before-restore backup)"
+            sql "DROP DATABASE \"$old\"" postgres >/dev/null && say "dropped $old (kept in the before-restore backup; a small one holds no image rows)"
         else
             say "KEPT $old (no backup of it was taken); drop it when sure: docker exec $DB_CONTAINER psql -U $PG_USER -d postgres -c 'DROP DATABASE \"$old\"'"
         fi

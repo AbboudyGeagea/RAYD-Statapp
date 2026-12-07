@@ -27,6 +27,12 @@ waiting for the deploy (brings migration 0187 too, plus everything of 3 Dec):
 | 5A | Left panels: AE title → RIS Room Name | Done: the dropdown is "RIS Room", one entry per room (the RIS's room name); a room picked counts all its AE titles; old addresses with an AE title still work. Every report on the shared panel and Report 22 |
 | 5B | White background on the values | Done: chosen values and the open list styled dark (light on the light theme). Look at it after the deploy |
 
+**Backups made small (7 Dec, after the operator's sizes):** nightly / before an update / before a
+restore = everything but the rows of the two per-image PACS copies (74 of 84 GB); Sunday 02:00 =
+complete, 1 kept; small ones 7 days. Expected: a few GB per small backup, ~10–20 GB for the complete
+one (to confirm with `sudo bash /opt/rayd/scripts/backup.sh list` after the first run). A restore
+from a small one gives those two tables empty: reports unchanged, refilled for new studies.
+
 Also fixed: System Status's "import steps failed / stuck" compared with the database clock instead
 of hospital time (would have shifted by 2 h on the UTC server).
 
@@ -445,7 +451,7 @@ Estimates in working days (build + test). Each task is done when its **Done when
 
 | # | Task | Est. | Done when | Status |
 |---|------|------|-----------|--------|
-| S1 | `scripts/backup.sh`: nightly cron, `pg_dump -Fc` of every site database (`etl_db`, `etl_db_sjh`), `.env` and certificates; 14 days kept; each dump read back (`pg_restore -l`); a line in a log the health check reads | 0.5 | a dump of both databases exists and lists; old ones purged; cron line installed by `install.sh` / `update.sh` | **Built 3 Dec**: also `globals.sql` (roles), checksums, MANIFEST; `RAYD_BACKUP_COPY_TO` ready for S3; cron 02:00 installed by `update.sh`. Local drill: 18 s, both databases read back. Waiting for the deploy |
+| S1 | `scripts/backup.sh`: nightly cron, `pg_dump -Fc` of every site database (`etl_db`, `etl_db_sjh`), `.env` and certificates; 14 days kept; each dump read back (`pg_restore -l`); a line in a log the health check reads | 0.5 | a dump of both databases exists and lists; old ones purged; cron line installed by `install.sh` / `update.sh` | **Built 3 Dec**: also `globals.sql` (roles), checksums, MANIFEST; `RAYD_BACKUP_COPY_TO` ready for S3; cron 02:00 installed by `update.sh`. Local drill: 18 s, both databases read back. **7 Dec, small + weekly** (operator: "storage disaster"; production etl_db 84 GB of which `etl_didb_raw_images` 51 GB + `etl_image_locations` 23 GB, disk 244 GB, 100 GB free): every backup leaves out those two tables' rows (no page reads them; the storage summary stays), kept 7 days; Sunday's is complete, 1 kept; free-space check keeps 20 GB free; Sunday falls back to small when the complete one does not fit, and System Status warns (also when the last complete one is over 8 days old). Settings `RAYD_BACKUP_KEEP_DAYS`, `RAYD_BACKUP_FULL_KEEP`, `RAYD_BACKUP_MIN_FREE_GB`, `RAYD_BACKUP_SKIP_ROWS`. Waiting for the deploy |
 | S2 | `scripts/restore.sh`: one database or all, refuses on production without a confirmation word; restore drill on the laptop stack | 0.5 | a backup restored on the local stack and the app opens on it with the same counts | **Built 3 Dec**: restores into `<db>__restoring`, swaps only when it worked, backup of the current state first. Local drill passed (marker row gone, 2,445 / 1,870 studies, app back in 7 s) |
 | S3 | Off-server copy of the nightly backup | 0.25 | the copy is on the destination and its size checked | Waiting S3 decision |
 | S4 | `update.sh`: backup before migrating, records the running commit, `update.sh --rollback` (code back; database restored only if the update applied migrations) | 0.5 | update then rollback run on the local stack, app back on the earlier commit | **Built 3 Dec**: backup only when the update brings migrations; `.last_deploy` + `logs/deploys.log`; `--rollback [--with-database]`. Tested in a sandbox clone (backup fails → nothing updated; update; rollback). Also: `backups/`, `logs/` kept out of the Docker image (`.dockerignore`) |

@@ -91,6 +91,29 @@ def test_backup_check(app, tmp_path, monkeypatch):
     assert system_health.check_backup(now + dt.timedelta(hours=60))[0]['level'] == 'fail'
 
 
+def test_backup_check_small_and_complete(app, tmp_path, monkeypatch):
+    """2026-12-07: nightly backups are small, Sunday's is complete. No complete one yet (the
+    first week) is fine; one over 8 days old, or a Sunday with no room for it, warns."""
+    from utils import system_health
+    monkeypatch.setattr(system_health, 'LOG_ROOT', str(tmp_path))
+    now = dt.datetime(2026, 12, 3, 9, 0)
+    (tmp_path / 'backup').mkdir()
+    (tmp_path / 'backup' / 'LAST_OK').write_text('2026-12-03 02:00:10\nx\n')
+    ok_status = '2026-12-03 02:01:00 OK nightly x; off-server: copied to /mnt/nas'
+    (tmp_path / 'backup' / 'LAST_STATUS').write_text(ok_status)
+    assert system_health.check_backup(now)[0]['level'] == 'ok'                 # no LAST_FULL yet
+    (tmp_path / 'backup' / 'LAST_FULL').write_text('2026-11-30 02:00:00\nx\n')
+    assert system_health.check_backup(now)[0]['level'] == 'ok'
+    (tmp_path / 'backup' / 'LAST_FULL').write_text('2026-11-23 02:00:00\nx\n')
+    b = system_health.check_backup(now)[0]
+    assert b['level'] == 'warn' and 'last complete one' in b['detail'] and 'backup.sh full' in b['fix']
+    (tmp_path / 'backup' / 'LAST_FULL').write_text('2026-11-30 02:00:00\nx\n')
+    (tmp_path / 'backup' / 'LAST_STATUS').write_text(
+        ok_status + '; WARNING: no room for the weekly complete backup (30G free, about 40G needed); small one taken instead')
+    b = system_health.check_backup(now)[0]
+    assert b['level'] == 'warn' and 'no room for the weekly complete backup' in b['detail']
+
+
 def test_migrations_check_names_what_is_missing(app):
     from db import db
     from utils import system_health

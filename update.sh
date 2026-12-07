@@ -22,6 +22,8 @@
 #
 # Backup and rollback (support handover S4, 2026-12-03): when the update brings database
 # migrations, scripts/backup.sh takes a backup of every database first; no backup, no update.
+# It is a small one (2026-12-07): every table but the rows of the two per-image PACS copies
+# (74 of LAUMC's 84 GB), see scripts/backup.sh. Updates without migrations take none.
 # The commit that ran before, the new one and the backup are written to .last_deploy (and
 # logs/deploys.log), which --rollback reads. The code's version goes in VERSION (footer, /health).
 set -euo pipefail
