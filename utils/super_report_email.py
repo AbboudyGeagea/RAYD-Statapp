@@ -10,9 +10,10 @@ it), the same run log. Migration 0080 (ported from LAUMC 2026-11-30).
 A schedule keeps the page's filters and blocks as they were when it was saved, and a period
 worked out on the day it runs: yesterday, the last 7 days, last week (Monday to Sunday), last
 month; each compared with the period just before it (last month with the month before). The
-message: the written analysis (item 42, utils/super_report_analysis.py) and the key figures,
-as HTML with a plain-text twin, and an .xlsx with one sheet per block. A PDF and the logos come
-with item 44.
+message is a short note and ONE PDF (operator, Farah, 8 Dec 2026: "it should be one PDF"; it
+replaced an HTML body and an .xlsx): the key figures, the written analysis (item 42,
+utils/super_report_analysis.py), then a table per block. Built with reportlab's built-in fonts.
+The logos still come with item 44.
 
 The body holds figures, staff and referring physicians' names, never a patient's. Times are naive
 hospital time from Python, as in Report Composer: the database container may run on UTC.
@@ -27,12 +28,12 @@ import re
 from datetime import date, datetime, timedelta
 from html import escape
 
-import xlsxwriter
 from sqlalchemy import text
 
 from db import db
 from utils import super_report_blocks as sr_blocks
 from utils.super_report_analysis import change, count, dur, num
+from utils.super_report_analysis import dmy as day      # also takes the 'YYYY-MM-DD' strings of the data
 from utils.worklist_email import (STALE_RUN, ScheduleError, _whole, clean_recipients, is_ready,
                                   mail_config, next_run, send_mail)
 
@@ -133,7 +134,8 @@ def key_figures(data):
 
 # ── The message ───────────────────────────────────────────────────────────────
 
-GREEN, BLUE, GREY = '#00664F', '#00558B', '#5f6b66'
+GREEN, BLUE, GREY, LINE, TINT = '#00664F', '#00558B', '#5f6b66', '#e3e8e6', '#f2f7f5'
+MAX_TABLE_ROWS = 50     # a longer table (a month of referring physicians) stops there in the PDF
 
 
 def _filters_text(filters):
@@ -142,64 +144,26 @@ def _filters_text(filters):
     return '; '.join(f"{k.replace('_', ' ')}: {', '.join(v) if isinstance(v, list) else v}" for k, v in filters.items())
 
 
-def render(data):
-    """(html, plain text) of the message."""
+def _periods(data):
+    """(period, compared with) as the reader sees them."""
+    def span(a, b):
+        return f"{dmy(a)} – {dmy(b)}" if a != b else dmy(a)
+    return span(data['start'], data['end']), span(data['cmp_start'], data['cmp_end'])
+
+
+def message(data):
+    """The body: a short note. The report itself is the one PDF attached (operator, 8 Dec 2026)."""
     b = data['brand']
-    period = f"{dmy(data['start'])} – {dmy(data['end'])}" if data['start'] != data['end'] else dmy(data['start'])
-    compared = (f"{dmy(data['cmp_start'])} – {dmy(data['cmp_end'])}" if data['cmp_start'] != data['cmp_end']
-                else dmy(data['cmp_start']))
-    figures = key_figures(data)
-    text_lines = [f"{data['name']}", f"{b['alt']}, radiology", f"Period: {period}, compared with {compared}",
-                  f"Filters: {_filters_text(data['filters'])}", '']
-    rows = ''.join(
-        f'<tr><td style="padding:4px 10px;border-bottom:1px solid #e3e8e6">{escape(l)}</td>'
-        f'<td style="padding:4px 10px;border-bottom:1px solid #e3e8e6;text-align:right;font-weight:700;color:{BLUE}">{escape(n)}</td>'
-        f'<td style="padding:4px 10px;border-bottom:1px solid #e3e8e6;text-align:right;color:{GREY}">{escape(p)}</td>'
-        f'<td style="padding:4px 10px;border-bottom:1px solid #e3e8e6;text-align:right">{escape(ch)}</td></tr>'
-        for l, n, p, ch in figures)
-    text_lines += ['Key figures (now / before / change)'] + [f"- {l}: {n} / {p}" + (f" ({ch})" if ch else '')
-                                                            for l, n, p, ch in figures] + ['']
-    parts = []
-    for sec in data['narrative']:
-        title, bullets = sec['title'], sec.get('bullets') or []
-        if not bullets:
-            continue
-        text_lines += [title.upper()] + [f"- {x}" for x in bullets] + ['']
-        if title == 'In three lines':
-            items = ''.join(f'<li style="margin:3px 0">{escape(x)}</li>' for x in bullets)
-            parts.insert(0, f'<div style="background:#f2f7f5;border-left:4px solid {GREEN};padding:10px 14px;margin:14px 0">'
-                            f'<ul style="margin:0;padding-left:18px">{items}</ul></div>')
-            continue
-        tag = 'ol' if title == 'To act on this week' else 'ul'
-        items = ''.join(f'<li style="margin:3px 0;line-height:1.45">{escape(x)}</li>' for x in bullets)
-        parts.append(f'<h3 style="font-size:13px;color:{GREEN};text-transform:uppercase;letter-spacing:.06em;'
-                     f'border-bottom:1px solid #d5dfdb;padding-bottom:3px;margin:18px 0 6px">{escape(title)}</h3>'
-                     f'<{tag} style="margin:0;padding-left:20px">{items}</{tag}>')
-    footer = (f"{b['hospital_line']} · <b><u>Internal Use only</u></b><br>"
-              "Sent automatically by RAYD (Reliable Analytics For Your Department). The attachment holds staff "
-              "names: do not forward it outside the hospital.")
-    text_lines += [b['hospital_line'], 'Internal Use only', 'Sent automatically by RAYD. The attachment holds '
-                   'staff names: do not forward it outside the hospital.']
-    html = f"""<!doctype html><html><body style="margin:0;background:#ffffff">
-<div style="max-width:720px;margin:0 auto;padding:18px 20px;font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2a26">
-<p style="margin:0;color:{GREY};font-size:12px;text-transform:uppercase;letter-spacing:.1em;font-weight:700">{escape(b['alt'])} · Radiology</p>
-<h1 style="margin:4px 0 2px;font-size:22px;color:{BLUE}">{escape(data['name'])}</h1>
-<p style="margin:0 0 2px;color:{GREY}">Period <b style="color:#1f2a26">{escape(period)}</b>, compared with {escape(compared)}</p>
-<p style="margin:0;color:{GREY};font-size:12px">Filters: {escape(_filters_text(data['filters']))}</p>
-{parts[0] if parts and parts[0].startswith('<div') else ''}
-<table style="border-collapse:collapse;width:100%;font-size:13px;margin:8px 0">
-<tr><th style="text-align:left;padding:4px 10px;color:{GREY};font-size:11px;text-transform:uppercase;border-bottom:2px solid {GREEN}">Key figures</th>
-<th style="text-align:right;padding:4px 10px;color:{GREY};font-size:11px;border-bottom:2px solid {GREEN}">Now</th>
-<th style="text-align:right;padding:4px 10px;color:{GREY};font-size:11px;border-bottom:2px solid {GREEN}">Before</th>
-<th style="text-align:right;padding:4px 10px;color:{GREY};font-size:11px;border-bottom:2px solid {GREEN}">Change</th></tr>
-{rows}</table>
-{''.join(p for p in parts if not p.startswith('<div'))}
-<p style="margin:22px 0 0;padding-top:8px;border-top:1px solid #d5dfdb;color:{GREY};font-size:11px;line-height:1.5">{footer}</p>
-</div></body></html>"""
-    return html, '\n'.join(text_lines)
+    period, compared = _periods(data)
+    return '\n'.join([
+        f"{data['name']} · {b['alt']}", '',
+        f"The Super Report for {period}, compared with {compared}, is attached as a PDF.", '',
+        f"{b['hospital_line']} · Internal Use only",
+        'Sent automatically by RAYD (Reliable Analytics For Your Department). The attachment holds staff '
+        'names: do not forward it outside the hospital.'])
 
 
-# ── The attachment ────────────────────────────────────────────────────────────
+# ── The tables ────────────────────────────────────────────────────────────────
 
 def _pairs(cur_rows, prev_rows, key, val='cnt'):
     cur = {r.get(key): num(r.get(val)) or 0 for r in cur_rows or [] if r.get(key) is not None}
@@ -215,53 +179,158 @@ def _totals(rows, key):
     return [{key: k, 'cnt': v} for k, v in out.items()]
 
 
-def workbook(data):
-    """The .xlsx: the analysis, the key figures, then one sheet per block that has a table."""
+def _gb(v):
+    n = num(v)
+    return f"{n:,.1f}" if n is not None else '—'
+
+
+def _compared(pairs, fmt=count):
+    return [(str(k), fmt(n), fmt(b), change(n, b)) for k, n, b in pairs]
+
+
+def tables(data):
+    """One table per block that has one: (title, headers, rows of text)."""
     c, p, blocks = data['cur'], data['prev'], data['blocks']
-    buf = io.BytesIO()
-    book = xlsxwriter.Workbook(buf, {'in_memory': True, 'strings_to_formulas': False,
-                                     'strings_to_urls': False, 'strings_to_numbers': False})
-    bold = book.add_format({'bold': True})
-    head = book.add_format({'bold': True, 'bottom': 1, 'font_color': GREEN})
-
-    def sheet(name, headers, rows, note=None):
-        ws = book.add_worksheet(name[:31])
-        r = 0
-        if note:
-            ws.write(0, 0, note, bold)
-            r = 2
-        ws.write_row(r, 0, headers, head)
-        for i, row in enumerate(rows, start=r + 1):
-            ws.write_row(i, 0, list(row))
-        ws.set_column(0, 0, 38)
-        ws.set_column(1, max(len(headers) - 1, 1), 14)
-
-    period = f"{dmy(data['start'])} to {dmy(data['end'])}, compared with {dmy(data['cmp_start'])} to {dmy(data['cmp_end'])}"
-    sheet('Summary', ['Part', 'Text'],
-          [(s['title'], b) for s in data['narrative'] for b in s.get('bullets') or []],
-          note=f"{data['name']}: {data['brand']['alt']}, {period}")
-    sheet('Key figures', ['Figure', 'Now', 'Before', 'Change'], key_figures(data))
+    out = []
     if 'volume' in blocks:
-        sheet('Volume by modality', ['Modality', 'Now', 'Before'],
-              _pairs(c.get('modality_series'), p.get('modality_series'), 'modality'))
-        sheet('Studies per day', ['Date', 'Studies'], [(r.get('date'), num(r.get('cnt'))) for r in c.get('daily_series') or []])
+        out.append(('Volume by modality', ['Modality', 'Now', 'Before', 'Change'],
+                    _compared(_pairs(c.get('modality_series'), p.get('modality_series'), 'modality'))))
+        out.append(('Studies per day', ['Date', 'Studies'],
+                    [(day(r.get('date')), count(r.get('cnt'))) for r in c.get('daily_series') or []]))
     if 'referrers' in blocks:
-        sheet('Referring physicians', ['Physician', 'Now', 'Before'],
-              _pairs(c.get('physicians'), p.get('physicians'), 'physician'))
+        out.append(('Referring physicians', ['Physician', 'Now', 'Before', 'Change'],
+                    _compared(_pairs(c.get('physicians'), p.get('physicians'), 'physician'))))
     if 'tat' in blocks:
         pt = {r.get('modality'): r for r in (p.get('tat') or {}).get('by_modality') or []}
-        sheet('Turnaround', ['Modality', 'Median (min) now', 'Studies', 'Median (min) before'],
-              [(r.get('modality'), num(r.get('median_tat_min')), num(r.get('cnt')),
-                num((pt.get(r.get('modality')) or {}).get('median_tat_min')))
-               for r in (c.get('tat') or {}).get('by_modality') or []])
+        out.append(('Turnaround by modality', ['Modality', 'Median now', 'Studies', 'Median before'],
+                    [(str(r.get('modality')), dur(r.get('median_tat_min')), count(r.get('cnt')),
+                      dur((pt.get(r.get('modality')) or {}).get('median_tat_min')))
+                     for r in (c.get('tat') or {}).get('by_modality') or []]))
     if 'radiologists' in blocks:
         cm, pm = (c.get('rad_matrix') or {}).get('by_modality'), (p.get('rad_matrix') or {}).get('by_modality')
-        sheet('Radiologists', ['Radiologist', 'Final reports now', 'Final reports before'],
-              _pairs(_totals(cm, 'radiologist'), _totals(pm, 'radiologist'), 'radiologist'))
+        out.append(('Radiologists: final reports', ['Radiologist', 'Now', 'Before', 'Change'],
+                    _compared(_pairs(_totals(cm, 'radiologist'), _totals(pm, 'radiologist'), 'radiologist'))))
     if 'storage' in blocks:
-        sheet('Storage', ['Modality', 'GB now', 'GB before'],
-              _pairs((c.get('storage') or {}).get('by_modality'), (p.get('storage') or {}).get('by_modality'), 'modality', 'gb'))
-    book.close()
+        out.append(('Storage by modality (GB)', ['Modality', 'Now', 'Before', 'Change'],
+                    _compared(_pairs((c.get('storage') or {}).get('by_modality'),
+                                     (p.get('storage') or {}).get('by_modality'), 'modality', 'gb'), _gb)))
+    return [t for t in out if t[2]]
+
+
+# ── The PDF ───────────────────────────────────────────────────────────────────
+
+_PDF_CHARS = str.maketrans({' ': ' ', ' ': ' ', '−': '-', '→': '->', '←': '<-',
+                            '≥': '>=', '≤': '<=', '≈': '~'})
+
+
+def _t(value):
+    """Text for a PDF paragraph: escaped, and inside the built-in fonts' character set (Windows-1252,
+    which has the accents of French names, – — · • €); anything else becomes '?'."""
+    s = str(value if value is not None else '').translate(_PDF_CHARS)
+    return escape(s.encode('cp1252', 'replace').decode('cp1252'))
+
+
+def pdf(data):
+    """The report as one PDF (A4): header, key figures, the written analysis, then the tables."""
+    # Imported here: a container built before reportlab was added still serves the page; only the send fails.
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (HRFlowable, KeepTogether, ListFlowable, ListItem, Paragraph,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
+
+    b = data['brand']
+    period, compared = _periods(data)
+    green, blue, grey, line, tint = (colors.HexColor(x) for x in (GREEN, BLUE, GREY, LINE, TINT))
+    base = ParagraphStyle('base', fontName='Helvetica', fontSize=9.5, leading=13, textColor=colors.HexColor('#1f2a26'))
+    small = ParagraphStyle('small', parent=base, fontSize=8, leading=10.5, textColor=grey)
+    kicker = ParagraphStyle('kicker', parent=small, fontName='Helvetica-Bold')
+    title = ParagraphStyle('title', parent=base, fontName='Helvetica-Bold', fontSize=18, leading=22, textColor=blue,
+                           spaceBefore=2, spaceAfter=3)
+    h3 = ParagraphStyle('h3', parent=base, fontName='Helvetica-Bold', fontSize=9.5, textColor=green,
+                        spaceBefore=12, spaceAfter=1)
+    cell = ParagraphStyle('cell', parent=base, fontSize=8.5, leading=11)
+    head = ParagraphStyle('head', parent=cell, fontName='Helvetica-Bold', fontSize=7.5, textColor=grey)
+    head_r = ParagraphStyle('head_r', parent=head, alignment=TA_RIGHT)
+    width = A4[0] - 30 * mm
+
+    def heading(text_):
+        return [Paragraph(_t(text_.upper()), h3), HRFlowable(width='100%', thickness=0.6, color=line, spaceAfter=4)]
+
+    def bullets(items, numbered=False):
+        return ListFlowable([ListItem(Paragraph(_t(x), base)) for x in items],
+                            bulletType='1' if numbered else 'bullet', start=1 if numbered else '•',
+                            bulletFormat='%s.' if numbered else None, leftIndent=14,
+                            bulletFontSize=9 if numbered else 8)
+
+    def grid(headers, rows, widths, strong_col=None):
+        body = [[Paragraph(_t(h), head if i == 0 else head_r) for i, h in enumerate(headers)]]
+        body += [[Paragraph(_t(r[0]), cell)] + [_t(x) for x in r[1:]] for r in rows]
+        t = Table(body, colWidths=widths, repeatRows=1, hAlign='LEFT')
+        style = [('FONT', (1, 1), (-1, -1), 'Helvetica', 8.5), ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
+                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('LINEBELOW', (0, 0), (-1, 0), 1.2, green),
+                 ('LINEBELOW', (0, 1), (-1, -1), 0.4, line),
+                 ('TOPPADDING', (0, 0), (-1, -1), 3), ('BOTTOMPADDING', (0, 0), (-1, -1), 3)]
+        if strong_col is not None:
+            style += [('FONT', (strong_col, 1), (strong_col, -1), 'Helvetica-Bold', 8.5),
+                      ('TEXTCOLOR', (strong_col, 1), (strong_col, -1), blue),
+                      ('TEXTCOLOR', (strong_col + 1, 1), (strong_col + 1, -1), grey)]
+        t.setStyle(TableStyle(style))
+        return t
+
+    story = [Paragraph(_t(f"{b['alt']} · RADIOLOGY"), kicker),
+             Paragraph(_t(data['name']), title),
+             Paragraph(f"Period <b>{_t(period)}</b>, compared with {_t(compared)}", base),
+             Paragraph(_t(f"Filters: {_filters_text(data['filters'])}"), small), Spacer(1, 8)]
+
+    sections = [s for s in data['narrative'] if s.get('bullets')]
+    summary = next((s for s in sections if s['title'] == 'In three lines'), None)
+    if summary:
+        box = Table([[bullets(summary['bullets'])]], colWidths=[width])
+        box.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), tint), ('LINEBEFORE', (0, 0), (0, -1), 3, green),
+                                 ('LEFTPADDING', (0, 0), (-1, -1), 8), ('TOPPADDING', (0, 0), (-1, -1), 6),
+                                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6)]))
+        story += [box, Spacer(1, 8)]
+
+    story.append(grid(['Key figures', 'Now', 'Before', 'Change'], key_figures(data),
+                      [width * .40, width * .18, width * .18, width * .24], strong_col=1))
+
+    for sec in sections:
+        if sec is summary:
+            continue
+        # KeepTogether moves a section that does not fit to the next page, and splits one taller than a page.
+        story.append(KeepTogether(heading(sec['title']) + [bullets(sec['bullets'], sec['title'] == 'To act on this week')]))
+
+    detail = tables(data)
+    if detail:
+        story += [Spacer(1, 6), Paragraph(_t('DETAILS'), ParagraphStyle('h2', parent=h3, fontSize=11, spaceBefore=14))]
+    for name, headers, rows in detail:
+        shown = rows[:MAX_TABLE_ROWS]
+        widths = ([width * .30, width * .20] if len(headers) == 2       # studies per day: half the page
+                  else [width * .45] + [width * .55 / (len(headers) - 1)] * (len(headers) - 1))
+        flow = heading(name) + [grid(headers, shown, widths)]
+        if len(rows) > len(shown):
+            flow.append(Paragraph(_t(f"{len(rows) - len(shown)} more not shown."), small))
+        story.append(KeepTogether(flow))
+
+    footer_text = f"{b['hospital_line']} · Internal Use only · staff names: do not forward outside the hospital"
+
+    def on_page(canvas, doc):
+        canvas.saveState()
+        canvas.setFont('Helvetica', 7.5)
+        canvas.setFillColor(grey)
+        canvas.setStrokeColor(line)
+        canvas.line(15 * mm, 12 * mm, A4[0] - 15 * mm, 12 * mm)
+        canvas.drawString(15 * mm, 8 * mm, footer_text.translate(_PDF_CHARS).encode('cp1252', 'replace').decode('cp1252'))
+        canvas.drawRightString(A4[0] - 15 * mm, 8 * mm, f"RAYD · page {doc.page}")
+        canvas.restoreState()
+
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm,
+                      bottomMargin=18 * mm, title=f"{data['name']} · {period}", author='RAYD',
+                      subject=f"{b['alt']}, Radiology").build(story, onFirstPage=on_page, onLaterPages=on_page)
     return buf.getvalue()
 
 
@@ -283,10 +352,9 @@ def send_schedule(s, started_by=None, today=None):
         to = clean_recipients(s['recipients'], cfg)        # the allowed domains may have changed
         data = build(s, today)
         db.session.commit()                                # no transaction held across the relay
-        html, plain = render(data)
         when = dmy(start) if start == end else f"{dmy(start)} to {dmy(end)}"
-        refused = send_mail(cfg, to, f"{s['name']} · {data['brand']['alt']} · {when}", plain,
-                            [(f"super_report_{start:%Y%m%d}_{end:%Y%m%d}.xlsx", workbook(data))], html=html)
+        refused = send_mail(cfg, to, f"{s['name']} · {data['brand']['alt']} · {when}", message(data),
+                            [(f"super_report_{start:%Y%m%d}_{end:%Y%m%d}.pdf", pdf(data))])
         if refused:
             error = 'Refused by the relay: ' + ', '.join(sorted(refused))
         status = 'partial' if refused else 'sent'
