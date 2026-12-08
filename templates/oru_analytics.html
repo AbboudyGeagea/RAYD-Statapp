@@ -317,8 +317,7 @@
           <!-- Right column -->
           <div style="display:flex;flex-direction:column;gap:16px;">
             <div class="card">
-              <div class="section-label"><i class="bi bi-person-badge-fill" style="color:#a78bfa;" aria-hidden="true"></i>Reporting Physician Activity
-                <span style="font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0;">(ID only)</span>
+              <div class="section-label"><i class="bi bi-person-badge-fill" style="color:#a78bfa;" aria-hidden="true"></i>Reporting Radiologist Activity
                 <i class="bi bi-info-circle chart-info-icon" data-explain="oru-physicians" role="button" tabindex="0" aria-label="About this card" title="About this card"></i>
               </div>
               <div id="phys-list"></div>
@@ -779,7 +778,7 @@ function renderGapTable(containerId, rows, sectionLabel) {
     <table class="gap-table">
       <thead><tr>
         <th scope="col">#</th>
-        <th scope="col">Radiologist ID</th>
+        <th scope="col">Radiologist</th>
         <th scope="col">Reports Missing ${sectionLabel}</th>
         <th scope="col">% of Their Reports</th>
       </tr></thead>
@@ -810,7 +809,7 @@ function toggleGapList(wrapperId, btn) {
 
 function _csvFromRows(rows, sectionLabel) {
   if (!rows || !rows.length) return '';
-  const header = `Radiologist ID,Missing ${sectionLabel} Count\n`;
+  const header = `Radiologist,Missing ${sectionLabel} Count\n`;
   const body   = rows.map(r => `"${r.physician}",${r.count}`).join('\n');
   return header + body;
 }
@@ -1003,7 +1002,8 @@ function buildCriticalSpotlight(log) {
         <span class="spotlight-sep">·</span>
         <span>${esc(r.patient_id)}</span>
         <span class="spotlight-sep">·</span>
-        <span>${esc(r.modality || '—')}</span>
+        <span title="${r.modality_inferred ? 'Inferred from the procedure — no order or PACS study to confirm it against.' : ''}"
+          >${esc(r.modality || '—')}${r.modality_inferred ? '<span style="opacity:.7;" aria-label="inferred">~</span>' : ''}</span>
       </div>
       <div class="spotlight-kw">${(r.keywords||[]).map(k => `<span class="keyword-badge">${esc(k)}</span>`).join('')}</div>
     </div>`).join('');
@@ -1028,7 +1028,9 @@ function _criticalRowHtml(r) {
     <td style="color:#a78bfa;font-size:11px;font-weight:700;">${esc(r.physician_id || '—')}</td>
     <td style="font-family:monospace;font-size:11px;color:var(--primary);">${esc(r.patient_id || '—')}</td>
     <td><span class="proc-tag">${esc(r.procedure || r.procedure_code || '—')}</span></td>
-    <td><span style="font-size:10.5px;font-weight:700;color:var(--text-dim);">${esc(r.modality || '—')}</span></td>
+    <td><span style="font-size:10.5px;font-weight:700;color:${r.modality_inferred ? 'var(--muted)' : 'var(--text-dim)'};"
+              title="${r.modality_inferred ? 'Inferred from the procedure — this report has no order or PACS study to confirm it against.' : ''}"
+        >${esc(r.modality || '—')}${r.modality_inferred ? '<span style="opacity:.7;font-weight:900;" aria-label="inferred">~</span>' : ''}</span></td>
     <td>${(r.keywords||[]).map(k => `<span class="keyword-badge">${esc(k)}</span>`).join('') || '<em style="color:var(--muted)">—</em>'}</td>
     <td>${mono(r.accession_number)}</td>
     <td>${hasText ? `<button type="button" class="export-btn" style="padding:3px 8px;" onclick="toggleCritDetail('${detailId}')" aria-expanded="false" aria-controls="${detailId}" aria-label="Toggle report text"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>` : ''}</td>

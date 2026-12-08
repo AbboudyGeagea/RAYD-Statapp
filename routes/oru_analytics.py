@@ -11,39 +11,128 @@ from db import db
 oru_bp = Blueprint('oru', __name__, url_prefix='/oru')
 
 
-def _modality_sql(alias='r'):
-    """(expression, joins) for a report's modality.
+# Values a sender puts in a modality field when it has none. Stored as is they
+# showed up as their own "UKN"/"UNK" slices; treated as missing, the next source
+# gets a chance.
+_MODALITY_PLACEHOLDERS = ('', 'UNK', 'UKN', 'UNKNOWN', 'NONE', 'NULL', 'N/A', 'NA', '-', '?')
 
-    ORU messages often carry no modality and HL7 orders only exist from the day
-    the feed started, so falling back to the order alone left many reports as
-    UNK. Order of trust: the ORU itself, the HL7 order, the PACS study with the
-    same accession (its AE map row first), then the
-    procedure code's configured modality.
+
+def _real_modality(col):
+    """SQL: the upper-cased modality in `col`, NULL when empty or a placeholder."""
+    placeholders = ', '.join(f"'{p}'" for p in _MODALITY_PLACEHOLDERS)
+    return (f"(CASE WHEN UPPER(TRIM({col})) IN ({placeholders}) THEN NULL"
+            f" ELSE UPPER(TRIM({col})) END)")
+
+
+# Modality named by a procedure code or description. Farah codes start with the
+# exam type (IRM011 = IRM RACHIS CERVICALE, same list as hl7_listener's
+# _PROC_PREFIX_MODALITY); descriptions are French, sometimes English (LAUMC list).
+_PROC_CODE_PREFIX_MODALITY = (
+    ('IRM', 'MR'), ('TDM', 'CT'), ('SCAN', 'CT'), ('ECHO', 'US'), ('ECO', 'US'),
+    ('MAMMO', 'MG'), ('MAM', 'MG'), ('DMO', 'BMD'), ('OSTEO', 'BMD'),
+    ('RX', 'CR'), ('RAD', 'CR'),
+)
+# (modality, word prefixes, whole words) for the description. First match wins,
+# so PET-SCAN is PT and ANGIO-IRM is MR. Accents are spelled out ([EÉé]) and
+# word edges are ASCII classes: \m, \w and UPPER('é') depend on the DB locale.
+_PROC_TEXT_MODALITY = (
+    ('PT',  (), ('TEP', 'PET')),
+    ('NM',  ('SCINTI',), ('SPECT',)),
+    ('MR',  (), ('IRM', 'MRI', 'MRA')),
+    ('CT',  ('SCAN', 'UROSCAN', 'ANGIOSCAN', 'COROSCAN', 'DENTASCAN', 'TOMODENSITO'),
+            ('TDM', 'CT', 'CTA')),
+    ('MG',  ('MAMMO', 'TOMOSYNTH'), ('MAM',)),
+    ('BMD', ('OST[EÉé]ODENSITO', 'DENSITOM'), ('DMO', 'DXA')),
+    ('XA',  ('ANGIOGRAPH', 'ART[EÉé]RIOGRAPH'), ()),
+    ('RF',  ('FLUORO', 'HYST[EÉé]ROSALPINGO', 'UR[EÉé]TROCYSTO'), ('TRANSIT',)),
+    ('US',  ('[EÉé]CHO', 'DOPPLER', 'ULTRASON', 'ULTRASOUND'), ('ECO',)),
+    ('CR',  ('RADIO', 'CLICH', 'T[EÉé]L[EÉé]THORAX'), ('RX', 'XR', 'X-RAY', 'XRAY', 'ASP')),
+)
+
+
+def _proc_text_regex(prefixes, words):
+    """Case-insensitive regex (Postgres ~* and Python re) for one modality's tokens."""
+    parts = []
+    if prefixes:
+        parts.append('(^|[^A-Z0-9])(' + '|'.join(prefixes) + ')')
+    if words:
+        parts.append('(^|[^A-Z0-9])(' + '|'.join(words) + ')([^A-Z0-9]|$)')
+    return '|'.join(parts)
+
+
+def _inferred_modality_sql(alias):
+    """SQL: modality guessed from the procedure code prefix, then its description."""
+    whens = [f"WHEN UPPER(TRIM({alias}.procedure_code)) LIKE '{p}%' THEN '{m}'"
+             for p, m in _PROC_CODE_PREFIX_MODALITY]
+    whens += [f"WHEN {alias}.procedure_name ~* '{_proc_text_regex(p, w)}' THEN '{m}'"
+              for m, p, w in _PROC_TEXT_MODALITY]
+    return "(CASE " + " ".join(whens) + " END)"
+
+
+def _modality_parts(alias='r'):
+    """(confirmed, inferred, joins) SQL for a report's modality.
+
+    confirmed: from a record that names it. Order of trust: the ORU itself, the
+    HL7 order with the same accession, the PACS study with that accession (its AE
+    map row first), the procedure code's configured modality, then (Farah: the ORU
+    has no accession and only half the reports match an order) the PACS study of
+    the same patient in the 7 days up to the report, when that patient had only
+    one modality in those days.
+    inferred: guessed from the procedure code/description; shown with "~".
+    Placeholders (UKN, UNK...) count as missing at every step.
     """
     joins = f"""
         LEFT JOIN LATERAL (
-            SELECT modality FROM hl7_orders
+            SELECT {_real_modality('modality')} AS modality FROM hl7_orders
             WHERE accession_number = {alias}.accession_number
-              AND modality IS NOT NULL AND TRIM(modality) != ''
+              AND {_real_modality('modality')} IS NOT NULL
+            ORDER BY id DESC
             LIMIT 1
         ) ho ON true
         LEFT JOIN LATERAL (
-            SELECT COALESCE(am.modality, ps.study_modality) AS modality
+            SELECT COALESCE({_real_modality('am.modality')},
+                            {_real_modality('ps.study_modality')}) AS modality
             FROM etl_didb_studies ps
             LEFT JOIN aetitle_modality_map am ON am.aetitle = ps.original_storing_ae
             WHERE ps.accession_number = {alias}.accession_number
-              AND COALESCE(am.modality, ps.study_modality, '') NOT IN ('', 'SR')
+              AND COALESCE({_real_modality('am.modality')},
+                           {_real_modality('ps.study_modality')}, 'SR') <> 'SR'
             LIMIT 1
         ) pacs ON true
         LEFT JOIN LATERAL (
-            SELECT modality FROM procedure_duration_map
+            SELECT {_real_modality('modality')} AS modality FROM procedure_duration_map
             WHERE UPPER(TRIM(procedure_code)) = UPPER(TRIM({alias}.procedure_code))
-              AND modality IS NOT NULL AND TRIM(modality) != ''
+              AND {_real_modality('modality')} IS NOT NULL
             LIMIT 1
-        ) pm ON true"""
-    expr = (f"UPPER(COALESCE(NULLIF(TRIM({alias}.modality), ''), NULLIF(TRIM(ho.modality), ''),"
-            f" NULLIF(TRIM(pacs.modality), ''), NULLIF(TRIM(pm.modality), ''), 'UNK'))")
-    return expr, joins
+        ) pm ON true
+        LEFT JOIN LATERAL (
+            SELECT MIN(x.modality) AS modality
+            FROM (
+                SELECT COALESCE({_real_modality('am2.modality')},
+                                {_real_modality('ps2.study_modality')}) AS modality
+                FROM etl_patient_view pv
+                JOIN etl_didb_studies ps2 ON ps2.patient_db_uid = pv.patient_db_uid
+                LEFT JOIN aetitle_modality_map am2 ON am2.aetitle = ps2.original_storing_ae
+                WHERE {_real_modality(f'{alias}.modality')} IS NULL   -- only when nothing
+                  AND ho.modality IS NULL AND pacs.modality IS NULL  -- above found one
+                  AND pm.modality IS NULL
+                  AND pv.id = {alias}.patient_id
+                  AND ps2.study_date BETWEEN
+                        CAST(COALESCE({alias}.result_datetime, {alias}.received_at) AS DATE) - 7
+                    AND CAST(COALESCE({alias}.result_datetime, {alias}.received_at) AS DATE)
+            ) x
+            WHERE x.modality IS NOT NULL AND x.modality <> 'SR'
+            HAVING COUNT(DISTINCT x.modality) = 1
+        ) pp ON true"""
+    confirmed = (f"COALESCE({_real_modality(f'{alias}.modality')}, ho.modality,"
+                 f" pacs.modality, pm.modality, pp.modality)")
+    return confirmed, _inferred_modality_sql(alias), joins
+
+
+def _modality_sql(alias='r'):
+    """(expression, joins) for a report's modality: confirmed, else inferred, else UNK."""
+    confirmed, inferred, joins = _modality_parts(alias)
+    return f"COALESCE({confirmed}, {inferred}, 'UNK')", joins
 
 # ── Stop-word list ─────────────────────────────────────────────────────────────
 STOP = {
@@ -621,10 +710,11 @@ def oru_data():
 
     detail_rows = []
     if ids:
-        mod_expr, mod_joins = _modality_sql('r')
+        mod_confirmed, mod_inferred, mod_joins = _modality_parts('r')
         detail_rows = db.session.execute(text(f"""
             SELECT r.id AS report_id, r.procedure_code, r.procedure_name,
-                   {mod_expr} AS modality,
+                   COALESCE({mod_confirmed}, {mod_inferred}) AS modality,
+                   ({mod_confirmed} IS NULL AND {mod_inferred} IS NOT NULL) AS modality_inferred,
                    r.physician_id,
                    r.patient_id, r.accession_number,
                    r.report_text, r.impression_text, r.result_datetime, r.received_at,
@@ -711,6 +801,8 @@ def oru_data():
                 'procedure_code':   (r.procedure_code or '—').upper().strip(),
                 'procedure':        (r.procedure_name or r.procedure_code or '—').strip(),
                 'modality':         (r.modality or '—').upper(),
+                # Guessed from the procedure, not read from a record: shown with "~".
+                'modality_inferred': bool(r.modality_inferred),
                 'keywords':         hits[:5],
                 'patient_id':       r.patient_id or '—',
                 'accession_number': r.accession_number or '—',

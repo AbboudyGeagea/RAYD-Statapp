@@ -479,7 +479,7 @@ const ChartExplanations = {
     'oru-modality': {
       title: 'Reports by Modality',
       purpose: 'Number of reports per modality in the period.',
-      valueMeaning: 'Modality comes from the report message; if missing, from the HL7 order, then the PACS study with the same accession, then the procedure mapping.',
+      valueMeaning: 'Modality comes from the report message; if missing, from the HL7 order, then the PACS study with the same accession, then the procedure mapping, then the patient\'s PACS study in the 7 days before the report (only when that patient had a single modality). Last, it is guessed from the procedure code or text (IRM, TDM, ECHO, RX…); the critical log marks these guesses with "~". Placeholders such as UKN count as missing. UNK = nothing found.',
       interpretation: 'Should follow study volume. A modality with many studies but few reports means reports are not reaching RAYD over HL7.'
     },
     'oru-procs': {
@@ -489,9 +489,9 @@ const ChartExplanations = {
       interpretation: 'Shows where the reading workload is concentrated.'
     },
     'oru-physicians': {
-      title: 'Reporting Physician Activity',
-      purpose: 'The 10 reporting physicians with the most reports in the period.',
-      valueMeaning: 'Physicians are shown by the ID sent in the HL7 message, not by name.',
+      title: 'Reporting Radiologist Activity',
+      purpose: 'The 10 radiologists with the most reports in the period.',
+      valueMeaning: 'Radiologists are shown as named in the HL7 report (OBR-32).',
       interpretation: 'Use it to see the reading workload by radiologist. Report 36 shows the same workload by name, from PACS.'
     },
     'oru-gaps': {

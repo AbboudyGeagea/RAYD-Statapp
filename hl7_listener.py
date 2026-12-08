@@ -274,6 +274,11 @@ SCN_CLOSE_SQL = f"""
     UPDATE hl7_orders
        SET images_at          = :scn_at,
            performed_ae       = :performed_ae,
+           -- an order with no modality (AE not mapped yet, no known code prefix)
+           -- takes the one of the device the images came from
+           modality           = COALESCE(modality,
+                                         (SELECT m.modality FROM aetitle_modality_map m
+                                           WHERE UPPER(m.aetitle) = UPPER(:performed_ae) LIMIT 1)),
            study_instance_uid = :suid,
            order_status       = 'CM',
            done_at            = COALESCE(done_at, :scn_at),
@@ -389,6 +394,12 @@ _PROC_PREFIX_MODALITY = (
     ('MAMMO', 'MG'), ('MAM', 'MG'), ('DMO', 'BMD'), ('OSTEO', 'BMD'),
     ('RX', 'CR'), ('RAD', 'CR'),
 )
+
+
+def _valid_modality(value):
+    """The upper-cased DICOM modality in value, None for anything else (UKN, AE titles)."""
+    v = (value or '').strip().upper()
+    return v if v in _DICOM_MODALITIES else None
 
 
 def _guess_modality(procedure_code, procedure_text):
@@ -636,7 +647,9 @@ def parse_orm_o01(raw_message):
 
     # OBR-19 (placer field 2) carries the scheduled AE title at Farah
     # (e.g. PFELITION); some HIS put the modality there instead.
-    modality, scheduled_ae = _field(obr, 24), None
+    # Only a real modality is kept: a placeholder (UKN, UNK) stored here ended up
+    # as its own slice on the ORU page and blocked the AE map / procedure guess.
+    modality, scheduled_ae = _valid_modality(_field(obr, 24)), None
     obr19 = _field(obr, 19)
     if obr19:
         if obr19.upper() in _DICOM_MODALITIES:
@@ -644,7 +657,7 @@ def parse_orm_o01(raw_message):
         else:
             scheduled_ae = obr19
     if not modality and not scheduled_ae:
-        modality = _field(obr, 17)
+        modality = _valid_modality(_field(obr, 17))
     modality_guess = _guess_modality(procedure_code, procedure_text)
 
     scheduled_datetime = _parse_hl7_datetime(
@@ -891,7 +904,7 @@ def _handle_client(conn, addr, app):
                                         }).fetchone()
                                         if o:
                                             parsed_oru['accession_number'] = o.accession_number
-                                            parsed_oru['modality']       = parsed_oru['modality'] or o.modality
+                                            parsed_oru['modality']       = parsed_oru['modality'] or _valid_modality(o.modality)
                                             parsed_oru['procedure_code'] = parsed_oru['procedure_code'] or o.procedure_code
                                             parsed_oru['procedure_name'] = parsed_oru['procedure_name'] or o.procedure_text
                                     db.session.execute(text(ORU_INSERT_SQL), parsed_oru)
