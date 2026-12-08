@@ -59,6 +59,7 @@ STALE_RUN = timedelta(hours=1)               # longer than any run: 20 worklists
 
 SECURITY = ('starttls', 'ssl', 'starttls_unverified', 'none')
 SECURITY_FOR_TOKENS = ('starttls', 'ssl')    # encrypted, with the certificate checked
+_MAILBOX_PORTS = {143: 'IMAP', 993: 'IMAP', 110: 'POP3', 995: 'POP3'}
 AUTH = ('password', 'oauth_o365')
 O365_TOKEN_URL = 'https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token'
 O365_SCOPE = 'https://outlook.office365.com/.default'
@@ -118,6 +119,10 @@ def save_mail_config(form):
         raise ScheduleError('the port must be a whole number')
     if not 1 <= port <= 65535:
         raise ScheduleError('the port must be between 1 and 65535')
+    if host and port in _MAILBOX_PORTS:
+        # A mailbox (IMAP/POP3) port answers, but only reads mail: the send fails on its greeting.
+        raise ScheduleError(f'port {port} is for reading mail ({_MAILBOX_PORTS[port]}), not sending it: '
+                            'use 465 with SSL/TLS, or 587 with STARTTLS')
     if security not in SECURITY:
         raise ScheduleError(f'unknown security {security!r}')
     if host and not _ADDRESS.fullmatch(sender):
@@ -234,7 +239,8 @@ def send_mail(cfg, to, subject, body, attachments=(), html=None):
     if html:
         msg.add_alternative(html, subtype='html')
     for filename, data in attachments:
-        msg.add_attachment(data, maintype='application', subtype=XLSX_SUBTYPE, filename=filename)
+        subtype = 'pdf' if filename.lower().endswith('.pdf') else XLSX_SUBTYPE
+        msg.add_attachment(data, maintype='application', subtype=subtype, filename=filename)
 
     host, port, security = cfg['smtp_host'], int(cfg['smtp_port'] or 587), cfg['smtp_security']
     context = ssl.create_default_context()
