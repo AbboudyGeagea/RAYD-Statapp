@@ -275,7 +275,13 @@ def register_blueprints(app):
     app.register_blueprint(crn_bp)                # Analytics > Critical Results, page permission 'crn'
 
     # ── Licensed reports (auto-discovered from report_registry) ─
-    licensed_reports = lic.get('reports', [])
+    licensed_reports = list(lic.get('reports', []))
+    # Report 36 is Report 25's former Radiologists tab: licensed with it. Licenses
+    # written by install.sh before 36 existed (Farah) lack it; the page still opened
+    # through /viewer/36, but its /report/36/* row and heatmap drill-downs were 404.
+    if 25 in licensed_reports and 36 not in licensed_reports:
+        licensed_reports.append(36)
+        lic['reports'] = licensed_reports
     for rid, reg in get_all_reports().items():
         if rid in licensed_reports:
             app.register_blueprint(reg['bp'])
