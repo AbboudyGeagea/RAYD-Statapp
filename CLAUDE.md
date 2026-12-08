@@ -209,6 +209,9 @@ Carestream PACS; HIS "MyFARAH". HL7 formats differ from every other branch:
 - **ORU**: no accession, free-text procedure (OBR-4 "Pied D"), radiologist in OBR-32 sub-components
   (`&Seydou&Traore`), all OBX ids `BODY`, signing time OBX-14 → accession/modality inferred from the
   patient's order; impression = text after CONCLUSION/RESULTATS heading. French text.
+  ORU page modality (`_modality_parts`): ORU → order → PACS by accession → procedure map → the patient's
+  PACS study in the 7 days before (only if one modality) → guess from procedure code/text (shown "~").
+  Placeholders (UKN, UNK…) count as missing; the listener keeps only DICOM modalities (migration 0083).
 - **ER hidden**: `ER_ENABLED` env flag (default false) gates the ER blueprint, home card, Report 25 tiles.
 - **Reports are in French.** The medspaCy NLP worker and critical-finding vocabulary are English, so
   Report Intelligence (labels, critical flags, word cloud) is weak; add French terms as `oru_crit:*`.
@@ -224,6 +227,12 @@ Carestream PACS; HIS "MyFARAH". HL7 formats differ from every other branch:
   checkpoint `etl_backfill_through`. `python app.py -m --backfill-now` ignores the off-hours window.
   When history is complete, `etl_run_time` is set to `etl_run_time_after_backfill` (Farah: 01:00 → 05:00);
   a 10-minute scheduler job follows `etl_run_time` changes without a restart.
+- **Go-live 01/08/2024** (operator, 2026-12-08): `go_live_config`, the ETL's minimum study date.
+- **CRN (critical results)** come from the PACS, not HL7: `DIDB_STUDIES.CRITICAL_RESULTS_STATUS` /
+  `_UPDATE_DATE` → `etl_didb_studies.critical_results_*` (migration 0082). Values `1CREATED`, `2INPROGRESS`
+  (Dec 2026: 26 since go-live, none ever closed; LAUMC also has `3DELIVERED`). ETL Phase 1c
+  (`run_crn_refresh`) re-reads every flagged study nightly; page Analytics > Critical Results
+  (`routes/crn.py`, page permission `crn`). Not built: RAYD notifying the referring doctor (LAUMC's module).
 - Not yet built for Farah: Super Report "Devices" block and a Report Composer device field (both were
   dropped on CHN because it had no device identity).
 
