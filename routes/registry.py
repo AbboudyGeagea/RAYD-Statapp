@@ -43,6 +43,7 @@ from routes.email_server        import email_server_bp
 from routes.cd_print_log        import cd_print_bp
 from routes.health_bp           import health_bp
 from routes.resource_monitor    import resource_monitor_bp
+from routes.crn                 import crn_bp
 
 logger = logging.getLogger("REGISTRY")
 
@@ -271,6 +272,7 @@ def register_blueprints(app):
     app.register_blueprint(financial_config_bp)   # admin config — always on
     app.register_blueprint(groups_bp)
     app.register_blueprint(email_server_bp)       # Administration > Email Server, admin only
+    app.register_blueprint(crn_bp)                # Analytics > Critical Results, page permission 'crn'
 
     # ── Licensed reports (auto-discovered from report_registry) ─
     licensed_reports = lic.get('reports', [])

@@ -35,7 +35,7 @@
 {% set overview_on   = ep.startswith('viewer.') %}
 {% set admin_on      = ep in ['admin.admin_dashboard','admin.user_management','admin.audit_log','admin.hl7_forward_config'] or ep.startswith('db_manager.') or ep.startswith('mapping.') or ep.startswith('email_server.') %}
 {% set ops_on        = ep.startswith('live_feed.') or ep == 'admin.scheduling_page' or ep.startswith('hl7_orders.') or ep.startswith('cd_print.') %}
-{% set analytics_on  = ep.startswith('oru.') or ep.startswith('referring_intel.') or ep.startswith('worklists.') or ep.startswith('portal_admin.') %}
+{% set analytics_on  = ep.startswith('oru.') or ep.startswith('referring_intel.') or ep.startswith('worklists.') or ep.startswith('portal_admin.') or ep.startswith('crn.') %}
 {% set ai_on         = ep.startswith('report_ai.') %}
 {% set finance_on    = ep.startswith('financial_dashboard.') %}
 {% set help_on       = ep.startswith('docs.') %}
@@ -168,6 +168,7 @@
         <!-- ── ANALYTICS ───────────────────────────────────────────── -->
         {% set has_analytics = (current_user.role == 'admin' or current_user|user_has_page('oru'))
                             or (license.get('referring_intel') and (current_user.role == 'admin' or current_user|user_has_page('referring_intel')))
+                            or (current_user.role == 'admin' or current_user|user_has_page('crn'))
                             or (license.get('custom_reports') and (current_user.role == 'admin' or current_user|user_has_page('custom_reports')))
                             or (portal_admin_enabled and current_user.username != demo_user and (current_user.role == 'admin' or current_user|user_has_page('patient_portal'))) %}
         {% if has_analytics %}
@@ -186,6 +187,12 @@
             <a href="{{ url_for('referring_intel.referring_intel_page') }}"
                class="sidebar-item {% if ep.startswith('referring_intel.') %}active{% endif %} flex items-center gap-3 px-3 py-2 text-xs font-bold">
                 <i class="bi bi-person-badge flex-shrink-0" style="color:#34d399;"></i> Referring Intel
+            </a>
+            {% endif %}
+            {% if current_user.role == 'admin' or current_user|user_has_page('crn') %}
+            <a href="{{ url_for('crn.page') }}"
+               class="sidebar-item {% if ep.startswith('crn.') %}active{% endif %} flex items-center gap-3 px-3 py-2 text-xs font-bold">
+                <i class="bi bi-exclamation-octagon-fill flex-shrink-0" style="color:#fb7185;"></i> Critical Results (CRN)
             </a>
             {% endif %}
             {% if license.get('custom_reports') and (current_user.role == 'admin' or current_user|user_has_page('custom_reports')) %}

@@ -5,6 +5,7 @@ Main ETL orchestrator: pulls data from the Oracle PACS source into PostgreSQL.
 
 Execution phases (in order):
   Phase 1 — Studies        (etl_didb_studies)
+  Phase 1c — Critical results (CRN): status of every flagged study (etl_didb_studies.run_crn_refresh)
   Phase 2 — Series         (etl_series)
   Phase 3 — Raw images     (etl_didb_raw_images)
   Phase 4 — Image locations(etl_image_locations)
@@ -41,7 +42,7 @@ except ImportError:
     from etl_settings import ETL_GEAR
 
 # Worker imports
-from etl_didb_studies      import run_studies_etl
+from etl_didb_studies      import run_studies_etl, run_crn_refresh
 from etl_series            import run_series_etl
 from etl_didb_raw_images   import run_raw_images_etl
 from etl_image_locations   import run_images_etl
@@ -124,6 +125,16 @@ def _perform_migration(engine, force_backfill=False):
             engine, src, 'etl_didb_studies', upsert, go_live, window=window
         )
         logger.info(f"✅ Phase 1 done — {s_count:,} studies, {len(active_ids):,} active IDs")
+
+        # ── PHASE 1c: critical results (CRN) of every flagged study ───────
+        # Phase 1 only re-reads the last days; a CRN can change on an older study.
+        # A failure is logged and does not fail the sync.
+        logger.info("📋 Phase 1c: Critical results (CRN)")
+        try:
+            n_crn = run_crn_refresh(engine, src, go_live)
+            logger.info(f"✅ Phase 1c done — {n_crn:,} studies changed")
+        except Exception as _e:
+            logger.warning(f"Phase 1c (CRN refresh) failed: {_e}")
 
         # ── PHASES 2-4: Series, raw images, image locations ───────────────
         # Only for studies whose rows are missing or incomplete in RAYD.

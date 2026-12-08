@@ -72,7 +72,8 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
             'rep_final_signed_by', 'rep_final_timestamp',
             'rep_addendum_by', 'rep_addendum_timestamp', 'rep_has_addendum',
             'is_linked_study', 'patient_location',
-            'assign_to_doctor'   # PACS "assign to radiologist" login (migration 0074)
+            'assign_to_doctor',  # PACS "assign to radiologist" login (migration 0074)
+            'critical_results_status', 'critical_results_update_date',   # CRN (migration 0082)
         ]
 
         ora_conn = OracleConnector.get_connection(oracle_source)
@@ -111,7 +112,8 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
                     CASE WHEN s.IS_LINKED_STUDY = 'Y' THEN 'true' ELSE 'false' END,
                     SUBSTR(s.PATIENT_LOCATION, 1, 3),
                     CASE WHEN UPPER(TRIM(s.ASSIGN_TO_DOCTOR)) = 'NOT ASSIGNED' THEN NULL
-                         ELSE TRIM(s.ASSIGN_TO_DOCTOR) END
+                         ELSE TRIM(s.ASSIGN_TO_DOCTOR) END,
+                    TRIM(s.CRITICAL_RESULTS_STATUS), s.CRITICAL_RESULTS_UPDATE_DATE
                 FROM medistore.didb_studies s
                 LEFT JOIN medistore.didb_patients_view p ON p.PATIENT_DB_UID = s.PATIENT_DB_UID
         """
@@ -140,7 +142,8 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
                     CASE WHEN s.IS_LINKED_STUDY = 'Y' THEN 'true' ELSE 'false' END,
                     SUBSTR(s.PATIENT_LOCATION, 1, 3),
                     CASE WHEN UPPER(TRIM(s.ASSIGN_TO_DOCTOR)) = 'NOT ASSIGNED' THEN NULL
-                         ELSE TRIM(s.ASSIGN_TO_DOCTOR) END
+                         ELSE TRIM(s.ASSIGN_TO_DOCTOR) END,
+                    TRIM(s.CRITICAL_RESULTS_STATUS), s.CRITICAL_RESULTS_UPDATE_DATE
                 FROM medistore.didb_studies s
         """
 
@@ -266,3 +269,71 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
                 logging.error(f"Failed to update studies log: {le}")
 
     return total_rows, processed_uids
+
+
+def run_crn_refresh(pg_engine, oracle_source, go_live_date):
+    """Phase 1c: the critical-result (CRN) status of every flagged study, whatever its age.
+
+    The import above only re-reads studies of the last 10 days, but a radiologist can flag a
+    CRN, or move it on, weeks after the study. So every night this reads the PACS's flagged
+    studies since go-live (a few dozen rows at Farah) and copies their CRN status and time;
+    a CRN removed in the PACS is removed here too. A flagged study RAYD does not hold yet
+    (history still loading) gets its CRN when the backfill loads it.
+    settings.crn_last_refresh: when, how many in the PACS, how many not loaded yet (the page
+    shows it). Returns the number of studies changed."""
+    import json
+    started = datetime.now()
+    gd_str = go_live_date.strftime('%Y-%m-%d') if hasattr(go_live_date, 'strftime') else str(go_live_date)
+
+    ora_conn = OracleConnector.get_connection(oracle_source)
+    try:
+        cursor = ora_conn.cursor()
+        cursor.execute("""
+            SELECT s.STUDY_DB_UID, TRIM(s.CRITICAL_RESULTS_STATUS), s.CRITICAL_RESULTS_UPDATE_DATE
+            FROM medistore.didb_studies s
+            WHERE s.STUDY_DATE >= TO_DATE(:gd, 'YYYY-MM-DD')
+              AND s.CRITICAL_RESULTS_STATUS IS NOT NULL
+        """, {'gd': gd_str})
+        flagged = [{'u': int(r[0]), 's': r[1], 'a': r[2]} for r in cursor.fetchall() if r[1]]
+        cursor.close()
+    finally:
+        ora_conn.close()
+
+    with pg_engine.begin() as conn:
+        conn.execute(text("""
+            CREATE TEMP TABLE _crn_pacs (study_db_uid BIGINT PRIMARY KEY, st VARCHAR(64), at TIMESTAMP)
+            ON COMMIT DROP
+        """))
+        if flagged:
+            conn.execute(text("INSERT INTO _crn_pacs VALUES (:u, :s, :a)"), flagged)
+        changed = conn.execute(text("""
+            UPDATE etl_didb_studies s
+               SET critical_results_status = c.st, critical_results_update_date = c.at
+              FROM _crn_pacs c
+             WHERE s.study_db_uid = c.study_db_uid
+               AND (s.critical_results_status IS DISTINCT FROM c.st
+                    OR s.critical_results_update_date IS DISTINCT FROM c.at)
+        """)).rowcount
+        cleared = conn.execute(text("""
+            UPDATE etl_didb_studies s
+               SET critical_results_status = NULL, critical_results_update_date = NULL
+             WHERE (s.critical_results_status IS NOT NULL OR s.critical_results_update_date IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM _crn_pacs c WHERE c.study_db_uid = s.study_db_uid)
+        """)).rowcount
+        missing = conn.execute(text("""
+            SELECT COUNT(*) FROM _crn_pacs c
+             WHERE NOT EXISTS (SELECT 1 FROM etl_didb_studies s WHERE s.study_db_uid = c.study_db_uid)
+        """)).scalar()
+        summary = {'at': started.isoformat(timespec='minutes'), 'in_pacs': len(flagged), 'not_loaded': missing}
+        conn.execute(text("""
+            INSERT INTO settings (key, value) VALUES ('crn_last_refresh', :v)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+        """), {'v': json.dumps(summary)})
+        conn.execute(text("""
+            INSERT INTO etl_job_log (job_name, status, start_time, end_time, records_processed, duration_seconds)
+            VALUES ('CRN_REFRESH', 'SUCCESS', :st, :et, :n, :d)
+        """), {'st': started, 'et': datetime.now(), 'n': len(flagged),
+               'd': round((datetime.now() - started).total_seconds(), 2)})
+    logging.info(f"CRN refresh: {len(flagged)} flagged in the PACS, {changed} updated, {cleared} cleared, "
+                 f"{missing} not loaded yet")
+    return changed + cleared
