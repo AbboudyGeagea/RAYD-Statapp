@@ -145,7 +145,7 @@
                                 <i class="bi bi-file-earmark-arrow-up text-2xl text-slate-500"></i>
                                 <div>
                                     <div class="text-xs font-bold text-slate-400">Upload AETitle CSV</div>
-                                    <div class="text-[9px] text-slate-600 mt-0.5 uppercase">aetitle Â· modality Â· room_name Â· daily_capacity_minutes Â· description</div>
+                                    <div class="text-[9px] text-slate-600 mt-0.5 uppercase">aetitle · modality · room_name · daily_capacity_minutes · description</div>
                                 </div>
                             </div>
                         </form>
@@ -181,7 +181,7 @@
                                                     <input type="number" class="apply-col-input"
                                                            :id="'col-input-'+di" placeholder="mins">
                                                     <button class="apply-col-btn"
-                                                            @click="applyToColumn(di)">â†“ All</button>
+                                                            @click="applyToColumn(di)">↓ All</button>
                                                 </div>
                                             </th>
                                         </template>
@@ -249,7 +249,7 @@
         <button class="apply-col-btn"
                 @click="applyToRow('{{ map.aetitle.upper() }}', [{% for day_idx in range(7) %}{% set day_schedule = map.weekly_schedules | selectattr('day_of_week', 'equalto', day_idx) | first %}{{ day_schedule.std_opening_minutes if day_schedule else 720 }}{% if not loop.last %},{% endif %}{% endfor %}])"
                 title="Copy Monday's value to all days">
-            â†' All Days
+            → All Days
         </button>
     </td>
     <!-- Delete AE entry -->
@@ -353,7 +353,7 @@
                             iso: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
                         });
                     }
-                    this.weekRangeLabel = `${this.weekDates[0].dateLabel} â€“ ${this.weekDates[6].dateLabel}`;
+                    this.weekRangeLabel = `${this.weekDates[0].dateLabel} – ${this.weekDates[6].dateLabel}`;
                 },
 
                 getCapacityValue(ae, dayIdx, defaultValue) {
@@ -395,7 +395,7 @@
                     // Find all cap-input elements for this day column
                     document.querySelectorAll(`[id$="-${dayIdx}"][id^="cap-"]`).forEach(el => {
                         const parts = el.id.split('-');
-                        // id format: cap-AETITLE-DAYIDX â€” AETITLE may contain hyphens
+                        // id format: cap-AETITLE-DAYIDX — AETITLE may contain hyphens
                         const ae = parts.slice(1, parts.length - 1).join('-');
                         el.value = val;
                         this.updateCapacity(ae, dayIdx, val);
@@ -514,7 +514,7 @@
             }
         }
 
-        // â”€â”€ Delete AE entry â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // ── Delete AE entry ───────────────────────────────────
         async function deleteAeEntry(aetitle, btn) {
             const msg = `Delete “${aetitle}”?\n\n` +
                 `• Its weekly schedule and capacity exceptions will be permanently removed.\n` +
@@ -541,7 +541,7 @@
             }
         }
 
-        // â”€â”€ Inline AE description save â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // ── Inline AE description save ─────────────────────────
         // The modality a device counts as on every report: saved on the main database and
         // copied to each hospital's at once (/mapping/ae/update, device_write).
         async function saveAeModality(aetitle, el) {
@@ -596,7 +596,7 @@
             }
         }
 
-        // â”€â”€ Tab switching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // ── Tab switching ────────────────────────────────────────
         let _procLoaded = false;
         let _readersLoaded = false;
 
@@ -668,7 +668,7 @@
             }
         }
 
-        // â”€â”€ Canonical cluster actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // ── Canonical cluster actions ────────────────────────────
 
         async function approveMember(code, groupId) {
             const btn = document.querySelector(`#member-${groupId}-${code} button[onclick*="approveMember"]`);
@@ -718,7 +718,7 @@
             if (res.ok) {
                 document.getElementById(`member-${fromGroupId}-${code}`)?.remove();
                 if (val === 'unmapped') {
-                    // optionally add to unmapped list visually â€” reload is simplest
+                    // optionally add to unmapped list visually — reload is simplest
                     location.reload();
                 }
             }
