@@ -54,7 +54,7 @@ def run_migrations(app):
         for filename in pending:
             path = os.path.join(MIGRATIONS_DIR, filename)
             try:
-                with open(path) as f:
+                with open(path, encoding='utf-8') as f:
                     raw = f.read()
 
                 statements = _split_sql(raw)
