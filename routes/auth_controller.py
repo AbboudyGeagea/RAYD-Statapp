@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash, current_app
 from flask_login import login_user, logout_user, current_user, login_required
 from werkzeug.security import check_password_hash, generate_password_hash
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 from db import User, UserPagePermission, UserAuditLog, active_sessions, db
 
@@ -132,10 +132,16 @@ def login():
         return redirect(url_for(dest))
 
     if request.method == 'POST':
-        username = request.form.get('username', '')
+        username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
 
+        # Phones capitalise the first letter and autofill can add a space: "Test " has to
+        # find "test". Exact spelling first; else the one account with that name in any
+        # case (Add User refuses names differing only by case; two old ones stay exact-only).
         user = User.query.filter_by(username=username).first()
+        if user is None and username:
+            same = User.query.filter(func.lower(User.username) == username.lower()).limit(2).all()
+            user = same[0] if len(same) == 1 else None
 
         if not (user and check_password_hash(user.password_hash, password)):
             flash('Invalid username or password.', 'danger')
