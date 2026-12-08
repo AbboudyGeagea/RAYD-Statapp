@@ -65,6 +65,10 @@ def _close_session():
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
 def register():
+    """Public sign-up: files a PENDING request an admin approves. An admin adds users directly
+    from User Management (Add User), so a signed-in admin is sent there."""
+    if current_user.is_authenticated and current_user.role == 'admin':
+        return redirect(url_for('admin.user_management') + '#add')
     demo_mode, _ = _get_demo_settings()
     if demo_mode:
         flash('Registration is disabled during demo mode.', 'warning')

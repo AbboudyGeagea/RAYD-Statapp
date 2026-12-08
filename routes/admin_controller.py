@@ -655,6 +655,7 @@ def _get_user_page_columns():
         ('cd_print',        'Patient CD Log'),
         ('oru',             'Report Intelligence'),
         ('referring_intel', 'Referring Intel'),
+        ('crn',             'Critical Results (CRN)'),
         ('custom_reports',  'Custom Reports'),
         ('patient_portal',  'Patient Portal'),
         ('mapping',         'Modality / Procedures'),
@@ -726,6 +727,57 @@ def user_management():
         sessions_by_user=sessions_by_user,
         ui_theme=current_user.ui_theme or 'dark',
     )
+
+
+ASSIGNABLE_ROLES = ('viewer', 'viewer2', 'tec', 'finance', 'secretary')
+
+
+@admin_bp.route('/users/create', methods=['POST'])
+@login_required
+def create_user():
+    """Add User: an admin creates an ACTIVE account, with the role's default pages, in one step.
+    (It used to send the admin to the public sign-up page, which only files a pending request.)
+    The password is a temporary one unless the admin unticks "must change it at first login"."""
+    if current_user.role != 'admin':
+        return abort(403)
+
+    data      = request.get_json(silent=True) or {}
+    username  = str(data.get('username') or '').strip()
+    full_name = ' '.join(str(data.get('full_name') or '').split()) or None
+    email     = str(data.get('email') or '').strip() or None
+    role      = data.get('role') or 'viewer'
+    password  = str(data.get('password') or '')
+
+    def bad(msg):
+        return jsonify({'status': 'error', 'message': msg}), 400
+
+    if not username or len(username) > 100 or any(c.isspace() for c in username):
+        return bad('Username is required, without spaces')
+    if role not in ASSIGNABLE_ROLES:
+        return bad('Invalid role')
+    if len(password) < 6:
+        return bad('Password must be at least 6 characters')
+    if email and ('@' not in email or len(email) > 200):
+        return bad('Email address is not valid')
+    if User.query.filter(func.lower(User.username) == username.lower()).first():
+        return bad(f'Username "{username}" is already taken')
+
+    from routes.registry import check_license_limit
+    from flask import current_app
+    ok, msg = check_license_limit(current_app, 'max_users')
+    if not ok:
+        return bad(msg)
+
+    from werkzeug.security import generate_password_hash
+    user = User(username=username, full_name=full_name, email=email, role=role, status='active',
+                password_hash=generate_password_hash(password, method='pbkdf2:sha256'),
+                must_change_password=bool(data.get('must_change', True)), created_by=current_user.id)
+    db.session.add(user)
+    db.session.flush()                      # user.id, for the permissions and the audit row
+    _apply_role_default_permissions(user, role)
+    _admin_audit('created', user.id, {'username': username, 'role': role})
+    db.session.commit()
+    return jsonify({'status': 'ok', 'user_id': user.id})
 
 
 @admin_bp.route('/users/permissions', methods=['POST'])

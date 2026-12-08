@@ -82,6 +82,17 @@
         .role-select { background: var(--surface2); border: 1px solid var(--border); color: #e2e8f0; border-radius: 0.75rem; padding: 0.55rem 0.85rem; font-size: 0.75rem; font-weight: 700; width: 100%; appearance: none; cursor: pointer; outline: none; }
         .role-select:focus { border-color: var(--accent); }
 
+        /* ── Add user dialog ── */
+        #add-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 10000; display: none; align-items: center; justify-content: center; }
+        #add-overlay.show { display: flex; }
+        .add-dialog { background: var(--surface); border: 1px solid var(--border); border-radius: 1.25rem; padding: 1.5rem; width: 460px; max-width: calc(100vw - 2rem); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+        .add-label { display: block; font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .15em; color: #64748b; margin-bottom: 5px; }
+        .add-input { background: var(--surface2); border: 1px solid var(--border); color: #e2e8f0; border-radius: .75rem; padding: .55rem .85rem; font-size: .8rem; width: 100%; outline: none; }
+        .add-input:focus { border-color: var(--accent); }
+        body.light .add-dialog { background: #fff; border-color: #e2e8f0; }
+        body.light .add-dialog h2 { color: #1a202c; }
+        body.light .add-input { background: #f0f4f8; border-color: #e2e8f0; color: #1a202c; }
+
         /* ── Scrollbar ── */
         ::-webkit-scrollbar { width: 5px; }
         ::-webkit-scrollbar-track { background: transparent; }
@@ -126,13 +137,13 @@
                         <h1 class="text-white text-xl font-black tracking-tight">User Management</h1>
                         <p class="text-slate-500 text-[11px] font-bold uppercase tracking-widest mt-0.5">
                             {{ users|length }} users
-                            {% if pending_users %}&nbsp;&bull;&nbsp;<span class="text-amber-400">{{ pending_users|length }} pending</span>{% endif %}
+                            {% if pending_users %}&nbsp;&bull;&nbsp;<span class="text-amber-400">{{ pending_users|length }} sign-up request{{ 's' if pending_users|length != 1 }}</span>{% endif %}
                         </p>
                     </div>
-                    <a href="{{ url_for('auth.register') }}"
+                    <button type="button" onclick="openAddUser()"
                        class="flex items-center gap-2 px-4 py-2 bg-[#60a5fa] text-[#0f172a] text-xs font-black uppercase tracking-widest rounded-xl hover:bg-[#93c5fd] transition-colors">
                         <i class="bi bi-person-plus-fill"></i> Add User
-                    </a>
+                    </button>
                 </div>
 
                 <!-- Tabs -->
@@ -141,7 +152,7 @@
                         <i class="bi bi-people-fill mr-1.5"></i>Active Users
                     </button>
                     <button class="tab-btn" onclick="switchTab('pending', this)">
-                        <i class="bi bi-clock-history mr-1.5"></i>Pending
+                        <i class="bi bi-clock-history mr-1.5"></i>Sign-up requests
                         {% if pending_users %}
                         <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-black ml-1">{{ pending_users|length }}</span>
                         {% endif %}
@@ -274,13 +285,54 @@
                     {% else %}
                     <div class="text-center py-16 text-slate-600">
                         <i class="bi bi-clock-history text-4xl block mb-3"></i>
-                        <p class="text-sm font-bold">No pending registrations</p>
+                        <p class="text-sm font-bold">No sign-up requests</p>
+                        <p class="text-xs mt-1">People who ask for access from the login page ("Register Access") wait here for approval.</p>
                     </div>
                     {% endif %}
                 </div>
 
             </div><!-- /max-w -->
         </main>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ ADD USER DIALOG -->
+    <div id="add-overlay" onclick="if (event.target === this) closeAddUser()">
+        <form id="add-form" class="add-dialog" onsubmit="submitAddUser(event)" autocomplete="off">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="font-black text-white text-base"><i class="bi bi-person-plus-fill text-[#60a5fa] mr-2"></i>Add user</h2>
+                <button type="button" onclick="closeAddUser()" class="text-slate-500 hover:text-white p-1" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <label class="col-span-2"><span class="add-label">Full name</span>
+                    <input class="add-input" id="a-fullname" placeholder="e.g. Dr. Seydou Traoré"></label>
+                <label><span class="add-label">Username *</span>
+                    <input class="add-input" id="a-username" required placeholder="e.g. straore"></label>
+                <label><span class="add-label">Role *</span>
+                    <select class="add-input" id="a-role">
+                        <option value="viewer">Viewer</option>
+                        <option value="viewer2">Viewer 2</option>
+                        <option value="tec">Tec</option>
+                        <option value="finance">Finance</option>
+                        <option value="secretary">Secretary</option>
+                    </select></label>
+                <label class="col-span-2"><span class="add-label">Email</span>
+                    <input class="add-input" id="a-email" type="email" placeholder="optional"></label>
+                <label class="col-span-2"><span class="add-label">Password * (at least 6 characters)</span>
+                    <div class="flex gap-2">
+                        <input class="add-input font-mono" id="a-password" type="text" required minlength="6" autocomplete="new-password">
+                        <button type="button" class="act-btn !w-auto whitespace-nowrap" onclick="generatePassword()"><i class="bi bi-dice-5"></i> Generate</button>
+                    </div></label>
+                <label class="col-span-2 flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+                    <input type="checkbox" id="a-mustchange" checked> Ask them to choose their own password at first login</label>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-3">The account is active at once, with the role's default pages; adjust them in the user's panel afterwards. Give the username and password to the person yourself.</p>
+            <div id="a-error" class="hidden mt-3 text-xs font-bold text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
+            <div class="flex justify-end gap-2 mt-4">
+                <button type="button" class="act-btn !w-auto" onclick="closeAddUser()">Cancel</button>
+                <button type="submit" id="a-submit" class="flex items-center gap-2 px-4 py-2 bg-[#60a5fa] text-[#0f172a] text-xs font-black uppercase tracking-widest rounded-xl hover:bg-[#93c5fd]">
+                    <i class="bi bi-check-lg"></i> Create user</button>
+            </div>
+        </form>
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════ DRAWER OVERLAY -->
@@ -382,6 +434,7 @@
         cd_print:       'bi-disc-fill',
         oru:            'bi-file-earmark-text-fill',
         referring_intel:'bi-person-lines-fill',
+        crn:            'bi-exclamation-octagon-fill',
         custom_reports: 'bi-bar-chart-steps',
         patient_portal: 'bi-hospital',
         mapping:        'bi-diagram-3-fill',
@@ -498,7 +551,59 @@
         window._drawerUserId = null;
     }
 
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeAddUser(); closeDrawer(); } });
+
+    // ── Add user ─────────────────────────────────────────────────────────────────
+    function openAddUser() {
+        closeDrawer();
+        document.getElementById('add-form').reset();
+        document.getElementById('a-error').classList.add('hidden');
+        document.getElementById('add-overlay').classList.add('show');
+        document.getElementById('a-fullname').focus();
+    }
+
+    function closeAddUser() {
+        document.getElementById('add-overlay').classList.remove('show');
+    }
+
+    function generatePassword() {
+        // No look-alike characters (0/O, 1/l/I): it is read out or copied by hand.
+        const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const pick = new Uint32Array(10);
+        crypto.getRandomValues(pick);
+        document.getElementById('a-password').value = Array.from(pick, n => chars[n % chars.length]).join('');
+    }
+
+    async function submitAddUser(e) {
+        e.preventDefault();
+        const err = document.getElementById('a-error');
+        const btn = document.getElementById('a-submit');
+        err.classList.add('hidden');
+        btn.disabled = true;
+        try {
+            const data = await api('{{ url_for("admin.create_user") }}', {
+                full_name:   document.getElementById('a-fullname').value,
+                username:    document.getElementById('a-username').value,
+                role:        document.getElementById('a-role').value,
+                email:       document.getElementById('a-email').value,
+                password:    document.getElementById('a-password').value,
+                must_change: document.getElementById('a-mustchange').checked,
+            });
+            if (data.status === 'ok') {
+                // Reload so the new card is drawn by the server, and open its panel.
+                window.location.hash = 'user-' + data.user_id;
+                window.location.reload();
+                return;
+            }
+            err.textContent = data.message || 'Could not create the user.';
+            err.classList.remove('hidden');
+        } catch (ex) {
+            err.textContent = 'Could not create the user (' + ex + ').';
+            err.classList.remove('hidden');
+        } finally {
+            btn.disabled = false;
+        }
+    }
 
     // ── API helper ───────────────────────────────────────────────────────────────
     async function api(url, body) {
@@ -680,6 +785,13 @@
 
     if (window.location.hash === '#pending') {
         document.querySelectorAll('.tab-btn')[1].click();
+    } else if (window.location.hash === '#add') {           // from /register while signed in as admin
+        history.replaceState(null, '', window.location.pathname);
+        openAddUser();
+    } else if (/^#user-\d+$/.test(window.location.hash)) {  // just created: show its panel
+        const uid = parseInt(window.location.hash.slice(6));
+        history.replaceState(null, '', window.location.pathname);
+        if (USERS[uid]) { openDrawer(uid); toast('User created'); }
     }
     </script>
     {% include '_footer.html' %}
