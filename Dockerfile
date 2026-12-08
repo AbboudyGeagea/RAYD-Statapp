@@ -20,8 +20,15 @@ WORKDIR /app
 # 3. Copy requirements first to leverage Docker cache
 # Ensure 'apscheduler' and 'gunicorn' are in your requirements.txt
 COPY requirements.txt .
-# A slow link to PyPI must not fail the build (prophet and its matplotlib are large downloads)
-RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# 3b. Packages added after the sites were installed (Super Report PDF, Report AI).
+# A separate layer: the base layer above stays byte-identical, so a site rebuild
+# reuses its cached copy and only downloads these over a slow link (Farah, 2026-12-08:
+# a full re-download of the base packages failed with pip exit code 2).
+# Add new packages here, not to requirements.txt.
+COPY requirements-extra.txt .
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements-extra.txt
 
 # 4. Copy the rest of the application code
 COPY . .
