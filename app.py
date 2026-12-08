@@ -915,6 +915,45 @@ def create_app():
         coalesce=True,
     )
 
+    def scheduled_forecasts(only_if_empty=False):
+        # Report AI's forecasts (utils/forecasting.py, migration 0084): Prophet + a sequential
+        # correction for the volume, each active device's minutes and the storage. Every morning
+        # at 06:30, after the nightly ETL (etl_run_time, 01:00 / 05:00 once history is loaded)
+        # and the 05:30 analytics refresh that fills summary_storage_daily. Only when Report AI
+        # is licensed.
+        if not app.config.get('LICENSE', {}).get('ai_report'):
+            return
+        with app.app_context():
+            try:
+                from utils import forecasting
+                if only_if_empty and forecasting.has_forecasts():
+                    return
+                db.session.remove()
+                logger.info("⏰ [AI forecasts] training")
+                forecasting.run_all()
+            except Exception as e:
+                logger.error(f"🛑 [AI forecasts] failed: {e}", exc_info=True)
+
+    scheduler.add_job(
+        func=scheduled_forecasts,
+        trigger=CronTrigger(hour=6, minute=30, timezone=scheduler.timezone),
+        id='ai_forecasts_nightly',
+        name='Report AI forecasts (Prophet + sequential correction)',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    # the first time (a new install, the deploy of migration 0084): a few minutes after start-up
+    scheduler.add_job(
+        func=scheduled_forecasts,
+        kwargs={'only_if_empty': True},
+        trigger='date',
+        run_date=datetime.now(scheduler.timezone) + timedelta(minutes=3),
+        id='ai_forecasts_first',
+        name='Report AI forecasts, first training',
+        replace_existing=True,
+    )
+
     # Only start scheduler and HL7 listener when running as server, not manual ETL
     manual_mode = len(sys.argv) > 1 and sys.argv[1] == '-m'
     if not manual_mode:

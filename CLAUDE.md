@@ -41,12 +41,14 @@ routes/
   report_cache.py               — shared cache/dropdown helpers
   worklists.py                  — Report Composer (ported from LAUMC; replaces Custom Reports)
   email_server.py               — Administration > Email Server (SMTP / Microsoft 365)
+  report_ai.py                  — Report AI (/report/ai): reads the stored Prophet forecasts, holiday calendar, Retrain
 utils/
   worklist_catalog.py / worklist_engine.py — composer catalog + compiler; SQL runs as rpt_<db>
   worklist_email.py             — mail server + composer scheduled emails (every minute)
   super_report_blocks.py / super_report_analysis.py / super_report_email.py — Super Report
                                   blocks, rule-based written analysis, scheduled emails
   tat_first_open.py             — CHN TAT clock (first open → final), used by Reports 36 + Super Report
+  forecasting.py                — Report AI forecasts: Prophet + sequential correction (ported from LAUMC)
 ETL_JOBS/
   etl_job.py                    — Oracle → PostgreSQL ETL pipeline
   etl_analytics_refresh.py      — analytics snapshot rollup (runs nightly at 05:30)
@@ -233,6 +235,15 @@ Carestream PACS; HIS "MyFARAH". HL7 formats differ from every other branch:
   (Dec 2026: 26 since go-live, none ever closed; LAUMC also has `3DELIVERED`). ETL Phase 1c
   (`run_crn_refresh`) re-reads every flagged study nightly; page Analytics > Critical Results
   (`routes/crn.py`, page permission `crn`). Not built: RAYD notifying the referring doctor (LAUMC's module).
+- **Report AI forecasts** (2026-12-08, LAUMC's model, migration 0084): `utils/forecasting.py` trains Prophet
+  (weekly pattern, holidays from `ai_calendar`, a sequential correction on its last 14 days' errors) for
+  the volume, each active device's minutes (`device:<AE>`) and the storage, every morning at 06:30 and
+  3 minutes after a start with no forecast (only when `ai_report` is licensed); Retrain on the page (admins).
+  Stored in `ai_forecast` / `ai_forecast_run`, next-day error in `ai_forecast_check`. Training starts at
+  go-live (settings `ai_train_from` overrides); the yearly pattern switches on with 2 years of history;
+  under 120 days → weekday average fallback. Days between `etl_backfill_through` and the last 10 days
+  are NaN (not loaded yet, never 0), storage there entirely. Calendar seeded with Côte d'Ivoire's
+  holidays 2024-2028; Islamic dates are named "(estimate)" for the operator to correct.
 - Not yet built for Farah: Super Report "Devices" block and a Report Composer device field (both were
   dropped on CHN because it had no device identity).
 

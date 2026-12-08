@@ -1,13 +1,26 @@
-import json
+"""
+routes/report_ai.py — Report AI (/report/ai): storage, volume, device utilization, referrers.
+
+Since 2026-12-08 (Farah, port of LAUMC's model) the forecasts come from utils/forecasting.py:
+Prophet with the holiday calendar (ai_calendar, migration 0084: Côte d'Ivoire's public holidays)
+plus a sequential correction, trained every morning after the nightly ETL and stored in ai_forecast.
+This page shows the history of the dates picked and, when they reach the latest data, the stored
+forecast with its likely range. Referrers get a test instead of a forecast
+(forecasting.referrer_trends). Admins edit the calendar here and rerun the forecasts with Retrain.
+"""
 import logging
+import math
+from datetime import date, datetime, timedelta
+
 import numpy as np
 import pandas as pd
-from datetime import date, timedelta
-from flask import Blueprint, render_template, request, abort, jsonify
+from flask import Blueprint, render_template, request, abort, jsonify, current_app, g
 from flask_login import login_required, current_user
 from sqlalchemy import text
-from db import db, get_report_start_date, user_has_page
-from routes.report_cache import cache_get, cache_put
+
+from db import db, get_go_live_date, get_report_start_date, user_has_page
+from routes.report_cache import cache_get, cache_put, cache_invalidate
+from utils import forecasting
 
 logger = logging.getLogger("REPORT_AI")
 report_ai_bp = Blueprint("report_ai", __name__)
@@ -16,123 +29,159 @@ report_ai_bp = Blueprint("report_ai", __name__)
 # Must not collide with numeric report IDs used by other routes.
 _AI_CACHE_REPORT_ID = 9900
 
+def _can_view(user):
+    return user.role in ('admin', 'viewer') or user_has_page(user, 'report_ai')
+
+
+def _is_admin(user):
+    return getattr(user, 'role', None) == 'admin'
+
+
+def _ai_cache_key(section, start, end):
+    """The cache keys on the forecasting runs done in this process: a finished run (nightly or
+    Retrain) makes the next page fresh by itself."""
+    return {"section": section, "start": start, "end": end, "runs": forecasting.generation()}
+
 
 def _ai_cache_get(section: str, start: str, end: str):
     """Look up a cached AI-intelligence section result."""
-    return cache_get(_AI_CACHE_REPORT_ID, {"section": section, "start": start, "end": end})
+    return cache_get(_AI_CACHE_REPORT_ID, _ai_cache_key(section, start, end))
 
 
 def _ai_cache_put(section: str, start: str, end: str, data) -> None:
     """Store an AI-intelligence section result in the shared cache."""
-    cache_put(_AI_CACHE_REPORT_ID, {"section": section, "start": start, "end": end}, data)
+    cache_put(_AI_CACHE_REPORT_ID, _ai_cache_key(section, start, end), data)
+
+
+def _clear_ai_cache():
+    cache_invalidate(_AI_CACHE_REPORT_ID)
+
 
 # ─────────────────────────────────────────────
 #  HELPERS
 # ─────────────────────────────────────────────
+#
+# Every study query here joins the device map LATERAL ... LIMIT 1 (one row per study): the map's
+# UNIQUE is on the raw aetitle, so 'ct99' and 'CT99' can both be rows, and the plain case-blind
+# join counted a study once per row (found 2026-11-20). The training's queries match
+# (utils/forecasting.VOLUME_SQL ...).
 
-def _linear_forecast(dates, values, forecast_days=90):
-    """Simple linear regression forecast. Returns (forecast_dates, forecast_values, r2)."""
-    if len(values) < 5:
-        return [], [], 0, 0
-    x = np.arange(len(values))
-    coeffs = np.polyfit(x, values, 1)
-    slope, intercept = coeffs
-    ss_res = np.sum((np.array(values) - np.polyval(coeffs, x)) ** 2)
-    ss_tot = np.sum((np.array(values) - np.mean(values)) ** 2)
-    r2 = round(max(0, 1 - (ss_res / ss_tot)) if ss_tot > 0 else 0, 3)
-
-    last_date = pd.to_datetime(dates[-1])
-    future_x = np.arange(len(values), len(values) + forecast_days)
-    future_dates = [(last_date + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(1, forecast_days + 1)]
-    future_vals = [max(0, round(np.polyval(coeffs, xi), 1)) for xi in future_x]
-    return future_dates, future_vals, r2, round(slope, 2)
+def _calendar_names(start, end):
+    """{'YYYY-MM-DD': (name, kind)} for the calendar days between start and end (events too)."""
+    rows = db.session.execute(text("""
+        SELECT start_date, end_date, name, kind FROM public.ai_calendar
+        WHERE end_date >= :s AND start_date <= :e ORDER BY start_date, id
+    """), {"s": start, "e": end}).fetchall()
+    out = {}
+    for r in rows:
+        d = max(r[0], pd.Timestamp(start).date())
+        while d <= min(r[1], pd.Timestamp(end).date()):
+            out.setdefault(d.strftime('%Y-%m-%d'), (r[2], r[3]))
+            d += timedelta(days=1)
+    return out
 
 
-def _detect_anomalies(values, threshold=2.0, dates=None):
+def _detect_anomalies(values, threshold=2.0, dates=None, skip=None):
     """Returns list of booleans — True = anomaly.
     If dates are provided, uses weekday-aware detection (compares each day
     against its own weekday's mean/std) to avoid flagging normal Mon-vs-Sun
-    differences as anomalies."""
+    differences as anomalies. Days in skip (holidays, closures: the calendar
+    explains them) are never anomalies and stay out of the weekday statistics.
+
+    Each day is measured against the OTHER days (leave-one-out, review of 2026-11-20): with five
+    to seven same-weekday samples, counting the day in its own mean and spread pulled the mean
+    towards it and shrank the spread, and real anomalies went unflagged."""
     if len(values) < 4:
         return [False] * len(values)
     arr = np.array(values, dtype=float)
+    idx = np.arange(len(arr))
+    skip = skip or set()
+
+    def flag(v, others):
+        if others.sum() < 2:
+            return False
+        mean, std = arr[others].mean(), arr[others].std()
+        if std == 0:                 # the other days all alike: any difference stands out
+            return bool(v != mean)
+        return bool(abs(v - mean) > threshold * std)
 
     if dates is not None and len(dates) == len(values):
         dows = np.array([pd.to_datetime(d).weekday() for d in dates])
+        keep = np.array([str(d) not in skip for d in dates])
         flags = []
         for i, v in enumerate(arr):
-            same_dow = arr[dows == dows[i]]
-            if len(same_dow) < 3:
-                # Not enough same-weekday samples — fall back to global
-                mean, std = arr.mean(), arr.std()
-            else:
-                mean, std = same_dow.mean(), same_dow.std()
-            flags.append(bool(std > 0 and abs(v - mean) > threshold * std))
+            if not keep[i]:
+                flags.append(False)
+                continue
+            same_dow = (dows == dows[i]) & keep & (idx != i)
+            # fewer than two other same-weekday days (three with this one, the old rule): every
+            # other kept day instead
+            flags.append(flag(v, same_dow if same_dow.sum() >= 2 else keep & (idx != i)))
         return flags
 
-    mean, std = arr.mean(), arr.std()
-    if std == 0:
-        return [False] * len(values)
-    return [bool(abs(v - mean) > threshold * std) for v in values]
+    return [flag(v, idx != i) for i, v in enumerate(arr)]
 
 
+def _forecast_run(key):
+    row = db.session.execute(text("""
+        SELECT model, trained_from, trained_to, run_at, info FROM public.ai_forecast_run
+        WHERE series_key = :k
+    """), {"k": key}).mappings().first()
+    return dict(row) if row else None
 
-def _generate_explanation(section, data):
-    """Generate plain-language explanation for each section."""
-    explanations = {}
 
-    if section == "storage":
-        gb = data.get("current_gb", 0)
-        daily_growth = data.get("daily_growth_gb", 0)
-        days_to_full = data.get("days_to_full")
-        trend = "increasing" if daily_growth > 0 else "stable"
-        exp = f"Storage is currently at {gb:.1f} GB and is {trend} at {abs(daily_growth):.2f} GB/day. "
-        if days_to_full and days_to_full < 365:
-            exp += f"At this rate, capacity will be reached in approximately {days_to_full} days. Immediate planning is recommended."
-        elif days_to_full:
-            exp += f"At current growth, capacity is projected to last {days_to_full} days — no immediate concern."
-        else:
-            exp += "Insufficient data to project capacity exhaustion."
-        explanations["storage"] = exp
+def _forecast_rows(key):
+    return db.session.execute(text("""
+        SELECT ds, yhat, yhat_lower, yhat_upper FROM public.ai_forecast
+        WHERE series_key = :k ORDER BY ds
+    """), {"k": key}).fetchall()
 
-    elif section == "volume":
-        avg = data.get("avg_daily", 0)
-        trend_slope = data.get("slope", 0)
-        exp = f"Average daily study volume is {avg:.0f} studies. "
-        if trend_slope > 0:
-            exp += f"Volume is trending upward (+{trend_slope} studies/day)."
-        elif trend_slope < 0:
-            exp += f"Volume is trending downward ({trend_slope} studies/day)."
-        else:
-            exp += "Volume is stable."
-        explanations["volume"] = exp
 
-    elif section == "utilization":
-        anomaly_count = data.get("anomaly_count", 0)
-        high_stress = data.get("high_stress", [])
-        low_util = data.get("low_util", [])
-        exp = f"{anomaly_count} utilization anomalies detected across all AE titles. "
-        if high_stress:
-            exp += f"High stress (>85%): {', '.join(high_stress[:3])}. "
-        if low_util:
-            exp += f"Under-utilized (<30%): {', '.join(low_util[:3])}. "
-        if not anomaly_count:
-            exp += "All equipment is operating within normal utilization ranges."
-        explanations["utilization"] = exp
+def _accuracy(key, days=30):
+    """The next-day error of the last 30 checked days: what the model said the night before
+    against what came (ai_forecast_check). Days with nothing (closures at 0) are left out."""
+    rows = db.session.execute(text("""
+        SELECT forecast, actual FROM public.ai_forecast_check
+        WHERE series_key = :k ORDER BY ds DESC LIMIT :n
+    """), {"k": key, "n": days}).fetchall()
+    pairs = [(float(f), float(a)) for f, a in rows if a and a > 0]
+    if not pairs:
+        return None
+    mape = sum(abs(f - a) / a for f, a in pairs) / len(pairs) * 100
+    return {"mape": round(mape, 1), "days": len(pairs)}
 
-    elif section == "physician":
-        churning = data.get("churning", [])
-        growing = data.get("growing", [])
-        exp = ""
-        if churning:
-            exp += f"{len(churning)} physician(s) showing declining referral trend: {', '.join(churning[:3])}. "
-        if growing:
-            exp += f"{len(growing)} physician(s) showing growing referral activity: {', '.join(growing[:3])}. "
-        if not churning and not growing:
-            exp += "Referral patterns are stable across all physicians."
-        explanations["physician"] = exp
 
-    return explanations
+def _model_meta(key, run):
+    if not run:
+        return None
+    return {"model": run["model"], "trained_to": str(run["trained_to"]),
+            "run_at": run["run_at"].strftime('%Y-%m-%d %H:%M') if run["run_at"] else None,
+            "accuracy": _accuracy(key), "fallback_reason": (run["info"] or {}).get("fallback_reason")}
+
+
+def _forecast_shown(run, end):
+    """A forecast continues the history only when the dates picked reach the latest data."""
+    return bool(run) and str(end) >= str(run["trained_to"])
+
+
+def _pct(x):
+    return f"{x * 100:+.0f}%"
+
+
+def _storage_capacity_gb():
+    """settings storage_capacity_gb, 10 TB when absent, not a number or not above 0. Read once per
+    request (the storage section and the sidebar's form both need it: review of 2026-11-20)."""
+    if 'ai_storage_capacity_gb' not in g:
+        row = db.session.execute(text("SELECT value FROM settings WHERE key = 'storage_capacity_gb'")).fetchone()
+        try:
+            cap = float(row[0]) if row else 10240.0
+        except (TypeError, ValueError):
+            cap = 10240.0
+        g.ai_storage_capacity_gb = cap if math.isfinite(cap) and cap > 0 else 10240.0
+    return g.ai_storage_capacity_gb
+
+
+DAY_NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
 
 
 # ─────────────────────────────────────────────
@@ -156,41 +205,89 @@ def _get_storage_intelligence(start, end):
         return None
 
     dates  = [str(r[0]) for r in rows]
-    values = [float(r[1]) for r in rows]
+    values = [round(float(r[1]), 3) for r in rows]
 
-    result = _linear_forecast(dates, values, 90)
-    f_dates, f_vals, r2, slope = result
+    # total_gb is GB of images ADDED on that study_date (a daily delta, not a running total):
+    # how full the archive is now is the sum of every row ever recorded, whatever dates are picked.
+    current_gb = float(db.session.execute(text(
+        "SELECT COALESCE(SUM(total_gb), 0) FROM summary_storage_daily"
+    )).scalar() or 0.0)
 
-    current_gb    = values[-1]
-    daily_growth  = slope
-    days_to_full  = None
+    capacity_gb = _storage_capacity_gb()
 
-    # User-configurable storage capacity (from settings table, default 10 TB)
-    cap_row = db.session.execute(text(
-        "SELECT value FROM settings WHERE key = 'storage_capacity_gb'"
-    )).fetchone()
-    capacity_gb = float(cap_row[0]) if cap_row else 10240.0
+    run = _forecast_run("storage")
+    fc = _forecast_rows("storage") if run else []
+    f_dates, f_vals, f_lo, f_hi = [], [], [], []
+    daily_gb = days_to_full = soonest = latest = None
+    if fc:
+        yhat = np.array([float(r[1]) for r in fc])
+        lo = np.array([float(r[2] if r[2] is not None else r[1]) for r in fc])
+        hi = np.array([float(r[3] if r[3] is not None else r[1]) for r in fc])
+        daily_gb = round(float(yhat[:90].mean()), 2)
+        remaining = capacity_gb - current_gb
 
-    remaining = capacity_gb - current_gb
-    if daily_growth > 0:
-        days_to_full = int(remaining / daily_growth)
+        def days_until(daily):
+            if remaining <= 0:
+                return 0
+            cum = np.cumsum(daily)
+            hit = np.argmax(cum >= remaining) if (cum >= remaining).any() else None
+            if hit is not None:
+                return int(hit) + 1
+            rate = float(daily[-90:].mean())
+            return int(len(daily) + (remaining - cum[-1]) / rate) if rate > 0 else None
+        days_to_full, soonest, latest = days_until(yhat), days_until(hi), days_until(lo)
+        if _forecast_shown(run, end):
+            f_dates = [str(r[0]) for r in fc[:90]]
+            f_vals = [round(float(v), 2) for v in yhat[:90]]
+            f_lo = [round(float(v), 2) for v in lo[:90]]
+            f_hi = [round(float(v), 2) for v in hi[:90]]
 
+    cal = _calendar_names(start, f_dates[-1] if f_dates else end)
+    info = (run or {}).get("info") or {}
     data = {
         "current_gb": current_gb,
-        "daily_growth_gb": round(daily_growth, 3),
+        "daily_growth_gb": daily_gb,
         "days_to_full": days_to_full,
+        "days_to_full_soonest": soonest,
+        "days_to_full_latest": latest,
+        "full_on": (forecasting.hospital_today() + timedelta(days=days_to_full)).strftime('%d %b %Y')
+                   if days_to_full else None,
         "capacity_gb": capacity_gb,
-        "r2": r2,
+        "growth_per_year": info.get("growth_per_year"),
+        "spike_allowance": info.get("spike_allowance"),
+        "meta": _model_meta("storage", run),
         "chart": {
             "historical_dates": dates,
             "historical_vals":  values,
             "forecast_dates":   f_dates,
-            "forecast_vals":    f_vals
+            "forecast_vals":    f_vals,
+            "forecast_lower":   f_lo,
+            "forecast_upper":   f_hi,
+            "holidays": {d: n for d, (n, k) in cal.items() if k in ('closure', 'half_day')},
         }
     }
-    data["explanation"] = _generate_explanation("storage", data)["storage"]
+    data["explanation"] = _explain_storage(data)
     _ai_cache_put("storage", start, end, data)
     return data
+
+
+def _explain_storage(d):
+    gb, cap = d["current_gb"], (d["capacity_gb"] or 10240.0)      # never 0 (a hand-written setting)
+    exp = f"The archive holds {gb:,.0f} GB of {cap:,.0f} GB ({gb / cap * 100:.0f}% used). "
+    if d["daily_growth_gb"] is None:
+        return exp + "No forecast yet: it is trained every morning after the nightly ETL, or with Retrain now."
+    exp += f"The model expects about {d['daily_growth_gb']:.1f} GB a day over the next 90 days, less on weekends and holidays. "
+    if d["days_to_full"] is not None:
+        rng = ""
+        if d["days_to_full_soonest"] and d["days_to_full_latest"] and d["days_to_full_soonest"] != d["days_to_full_latest"]:
+            rng = f" (between {d['days_to_full_soonest']:,} and {d['days_to_full_latest']:,} days)"
+        exp += f"At that pace the archive is full in about {d['days_to_full']:,} days{rng}, around {d['full_on']}. "
+        if d["days_to_full"] < 180:
+            exp += "Plan more storage now. "
+    if d.get("spike_allowance"):
+        exp += (f"Large one-off loads (a few studies of hundreds of GB) are kept out of the daily pattern "
+                f"and added back as an average of {d['spike_allowance']:.1f} GB a day.")
+    return exp
 
 
 def _get_volume_intelligence(start, end):
@@ -198,13 +295,17 @@ def _get_volume_intelligence(start, end):
     if cached is not None:
         return cached
 
+    # modality from the device first (CLAUDE.md rule 5), as the forecast counts it: the same
+    # filter as utils/forecasting.VOLUME_SQL, so history and forecast count the same studies.
     rows = db.session.execute(text("""
-        SELECT study_date, COUNT(*) as cnt
-        FROM etl_didb_studies
-        WHERE study_date BETWEEN :s AND :e
-          AND COALESCE(study_modality, '') != 'SR'
-        GROUP BY study_date
-        ORDER BY study_date
+        SELECT s.study_date, COUNT(*) AS cnt
+        FROM etl_didb_studies s
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) m ON TRUE
+        WHERE s.study_date BETWEEN :s AND :e
+          AND COALESCE(m.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
+        GROUP BY s.study_date
+        ORDER BY s.study_date
     """), {"s": start, "e": end}).fetchall()
 
     if not rows or len(rows) < 5:
@@ -213,11 +314,20 @@ def _get_volume_intelligence(start, end):
     dates  = [str(r[0]) for r in rows]
     values = [int(r[1]) for r in rows]
 
-    f_dates, f_vals, r2, slope = _linear_forecast(dates, values, 90)
-    anomalies = _detect_anomalies(values, dates=dates)
+    run = _forecast_run("volume")
+    fc = _forecast_rows("volume") if _forecast_shown(run, end) else []
+    f_dates = [str(r[0]) for r in fc]
+    cal = _calendar_names(start, f_dates[-1] if f_dates else end)
+    hol = {d for d, (n, k) in cal.items() if k in ('closure', 'half_day')}
+    anomalies = _detect_anomalies(values, dates=dates, skip=hol)
 
     avg_daily = round(np.mean(values), 1)
     cur_total = sum(values)
+    normal = [(pd.Timestamp(d).dayofweek, v) for d, v in zip(dates, values) if d not in hol]
+    by_dow = {k: [v for dw, v in normal if dw == k] for k in range(7)}
+    weekday_avg = round(float(np.mean([v for dw, v in normal if dw <= 4])), 1) if any(dw <= 4 for dw, _ in normal) else None
+    sat_avg = round(float(np.mean(by_dow[5])), 1) if by_dow[5] else None
+    sun_avg = round(float(np.mean(by_dow[6])), 1) if by_dow[6] else None
 
     # Modality breakdown — prefer procedure's true modality, fall back to AE map
     mod_rows = db.session.execute(text("""
@@ -226,45 +336,123 @@ def _get_volume_intelligence(start, end):
             COUNT(*) as cnt
         FROM etl_didb_studies s
         LEFT JOIN procedure_duration_map pm ON pm.procedure_code = s.procedure_code
-        LEFT JOIN aetitle_modality_map m ON m.aetitle = s.original_storing_ae
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) m ON TRUE
         WHERE s.study_date BETWEEN :s AND :e
           AND COALESCE(m.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
         GROUP BY 1 ORDER BY 2 DESC LIMIT 8
     """), {"s": start, "e": end}).fetchall()
 
+    info = (run or {}).get("info") or {}
     data = {
         "avg_daily": avg_daily,
         "total": cur_total,
-        "slope": slope,
-        "r2": r2,
+        "weekday_avg": weekday_avg,
+        "saturday_avg": sat_avg,
+        "sunday_avg": sun_avg,
+        # Two kinds of figures (review of 2026-11-20): what lies ahead (the next days' totals, the
+        # coming holidays, the correction applied to the next days) only when the forecast is shown,
+        # i.e. the end date reaches the latest data; what the model has learnt from the history
+        # (growth per year, the weekday ratios, the holiday effects) whatever the dates picked.
+        "totals": info.get("totals") if fc else None,
+        "correction_now": info.get("correction_now") if fc else None,
+        "upcoming": (info.get("upcoming") or []) if fc else [],
+        "growth_per_year": info.get("growth_per_year"),
+        "weekday_ratio": info.get("weekday"),
+        "holiday_effect": info.get("holiday_effect") or {},
+        "meta": _model_meta("volume", run),
         "modality_split": [{"name": r.modality or "UNMAPPED", "value": int(r.cnt)} for r in mod_rows],
         "chart": {
             "historical_dates": dates,
             "historical_vals":  values,
             "forecast_dates":   f_dates,
-            "forecast_vals":    f_vals,
-            "anomaly_flags":    anomalies
+            "forecast_vals":    [round(float(r[1]), 1) for r in fc],
+            "forecast_lower":   [round(float(r[2]), 1) for r in fc],
+            "forecast_upper":   [round(float(r[3]), 1) for r in fc],
+            "anomaly_flags":    anomalies,
+            "holidays":         {d: n for d, (n, k) in cal.items() if k in ('closure', 'half_day')},
         }
     }
-    data["explanation"] = _generate_explanation("volume", data)["volume"]
+    data["explanation"] = _explain_volume(data)
     _ai_cache_put("volume", start, end, data)
     return data
+
+
+def _explain_volume(d):
+    exp = f"In the dates picked: {d['avg_daily']:.0f} studies a day on average"
+    if d["weekday_avg"]:
+        exp += f" ({d['weekday_avg']:.0f} Monday to Friday"
+        if d["saturday_avg"]:
+            exp += f", {d['saturday_avg']:.0f} on Saturdays"
+        if d["sunday_avg"]:
+            exp += f", {d['sunday_avg']:.0f} on Sundays"
+        exp += ", holidays left out)"
+    exp += ". "
+    if not d["meta"]:
+        return exp + "No forecast yet: it is trained every morning after the nightly ETL, or with Retrain now."
+    w = d.get("weekday_ratio")
+    if w and len(w) == 7:
+        exp += (f"The model has learnt that a Saturday runs at {w[5] * 100:.0f}% of a weekday and a Sunday at "
+                f"{w[6] * 100:.0f}%. ")
+    eff = d["holiday_effect"].get("closure_wd")
+    if eff:
+        exp += f"A weekday public holiday runs at about {eff * 100:.0f}% of a normal day. "
+    if d["growth_per_year"] is not None:
+        exp += f"Underlying growth: {_pct(d['growth_per_year'])} a year. "
+    if d["correction_now"] is not None and abs(d["correction_now"]) >= 0.03:
+        exp += (f"The last days ran {'above' if d['correction_now'] > 0 else 'below'} what the calendar explains, "
+                f"so the next days are pulled {abs(d['correction_now']) * 100:.0f}% "
+                f"{'up' if d['correction_now'] > 0 else 'down'} (the sequential correction). ")
+    t = d.get("totals")
+    if t:
+        exp += f"Next {t['days']} days: about {t['expected']:,.0f} studies (likely between {t['low']:,.0f} and {t['high']:,.0f}). "
+    else:
+        exp += "The forecast shows when the end date reaches the latest data. "
+    if d["upcoming"]:
+        nxt = d["upcoming"][0]
+        exp += (f"Next holiday: {pd.Timestamp(nxt['date']).strftime('%a %d %b')}, {nxt['name']}, "
+                f"about {nxt['expected']:.0f} studies expected.")
+    return exp
+
+
+# A device's average utilization above the first is "stressed", below the second (and above 0)
+# "low": settings keys, these values when absent or not a number (review of 2026-11-20; they were
+# literals). Report AI's own keys: sr_* are the Super Report's.
+_UTIL_DEFAULTS = {"ai_util_high_warn_pct": 85.0, "ai_util_low_warn_pct": 30.0}
+
+
+def _util_thresholds():
+    rows = db.session.execute(text("SELECT key, value FROM settings WHERE key = ANY(:k)"),
+                              {"k": list(_UTIL_DEFAULTS)}).fetchall()
+    out = dict(_UTIL_DEFAULTS)
+    for key, value in rows:
+        try:
+            out[key] = float(value)
+        except (TypeError, ValueError):
+            logger.warning("settings %s = %r is not a number; using %s", key, value, out[key])
+    return out["ai_util_high_warn_pct"], out["ai_util_low_warn_pct"]
 
 
 def _get_utilization_intelligence(start, end):
     cached = _ai_cache_get("utilization", start, end)
     if cached is not None:
         return cached
+    high_pct, low_pct = _util_thresholds()
 
-    # Pull utilization per AE per day using proc_duration
+    # Estimated load per device per day from procedure_duration_map, 15 minutes for a procedure
+    # code with no duration (report 25 and the forecast's DEVICE_EST_SQL do the same).
     rows = db.session.execute(text("""
         SELECT
             s.original_storing_ae,
             s.study_date,
-            COALESCE(SUM(pm.duration_minutes), 0) as load_mins
+            COALESCE(SUM(COALESCE(pm.duration_minutes, 15)), 0) as load_mins
         FROM etl_didb_studies s
         LEFT JOIN procedure_duration_map pm ON pm.procedure_code = s.procedure_code
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) m ON TRUE
         WHERE s.study_date BETWEEN :s AND :e
+          AND NULLIF(TRIM(s.original_storing_ae), '') IS NOT NULL
+          AND COALESCE(m.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
         GROUP BY 1, 2
         ORDER BY 1, 2
     """), {"s": start, "e": end}).fetchall()
@@ -278,10 +466,11 @@ def _get_utilization_intelligence(start, end):
             COUNT(*) AS cnt
         FROM etl_didb_studies s
         LEFT JOIN procedure_duration_map pm ON pm.procedure_code = s.procedure_code
-        LEFT JOIN aetitle_modality_map am ON am.aetitle = s.original_storing_ae
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) am ON TRUE
         WHERE s.study_date BETWEEN :s AND :e
-          AND s.original_storing_ae IS NOT NULL
+          AND NULLIF(TRIM(s.original_storing_ae), '') IS NOT NULL
           AND COALESCE(am.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(am.exclude_from_stats, FALSE) = FALSE
         GROUP BY 1, 2
         ORDER BY 1, 3 DESC
     """), {"s": start, "e": end}).fetchall()
@@ -292,63 +481,136 @@ def _get_utilization_intelligence(start, end):
         return None
 
     df = pd.DataFrame(rows, columns=['ae', 'study_date', 'load_mins'])
+    df['load_mins']  = pd.to_numeric(df['load_mins'], errors='coerce').fillna(0)
+    df['study_date'] = pd.to_datetime(df['study_date'])
+    df['dow']        = df['study_date'].dt.dayofweek
+    df['ae_upper']   = df['ae'].astype(str).str.upper().str.strip()
+    df['date_str']   = df['study_date'].dt.strftime('%Y-%m-%d')
 
+    # Each device's minutes open per weekday (0 = Monday .. 6 = Sunday, like pandas' dayofweek):
+    # its capacity on the Modality page (aetitle_modality_map.daily_capacity_minutes), else its
+    # weekly schedule (device_weekly_schedule), else 480. Driven from the map x 7 weekdays so a
+    # device without a schedule row still has a capacity. One row per device and weekday whatever
+    # the case of the AE titles (the map's UNIQUE is on the raw aetitle): DISTINCT ON keeps the
+    # lowest map id.
     sched = db.session.execute(text("""
-        SELECT
-            UPPER(TRIM(ws.aetitle)) AS ae,
-            ws.day_of_week,
-            COALESCE(m.daily_capacity_minutes, ws.std_opening_minutes, 480) AS std_opening_minutes
-        FROM device_weekly_schedule ws
-        LEFT JOIN aetitle_modality_map m
-            ON UPPER(TRIM(ws.aetitle)) = UPPER(TRIM(m.aetitle))
+        SELECT DISTINCT ON (UPPER(TRIM(m.aetitle)), d.day_of_week)
+            UPPER(TRIM(m.aetitle)) AS ae,
+            d.day_of_week,
+            COALESCE(m.daily_capacity_minutes, ws.std_opening_minutes, 480) AS std_opening_minutes,
+            NULLIF(TRIM(m.room_name), '') AS room_name
+        FROM aetitle_modality_map m
+        CROSS JOIN generate_series(0, 6) AS d(day_of_week)
+        LEFT JOIN device_weekly_schedule ws
+            ON UPPER(TRIM(ws.aetitle)) = UPPER(TRIM(m.aetitle)) AND ws.day_of_week = d.day_of_week
+        ORDER BY UPPER(TRIM(m.aetitle)), d.day_of_week, m.id, ws.aetitle
     """)).mappings().all()
     schedule_lookup = {(s['ae'], int(s['day_of_week'])): s['std_opening_minutes'] for s in sched}
+    # what the page calls each device: its room name on the Modality page, else the AE
+    labels = {s['ae']: s['room_name'] for s in sched if s['room_name']}
+
+    # Vectorized cap/utilization computation. This used to be a per-row
+    # iterrows() loop (re-run once per AE, plus a re-filter of the whole
+    # DataFrame per AE via df[df['ae']==ae]) — doesn't scale on wide date
+    # ranges: a year of data across dozens of AEs means tens of thousands of
+    # row-by-row Python iterations. Merge + groupby scales to large row counts.
+    sched_df = pd.DataFrame(
+        [{"ae_upper": k[0], "dow": k[1], "day_cap": v} for k, v in schedule_lookup.items()]
+    )
+    if not sched_df.empty:
+        df = df.merge(sched_df, on=["ae_upper", "dow"], how="left")
+    else:
+        df["day_cap"] = 0
+    df["day_cap"] = df["day_cap"].fillna(0)
+
+    df["util_pct"] = np.where(
+        df["day_cap"] > 0,
+        (df["load_mins"] / df["day_cap"] * 100).round(1),
+        0.0
+    )
+    df = df.sort_values(["ae", "study_date"])
 
     ae_results   = []
     all_anomalies = 0
     high_stress  = []
     low_util     = []
 
-    for ae in df['ae'].unique():
-        ae_df    = df[df['ae'] == ae].copy()
-        ae_upper = str(ae).upper().strip()
-        ae_df['study_date'] = pd.to_datetime(ae_df['study_date'])
-        ae_df['dow'] = ae_df['study_date'].dt.dayofweek
+    # the stored 30-day forecasts of each device's minutes (utils/forecasting.py), turned into
+    # utilization with the device's capacity of that weekday
+    # The training writes the AE upper case (utils/forecasting DEVICE_EST_SQL: UPPER(TRIM(...))),
+    # and the lookups below use UPPER(TRIM(ae)); both sides are put upper case here too, so a
+    # device's forecast is found whatever wrote the key (review of 2026-11-20).
+    fc_by_ae = {}
+    runs = {"device:" + r[0][len('device:'):].upper(): r for r in db.session.execute(text("""
+        SELECT series_key, model, trained_to, run_at, info FROM public.ai_forecast_run
+        WHERE series_key LIKE 'device:%'
+    """)).fetchall()}
+    for k, ds, yhat, lo, hi in db.session.execute(text("""
+        SELECT series_key, ds, yhat, yhat_lower, yhat_upper FROM public.ai_forecast
+        WHERE series_key LIKE 'device:%' ORDER BY series_key, ds
+    """)).fetchall():
+        fc_by_ae.setdefault(k[len('device:'):].upper(), []).append((ds, float(yhat), float(lo), float(hi)))
+    cal = _calendar_names(start, end)
+    hol = {d for d, (n, k) in cal.items() if k in ('closure', 'half_day')}
 
-        daily_utils = []
-        daily_dates = []
-        for _, row in ae_df.iterrows():
-            dow      = int(row['dow'])
-            day_cap  = schedule_lookup.get((ae_upper, dow), 0)
-            util_pct = round((row['load_mins'] / day_cap * 100), 1) if day_cap > 0 else 0
-            daily_utils.append(util_pct)
-            daily_dates.append(str(row['study_date'].date()))
+    for ae, ae_df in df.groupby('ae', sort=False):
+        label = labels.get(str(ae).upper().strip()) or ae
+        daily_utils = ae_df['util_pct'].tolist()
+        daily_dates = ae_df['date_str'].tolist()
 
-        avg_util   = round(np.mean(daily_utils), 1) if daily_utils else 0
-        anomalies  = _detect_anomalies(daily_utils, dates=daily_dates)
+        avg_util        = round(np.mean(daily_utils), 1) if daily_utils else 0
+        # util_pct is 0.0 where a day has no capacity, so no NaN is expected; a NaN would print
+        # "NaN%" and slip past every comparison, so it reads 0 (review of 2026-11-20)
+        if pd.isna(avg_util):
+            avg_util = 0
+        anomalies  = _detect_anomalies(daily_utils, dates=daily_dates, skip=hol)
         anom_count = sum(anomalies)
         all_anomalies += anom_count
 
-        if avg_util > 85:
-            high_stress.append(ae)
-        elif 0 < avg_util < 30:
-            low_util.append(ae)
+        if avg_util > high_pct:
+            high_stress.append(label)
+        elif 0 < avg_util < low_pct:
+            low_util.append(label)
 
-        # Forecast
-        f_dates, f_vals, r2, slope = _linear_forecast(daily_dates, daily_utils, 30) if len(daily_utils) >= 5 else ([], [], 0, 0)
+        ae_up = str(ae).upper().strip()
+        caps = [float(schedule_lookup.get((ae_up, k)) or 0) for k in range(7)]
+        no_capacity = not any(c > 0 for c in caps)
+        run = runs.get(f"device:{ae_up}")
+        f_dates, f_vals, f_lo, f_hi, f_mins = [], [], [], [], []
+        if run and str(end) >= str(run[2]):
+            for ds, yhat, lo, hi in fc_by_ae.get(ae_up, []):
+                cap = caps[ds.weekday()]
+                f_dates.append(str(ds))
+                f_mins.append(round(yhat))
+                f_vals.append(round(yhat / cap * 100, 1) if cap > 0 else None)
+                f_lo.append(round(lo / cap * 100, 1) if cap > 0 else None)
+                f_hi.append(round(hi / cap * 100, 1) if cap > 0 else None)
+        shown = [v for v in f_vals if v is not None]
+        meta = None
+        if run:
+            meta = {"model": run[1], "trained_to": str(run[2]),
+                    "run_at": run[3].strftime('%Y-%m-%d %H:%M') if run[3] else None,
+                    "accuracy": _accuracy(f"device:{ae_up}")}
 
         ae_results.append({
             "ae": ae,
+            "label": label,
             "avg_util": avg_util,
             "anomaly_count": anom_count,
-            "slope": slope,
+            "forecast_avg_util": round(float(np.mean(shown)), 1) if shown else None,
+            "forecast_minutes_per_day": round(float(np.mean(f_mins))) if f_mins else None,
+            "no_capacity": no_capacity,
+            "meta": meta,
             "modality_mix": ae_modality_mix.get(ae, []),
             "chart": {
                 "dates":          daily_dates,
                 "utils":          daily_utils,
                 "anomaly_flags":  anomalies,
                 "forecast_dates": f_dates,
-                "forecast_vals":  f_vals
+                "forecast_vals":  f_vals,
+                "forecast_lower": f_lo,
+                "forecast_upper": f_hi,
+                "holidays":       {d: n for d, (n, k) in cal.items() if k in ('closure', 'half_day')},
             }
         })
 
@@ -356,13 +618,40 @@ def _get_utilization_intelligence(start, end):
 
     data = {
         "anomaly_count": all_anomalies,
+        "high_pct":      high_pct,
+        "low_pct":       low_pct,
         "high_stress":   high_stress,
         "low_util":      low_util,
+        "no_capacity":   [a["label"] for a in ae_results if a["no_capacity"]],
         "ae_list":       ae_results
     }
-    data["explanation"] = _generate_explanation("utilization", data)["utilization"]
+    data["explanation"] = _explain_utilization(data)
     _ai_cache_put("utilization", start, end, data)
     return data
+
+
+def _explain_utilization(d):
+    exp = (f"{d['anomaly_count']} unusual days across the devices (a day far from that device's normal "
+           f"for the same weekday; holidays are not counted). ")
+    hi, lo = d.get("high_pct", 85.0), d.get("low_pct", 30.0)
+    if d["high_stress"]:
+        exp += f"Running above {hi:g}% on average: {', '.join(d['high_stress'][:3])}. "
+    if d["low_util"]:
+        exp += f"Below {lo:g}%: {', '.join(d['low_util'][:3])}. "
+    if d["no_capacity"]:
+        exp += (f"{len(d['no_capacity'])} device(s) have no opening minutes on the Modality page "
+                f"({', '.join(d['no_capacity'][:4])}), so their utilization cannot be worked out; "
+                f"their forecast is shown in minutes. ")
+    if any(a["meta"] for a in d["ae_list"]):
+        exp += ("Each device's next 30 days are forecast from its own weekly pattern and the holiday "
+                "calendar, then divided by its opening minutes of that weekday.")
+    else:
+        exp += "No forecast yet: it is trained every morning after the nightly ETL, or with Retrain now."
+    return exp
+
+
+_PHYSICIAN = """COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.referring_physician_first_name,
+                s.referring_physician_last_name)), ''), 'Unknown')"""
 
 
 def _get_physician_intelligence(start, end):
@@ -370,17 +659,14 @@ def _get_physician_intelligence(start, end):
     if cached is not None:
         return cached
 
-    rows = db.session.execute(text("""
-        SELECT
-            COALESCE(NULLIF(TRIM(CONCAT_WS(' ',
-                referring_physician_first_name,
-                referring_physician_last_name)), ''), 'Unknown') as physician,
-            TO_CHAR(study_date, 'YYYY-MM') as month,
-            COUNT(*) as cnt
-        FROM etl_didb_studies
-        WHERE study_date BETWEEN :s AND :e
-          AND referring_physician_first_name IS NOT NULL
-          AND COALESCE(study_modality, '') != 'SR'
+    rows = db.session.execute(text(f"""
+        SELECT {_PHYSICIAN} AS physician, TO_CHAR(s.study_date, 'YYYY-MM') AS month, COUNT(*) AS cnt
+        FROM etl_didb_studies s
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) am ON TRUE
+        WHERE s.study_date BETWEEN :s AND :e
+          AND s.referring_physician_first_name IS NOT NULL
+          AND COALESCE(am.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(am.exclude_from_stats, FALSE) = FALSE
         GROUP BY 1, 2
         ORDER BY 1, 2
     """), {"s": start, "e": end}).fetchall()
@@ -391,19 +677,18 @@ def _get_physician_intelligence(start, end):
     df = pd.DataFrame(rows, columns=['physician', 'month', 'cnt'])
 
     # Per-physician modality referral pattern
-    phys_mod_rows = db.session.execute(text("""
+    phys_mod_rows = db.session.execute(text(f"""
         SELECT
-            COALESCE(NULLIF(TRIM(CONCAT_WS(' ',
-                referring_physician_first_name,
-                referring_physician_last_name)), ''), 'Unknown') as physician,
+            {_PHYSICIAN} AS physician,
             UPPER(TRIM(COALESCE(pm.modality, am.modality, s.study_modality))) AS modality,
             COUNT(*) as cnt
         FROM etl_didb_studies s
         LEFT JOIN procedure_duration_map pm ON pm.procedure_code = s.procedure_code
-        LEFT JOIN aetitle_modality_map am ON am.aetitle = s.original_storing_ae
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) am ON TRUE
         WHERE s.study_date BETWEEN :s AND :e
           AND s.referring_physician_first_name IS NOT NULL
           AND COALESCE(am.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(am.exclude_from_stats, FALSE) = FALSE
         GROUP BY 1, 2
         ORDER BY 1, 3 DESC
     """), {"s": start, "e": end}).fetchall()
@@ -411,38 +696,57 @@ def _get_physician_intelligence(start, end):
     for r in phys_mod_rows:
         phys_modality_map.setdefault(r[0], []).append({"modality": r[1] or "UNMAPPED", "count": int(r[2])})
 
-    physician_data = []
-    churning = []
-    growing  = []
+    # Each referrer's real numbers: the 13 weeks to the end date against the same 13 weeks a year
+    # earlier (utils/forecasting.referrer_trends). Not a straight line through monthly counts,
+    # which read the current, unfinished month as a drop for everyone.
+    r0, r1, l0, l1 = forecasting.referrer_windows(end)
+    counts = db.session.execute(text(f"""
+        SELECT {_PHYSICIAN} AS physician,
+               COUNT(*) FILTER (WHERE s.study_date BETWEEN :r0 AND :r1) AS recent,
+               COUNT(*) FILTER (WHERE s.study_date BETWEEN :l0 AND :l1) AS last_year
+        FROM etl_didb_studies s
+        LEFT JOIN LATERAL (SELECT m0.modality, m0.exclude_from_stats FROM aetitle_modality_map m0 WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) ORDER BY m0.id LIMIT 1) am ON TRUE
+        WHERE (s.study_date BETWEEN :r0 AND :r1 OR s.study_date BETWEEN :l0 AND :l1)
+          AND COALESCE(am.modality, s.study_modality, '') != 'SR'
+          AND COALESCE(am.exclude_from_stats, FALSE) = FALSE
+        GROUP BY 1
+    """), {"r0": r0, "r1": r1, "l0": l0, "l1": l1}).fetchall()
+    # The site's figures count EVERY study, a named referrer or not ('Unknown' included): it is
+    # the site as a whole. The referrers' trends leave 'Unknown' out (it is nobody). Said in
+    # _explain_physician.
+    hosp_recent, hosp_last = sum(r[1] for r in counts), sum(r[2] for r in counts)
+    trend = forecasting.referrer_trends({r[0]: r[1] for r in counts if r[0] != 'Unknown'},
+                                        {r[0]: r[2] for r in counts if r[0] != 'Unknown'})
+    keys = ("status", "grade", "recent", "last_year", "change_pct", "diff", "certain")
+    # Last year's 13 weeks before go-live, or not loaded yet by the ETL's history backfill: every
+    # referrer would read as growing or new. The lists stay empty and the explanation says why.
+    go_live = get_go_live_date()
+    gap = forecasting.unloaded_days(db.session.connection(), forecasting.hospital_today())
+    incomplete = bool((go_live and l0 < go_live) or (gap and l0 <= gap[1] and l1 >= gap[0]))
+    churning = [] if incomplete else sorted(
+        (n for n, t in trend.items() if t["listed"] and t["status"] in ("stopped", "declining")),
+        key=lambda n: trend[n]["diff"])
+    growing = [] if incomplete else sorted(
+        (n for n, t in trend.items() if t["listed"] and t["status"] in ("new", "growing")),
+        key=lambda n: -trend[n]["diff"])
 
+    physician_data = []
     for physician, p_df in df.groupby('physician'):
         if physician == 'Unknown':
             continue
+        t = trend.get(physician)
+        by_month = dict(zip(p_df['month'], p_df['cnt']))
         months = p_df['month'].tolist()
-        counts = p_df['cnt'].tolist()
-        total  = sum(counts)
-
-        # Forecast
-        if len(counts) >= 3:
-            f_dates, f_vals, r2, slope = _linear_forecast(months, counts, 3)
-        else:
-            f_dates, f_vals, r2, slope = [], [], 0, 0
-
-        if slope < -0.5 and len(counts) >= 2:
-            churning.append(physician)
-        elif slope > 0.5 and len(counts) >= 2:
-            growing.append(physician)
-
+        prev = [by_month.get(f"{int(m[:4]) - 1}{m[4:]}") for m in months]
         physician_data.append({
             "name":         physician,
-            "total":        total,
-            "slope":        slope,
+            "total":        int(p_df['cnt'].sum()),
+            "trend":        {k: t[k] for k in keys} if t else None,
             "modality_mix": phys_modality_map.get(physician, []),
             "chart": {
-                "months":         months,
-                "counts":         counts,
-                "forecast_months": f_dates,
-                "forecast_vals":   f_vals
+                "months":    months,
+                "counts":    [int(c) for c in p_df['cnt'].tolist()],
+                "last_year": [int(v) if v is not None else None for v in prev],
             }
         })
 
@@ -452,58 +756,116 @@ def _get_physician_intelligence(start, end):
 
     data = {
         "physicians": physician_data,
-        "churning":   churning[:5],
-        "growing":    growing[:5]
+        "churning":   [{"name": n, **{k: trend[n][k] for k in keys}} for n in churning[:10]],
+        "growing":    [{"name": n, **{k: trend[n][k] for k in keys}} for n in growing[:10]],
+        "counts":     {s: sum(1 for t in trend.values() if t["status"] == s)
+                       for s in ("stopped", "declining", "steady", "growing", "new")},
+        "hospital":   {"recent": hosp_recent, "last_year": hosp_last,
+                       "change_pct": round((hosp_recent / hosp_last - 1) * 100) if hosp_last else None},
+        "window":     {"recent_from": str(r0), "to": str(r1), "last_from": str(l0), "last_to": str(l1)},
+        "last_year_incomplete": incomplete,
     }
-    data["explanation"] = _generate_explanation("physician", data)["physician"]
+    data["explanation"] = _explain_physician(data)
     _ai_cache_put("physician", start, end, data)
     return data
 
 
+def _explain_physician(d):
+    w, h, c = d["window"], d["hospital"], d["counts"]
+    fmt = lambda x: pd.Timestamp(x).strftime('%d %b %Y')
+    exp = (f"Each referrer's studies in the last 13 weeks ({fmt(w['recent_from'])} to {fmt(w['to'])}) against "
+           f"the same 13 weeks a year earlier, so the season and holidays line up. ")
+    if d.get("last_year_incomplete"):
+        return exp + (f"Those weeks a year earlier ({fmt(w['last_from'])} to {fmt(w['last_to'])}) are before go-live "
+                      f"or not loaded yet by the ETL (history is loaded a few days per night), so no referrer is "
+                      f"listed as gaining or losing: the comparison would only show the missing history.")
+    if h["change_pct"] is not None:
+        exp += (f"The site as a whole (every study, with or without a named referrer): {h['recent']:,} studies "
+                f"against {h['last_year']:,} ({h['change_pct']:+d}%), so a referrer near {h['change_pct']:+d}% is "
+                f"moving with the site. ")
+    exp += (f"{c['declining']} referrers are down 10% or more, {c['stopped']} stopped, {c['growing']} are up 10% "
+            f"or more, {c['new']} are new, {c['steady']} are within 10%. ")
+    if d["churning"]:
+        exp += "Largest losses: " + ", ".join(
+            f"{x['name']} ({x['diff']:+d} studies)" for x in d["churning"][:3]) + ". "
+    if d["growing"]:
+        exp += "Largest gains: " + ", ".join(
+            f"{x['name']} ({x['diff']:+d} studies)" for x in d["growing"][:3]) + "."
+    return exp
+
+
 # ─────────────────────────────────────────────
-#  ROUTE
+#  ROUTES
 # ─────────────────────────────────────────────
+
+# Maps the tab name used in the URL/DOM ('util', not 'utilization' -- that
+# mismatch is pre-existing, the data dict has always used 'utilization'; the same pairing is in
+# report_ai.html's dataKeyFor() and its panels loop, which reads this table) to
+# (data dict key, fetch function, partial template). Single source of truth
+# for both the main route's eager tab and the on-demand panel endpoint below,
+# so the two can never drift out of sync on which function/template a tab maps to.
+_SECTION_CONFIG = {
+    'storage':   ('storage',     _get_storage_intelligence,     '_ai_panel_storage.html'),
+    'volume':    ('volume',      _get_volume_intelligence,      '_ai_panel_volume.html'),
+    'util':      ('utilization', _get_utilization_intelligence, '_ai_panel_util.html'),
+    'physician': ('physician',   _get_physician_intelligence,   '_ai_panel_physician.html'),
+}
+
+
+def _fetch_section(tab_name, start, end):
+    """(data, failed) for one section. A failure is logged and rolled back, and said as such on
+    the page ("could not compute", the partials' section_error branch, an ERROR badge): it used to
+    come back as None, which read exactly like "no data" (review of 2026-11-20)."""
+    _, fn, _ = _SECTION_CONFIG[tab_name]
+    try:
+        return fn(start, end), False
+    except Exception as exc:
+        logger.error(f"[report_ai] {fn.__name__} failed: {exc}", exc_info=True)
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        return None, True
+
+
+def _resolve_date_range(values):
+    """start, end as 'YYYY-MM-DD'. Empty or unreadable dates take the defaults (the report start
+    date, today) instead of reaching a query: ?start_date=&end_date= used to give '' (review of
+    2026-11-20). Dates the wrong way round are swapped."""
+    go_live = get_report_start_date() or forecasting.TRAIN_FROM
+
+    def day(raw, default):
+        try:
+            return datetime.strptime(str(raw or '').strip(), '%Y-%m-%d').date()
+        except ValueError:
+            return default
+    start = day(values.get("start_date"), go_live)
+    end = day(values.get("end_date"), forecasting.hospital_today())
+    if end < start:
+        start, end = end, start
+    return start.strftime('%Y-%m-%d'), end.strftime('%Y-%m-%d')
+
 
 @report_ai_bp.route("/report/ai", methods=["GET", "POST"])
 @login_required
 def report_ai():
-    if current_user.role not in ('admin', 'viewer') and not user_has_page(current_user, 'report_ai'):
+    if not _can_view(current_user):
         abort(403)
-    go_live = get_report_start_date() or date(2025, 1, 1)
-    today   = date.today()
-
-    start = request.values.get("start_date", go_live.strftime('%Y-%m-%d'))
-    end   = request.values.get("end_date",   today.strftime('%Y-%m-%d'))
+    start, end = _resolve_date_range(request.values)
     active_tab = request.values.get("tab", "storage")
+    if active_tab not in _SECTION_CONFIG:
+        active_tab = "storage"
+    active_data_key = _SECTION_CONFIG[active_tab][0]
 
-    def _safe(fn, *args):
-        try:
-            return fn(*args)
-        except Exception as exc:
-            logger.error(f"[report_ai] {fn.__name__} failed: {exc}", exc_info=True)
-            try:
-                db.session.rollback()
-            except Exception:
-                pass
-            return None
+    # Only the tab actually being shown is computed on page load -- the other
+    # three are fetched on demand by report_ai_panel() below, only if/when the
+    # user clicks over to them. All 4 used to be computed unconditionally on
+    # every load (each with its own DB round-trips + numpy/pandas regression)
+    # even though a given visit typically only looks at one or two tabs.
+    active_data, section_error = _fetch_section(active_tab, start, end)
+    data = {active_data_key: active_data}
 
-    storage     = _safe(_get_storage_intelligence,     start, end)
-    volume      = _safe(_get_volume_intelligence,      start, end)
-    utilization = _safe(_get_utilization_intelligence, start, end)
-    physician   = _safe(_get_physician_intelligence,   start, end)
-
-    data = {
-        "storage":     storage,
-        "volume":      volume,
-        "utilization": utilization,
-        "physician":   physician
-    }
-
-    # Load current storage capacity setting for the form
-    cap_row = db.session.execute(text(
-        "SELECT value FROM settings WHERE key = 'storage_capacity_gb'"
-    )).fetchone()
-    storage_capacity_gb = float(cap_row[0]) if cap_row else 10240.0
+    storage_capacity_gb = _storage_capacity_gb()       # the sidebar's form; read once per request
 
     ui_theme = getattr(current_user, "ui_theme", None) or "dark"
 
@@ -514,20 +876,49 @@ def report_ai():
         display_start=start,
         display_end=end,
         active_tab=active_tab,
+        active_data_key=active_data_key,
+        panels=[(tab, cfg[2]) for tab, cfg in _SECTION_CONFIG.items()],    # tab, partial
+        section_error=section_error,
         storage_capacity_gb=storage_capacity_gb,
         ui_theme=ui_theme,
     )
 
 
+@report_ai_bp.route("/report/ai/panel/<section>", methods=["GET"])
+@login_required
+def report_ai_panel(section):
+    """On-demand fetch for one AI-intelligence tab, triggered by switchTab()
+    in report_ai.html the first time a user opens that tab. Returns the same
+    partial markup the main route would have inlined had that tab been the
+    active one, plus the raw section data (for chart init on the client)."""
+    if not _can_view(current_user):
+        abort(403)
+    if section not in _SECTION_CONFIG:
+        abort(404)
+    data_key, _, template = _SECTION_CONFIG[section]
+
+    start, end = _resolve_date_range(request.args)
+    section_data, failed = _fetch_section(section, start, end)
+    # the partials use only data.<key> (and their own macros): checked 2026-11-20
+    html = render_template(template, data={data_key: section_data}, section_error=failed)
+    return jsonify({"html": html, "data": section_data, "error": failed})
+
+
 @report_ai_bp.route("/report/ai/storage-capacity", methods=["POST"])
 @login_required
 def save_storage_capacity():
-    if current_user.role != 'admin':
+    if not _is_admin(current_user):
         return jsonify({"status": "error", "message": "Admin only"}), 403
+    # A body that is not JSON, or a value that is not a number, is the sender's mistake: 400, not
+    # 500 (review of 2026-11-20). "1,024" reads as 1024.
+    body = request.get_json(silent=True) or {}
     try:
-        val = float(request.get_json(force=True).get("capacity_gb", 0))
-        if val <= 0:
-            return jsonify({"status": "error", "message": "Must be > 0"}), 400
+        val = float(str(body.get("capacity_gb", "")).replace(",", "").strip())
+    except ValueError:
+        return jsonify({"status": "error", "message": "The capacity must be a number of GB"}), 400
+    if not math.isfinite(val) or val <= 0:
+        return jsonify({"status": "error", "message": "Must be > 0"}), 400
+    try:
         exists = db.session.execute(text(
             "SELECT 1 FROM settings WHERE key = 'storage_capacity_gb'"
         )).fetchone()
@@ -540,7 +931,115 @@ def save_storage_capacity():
                 "INSERT INTO settings (key, value) VALUES ('storage_capacity_gb', :v)"
             ), {"v": str(val)})
         db.session.commit()
+        _clear_ai_cache()
         return jsonify({"status": "success", "capacity_gb": val})
     except Exception as e:
         db.session.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
+
+
+# ─────────────────────────────────────────────
+#  CALENDAR AND RETRAIN (admins)
+# ─────────────────────────────────────────────
+
+def _calendar_json(row):
+    return {"id": row[0], "start_date": str(row[1]), "end_date": str(row[2]), "name": row[3],
+            "kind": row[4], "kind_label": forecasting.KIND_LABELS.get(row[4], row[4]), "source": row[5]}
+
+
+@report_ai_bp.route("/report/ai/calendar", methods=["GET"])
+@login_required
+def calendar_list():
+    """The holiday calendar the forecasts use (Côte d'Ivoire's public holidays, editable)."""
+    if not _can_view(current_user):
+        abort(403)
+    rows = db.session.execute(text("""
+        SELECT id, start_date, end_date, name, kind, source FROM public.ai_calendar
+        ORDER BY start_date, id
+    """)).fetchall()
+    return jsonify({"rows": [_calendar_json(r) for r in rows], "kinds": forecasting.KIND_LABELS,
+                    "can_edit": _is_admin(current_user)})
+
+
+def _parse_day(raw):
+    return datetime.strptime(str(raw or '').strip(), '%Y-%m-%d').date()
+
+
+@report_ai_bp.route("/report/ai/calendar", methods=["POST"])
+@login_required
+def calendar_add():
+    if not _is_admin(current_user):
+        return jsonify({"status": "error", "message": "Only administrators can change the calendar"}), 403
+    body = request.get_json(silent=True) or {}
+    try:
+        start = _parse_day(body.get("start_date"))
+        end = _parse_day(body.get("end_date") or body.get("start_date"))
+    except ValueError:
+        return jsonify({"status": "error", "message": "Dates as YYYY-MM-DD"}), 400
+    name = str(body.get("name") or "").strip()
+    kind = str(body.get("kind") or "").strip()
+    if end < start or (end - start).days > 366:
+        return jsonify({"status": "error", "message": "The end date must be on or after the start, within a year"}), 400
+    if not name or len(name) > 120:
+        return jsonify({"status": "error", "message": "A name of 1 to 120 characters"}), 400
+    if kind not in forecasting.KINDS:
+        return jsonify({"status": "error", "message": "Unknown kind"}), 400
+    return _save_calendar(start, end, name, kind)
+
+
+def _save_calendar(start, end, name, kind):
+    row = db.session.execute(text("""
+        INSERT INTO public.ai_calendar (start_date, end_date, name, kind, source, created_by)
+        VALUES (:s, :e, :n, :k, 'user', :u)
+        ON CONFLICT (start_date, name) DO UPDATE
+            SET end_date = EXCLUDED.end_date, kind = EXCLUDED.kind, source = 'user',
+                created_by = EXCLUDED.created_by, created_at = now()
+        RETURNING id, start_date, end_date, name, kind, source
+    """), {"s": start, "e": end, "n": name, "k": kind, "u": current_user.username}).fetchone()
+    db.session.commit()
+    _clear_ai_cache()
+    return jsonify({"status": "success", "row": _calendar_json(row)})
+
+
+@report_ai_bp.route("/report/ai/calendar/<int:cid>/delete", methods=["POST"])
+@login_required
+def calendar_delete(cid):
+    if not _is_admin(current_user):
+        return jsonify({"status": "error", "message": "Only administrators can change the calendar"}), 403
+    return _delete_calendar(cid)
+
+
+def _delete_calendar(cid):
+    gone = db.session.execute(text("DELETE FROM public.ai_calendar WHERE id = :i"), {"i": cid}).rowcount
+    db.session.commit()
+    _clear_ai_cache()
+    if not gone:
+        return jsonify({"status": "error", "message": "Not found"}), 404
+    return jsonify({"status": "success"})
+
+
+@report_ai_bp.route("/report/ai/retrain", methods=["POST"])
+@login_required
+def retrain():
+    """Retrain the forecasts in the background (about a minute)."""
+    if not _is_admin(current_user):
+        return jsonify({"status": "error", "message": "Only administrators can retrain"}), 403
+    started = forecasting.start_background(current_app._get_current_object())
+    _clear_ai_cache()
+    return jsonify({"status": "started" if started else "running"})
+
+
+@report_ai_bp.route("/report/ai/status", methods=["GET"])
+@login_required
+def forecast_status():
+    if not _can_view(current_user):
+        abort(403)
+    rows = db.session.execute(text("""
+        SELECT series_key, model, trained_to, run_at FROM public.ai_forecast_run ORDER BY series_key
+    """)).fetchall()
+    # No cache clearing here: a finished run changes forecasting.generation(), part of the cache
+    # key. Clearing on every call made while idle emptied the cache for good as soon as anything
+    # polled this endpoint (review of 2026-11-20).
+    return jsonify({"running": forecasting.is_running(),
+                    "series": [{"key": r[0], "model": r[1], "trained_to": str(r[2]),
+                                "run_at": r[3].strftime('%Y-%m-%d %H:%M') if r[3] else None} for r in rows]})

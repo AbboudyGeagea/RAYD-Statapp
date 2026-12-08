@@ -584,6 +584,134 @@ const ChartExplanations = {
       valueMeaning: 'Heatmap: rows = weekday, columns = hour, colour = how many reports the radiologist signed in that hour, added up over the period; click a box to list the accessions signed in it, with a Copy button. First / Last Signature = the average time of each working day’s first and last signature. Inactive Intervals / Day = average number of gaps of 20 minutes or more between two consecutive signatures on the same day; Avg Interval Duration = their average length. Days = days with at least one signature. Daily Log = the last 60 working days: first and last signature, reports signed, span in hours, and the intervals. Enhanced View relabels the same numbers (Arrival, Departure, Breaks) and marks intervals by length: ☕ up to 35 min, 🚬 36–70 min, 🏃 over 70 min; a first signature at 10:00 or later is shown in amber. PNG exports a radiologist’s card with its daily log.',
       interpretation: 'Shows working patterns: when reading starts and ends, the busiest hours, and how evenly reports are signed. Compare the heatmap with when studies arrive to see whether reading keeps up.',
       caveats: 'A signature is not presence. Between two signatures a radiologist may be reading a long case, dictating, doing procedures, teaching or in a meeting; signing in batches makes the day look shorter and the gaps longer; a night shift is split at midnight into two days. The Enhanced View labels are informal shorthand, not attendance records, and should not be used for staffing or HR decisions on their own.'
+    },
+
+    // ── Report AI — forecasts (utils/forecasting.py, Farah since 2026-12-08) ──────
+    'ai-report': {
+      title: 'AI Intelligence',
+      purpose: 'Forecasts of the archive’s storage, the daily study volume and each device’s workload, and the referring physicians whose referrals changed clearly.',
+      valueMeaning: 'History comes from the dates picked on the left. Forecasts are trained every morning at 06:30, after the nightly ETL, on everything since go-live (01/08/2024), and start the day after the latest data, so they show when the end date is today or yesterday.',
+      interpretation: 'Use it to plan staffing around holidays, to see which devices will run hot in the next month, and to know how long the archive lasts. The forecast range matters as much as the line: plan for its upper edge when capacity is tight.'
+    },
+    'ai-model': {
+      title: 'How the forecasts are made',
+      purpose: 'A Prophet model learns, from the site’s own history, its weekly pattern, its growth, and what each kind of holiday does (its yearly season too, once two years of history are loaded). A second step learns from the model’s own errors of the last 14 days and pulls the next days the same way (if the last days ran above the forecast, the next ones are raised), fading over the following days.',
+      valueMeaning: 'The same model as at LAUMC, where it was chosen on a 15-month test: the straight line used before missed the daily volume by 67 % on average, this model by about 15 %. Days the ETL has not loaded yet (history is loaded a few days per night) are treated as unknown, never as days without studies. Periods marked unusual in the calendar are left out of training.',
+      interpretation: 'Part of the day-to-day variation (walk-ins, urgent requests) cannot be predicted by any model, so read single days with their range. The next-day error under each chart says how the model has done over the last 30 days. With less than 120 days of history the page uses the average of the last same weekdays instead, and says so.'
+    },
+    'ai-calendar': {
+      title: 'Holidays & closures',
+      purpose: 'The list of holidays and closures the forecasts use. Seeded with Côte d’Ivoire’s public holidays from 2024 to 2028.',
+      valueMeaning: 'Closed = a public holiday: the model learns from the history how much such a day lowers the volume. Half day = a shortened day. No effect = listed but worked. Unusual period = left out of training (strike, outage, unrest).',
+      interpretation: 'Korité, Tabaski, Maouloud and the Nuit du Destin follow the moon: dates marked "(estimate)" should be corrected when they are announced. Add one-off closures as they happen. Changes count from the next training, tomorrow morning or with Retrain now.'
+    },
+    'ai-storage-current': {
+      title: 'Current Storage',
+      purpose: 'How much the archive holds now: every GB of images stored since RAYD started counting, whatever dates are picked.',
+      valueMeaning: 'GB, against the capacity set in the sidebar (administrators can change it). While the ETL is still loading history, older images are not counted yet.',
+      interpretation: 'If the capacity is not the archive’s real size, the days to capacity are wrong: check the capacity first.'
+    },
+    'ai-storage-daily': {
+      title: 'Expected per Day',
+      purpose: 'The GB a day the model expects over the next 90 days, on average.',
+      valueMeaning: 'Weekdays store more, weekends and holidays much less; this is the average over all of them. Large one-off loads (a few studies of hundreds of GB) are kept out of the daily pattern and added back as their yearly average.',
+      interpretation: 'A rise from one month to the next usually means more CT or MR studies, or a protocol that stores thinner slices.'
+    },
+    'ai-storage-full': {
+      title: 'Days to Capacity',
+      purpose: 'How many days until the archive is full at the forecast pace, and the date.',
+      valueMeaning: 'The forecast GB per day are added up from today until they fill the free space; past the 2-year forecast, the pace of its last 90 days is continued. The range below uses the forecast’s high and low edges.',
+      interpretation: 'Plan new storage well before the soonest date of the range. Years ahead it is a guide, not a date.'
+    },
+    'ai-storage-chart': {
+      title: 'GB Stored per Day + 90-Day Forecast',
+      purpose: 'The GB of images stored each day in the dates picked, followed by the next 90 days of forecast.',
+      valueMeaning: 'Solid line = what was stored. Dashed line = the forecast; shaded = its likely range. Hover a day for its holiday, if any.',
+      interpretation: 'Single tall spikes are one-off loads, not a trend. The weekly saw-tooth is weekends. Days the ETL has not loaded yet read as zero on the chart.'
+    },
+    'ai-volume-total': {
+      title: 'Total Studies',
+      purpose: 'Studies in the dates picked.',
+      valueMeaning: 'One study per PACS study. Structured reports (SR) and devices excluded from statistics on the Modality page are left out; the modality comes from the device first.',
+      interpretation: 'Compare with the same dates of last year to see growth.'
+    },
+    'ai-volume-avg': {
+      title: 'Per Day',
+      purpose: 'Average studies a day in the dates picked, and the average Monday to Friday, Saturday and Sunday.',
+      valueMeaning: 'The weekday split leaves holidays out, so a holiday week does not lower the Monday-to-Friday figure.',
+      interpretation: 'Staff the weekend from the Saturday and Sunday figures, not from the overall average.'
+    },
+    'ai-volume-next': {
+      title: 'Next 90 Days',
+      purpose: 'How many studies the model expects in the next 90 days, with the likely range.',
+      valueMeaning: 'The sum of the daily forecast, holidays included. The range is the sum of the daily low and high edges, so it is wide on purpose.',
+      interpretation: 'Use it for staffing and consumables. A month of actuals running near the high edge means demand is rising faster than the trend.'
+    },
+    'ai-volume-growth': {
+      title: 'Growth',
+      purpose: 'The underlying growth of daily volume over the last year, once the weekly pattern and holidays are taken out.',
+      valueMeaning: 'In % a year, from the model’s trend. Shown once more than a year of history is loaded.',
+      interpretation: 'A trend that flattens or turns negative is worth discussing with the referring doctors before it shows in monthly totals.'
+    },
+    'ai-volume-chart': {
+      title: 'Daily Study Volume + 90-Day Forecast',
+      purpose: 'Studies each day in the dates picked, followed by the next 90 days of forecast.',
+      valueMeaning: 'Blue bars = studies; purple bars = holidays. Red dots = unusual days, far from that weekday’s normal (holidays are not counted). Dashed line = forecast, shaded = its likely range, where about 8 days in 10 should fall.',
+      interpretation: 'The forecast dips on weekends and holidays because the site does: that is the point of the model. Several unusual days in a row point at something real: a device down, a strike, an ETL gap.'
+    },
+    'ai-volume-upcoming': {
+      title: 'Coming Holidays',
+      purpose: 'The holidays and half days in the next 90 days, from the calendar, with the studies the model expects on each.',
+      valueMeaning: 'Expected = the forecast for that day, which already includes how such a day has run in the history.',
+      interpretation: 'If a date is wrong (a Korité or Tabaski announced a day later), correct it in Holidays & closures.'
+    },
+    'ai-volume-mod': {
+      title: 'Volume Split by Modality',
+      purpose: 'Share of the studies of the dates picked, per modality.',
+      valueMeaning: 'Modality from the procedure first, then the device.',
+      interpretation: 'A share that moves over months shows where growth comes from.'
+    },
+    'ai-util-anomalies': {
+      title: 'Unusual Days',
+      purpose: 'Device-days far from that device’s normal for the same weekday, in the dates picked.',
+      valueMeaning: 'More than two standard deviations from the device’s average for that weekday (the day itself left out). Holidays are not counted: the calendar explains them.',
+      interpretation: 'A run of unusual days on one device usually means it was down or overbooked.'
+    },
+    'ai-util-high': {
+      title: 'Above the high limit',
+      purpose: 'Devices whose average utilization in the dates picked is above the high limit: 85 % unless an administrator has changed it (setting ai_util_high_warn_pct).',
+      valueMeaning: 'Utilization = minutes of exams, estimated from the procedure durations (15 minutes for a procedure without one) ÷ the device’s opening minutes (Modality page: daily capacity, else its weekly schedule).',
+      interpretation: 'These devices have no slack: delays and overtime follow. Check their 30-day forecast.'
+    },
+    'ai-util-low': {
+      title: 'Below the low limit',
+      purpose: 'Devices whose average utilization in the dates picked is between 0 and the low limit: 30 % unless an administrator has changed it (setting ai_util_low_warn_pct).',
+      valueMeaning: 'Same calculation as the high limit. Devices with no opening minutes are not counted here.',
+      interpretation: 'Low use can mean spare capacity, a capacity on the Modality page that is wider than the device really runs, or procedure durations that are too short.'
+    },
+    'ai-util-chart': {
+      title: 'Device Utilization + 30-Day Forecast',
+      purpose: 'The chosen device’s daily utilization in the dates picked, and the next 30 days.',
+      valueMeaning: 'Blue = utilization; red dots = unusual days. Orange dashed = forecast, shaded = its likely range. The forecast is of the device’s minutes, divided by its opening minutes that weekday.',
+      interpretation: 'A device with no opening minutes has no utilization, so its forecast is given in minutes in the line above the chart. A forecast that sits above the high limit for weeks is a device to relieve.'
+    },
+    'ai-phys-changes': {
+      title: 'Biggest changes',
+      purpose: 'Referring physicians whose studies in the last 13 weeks moved most against the same 13 weeks a year earlier, and those who stopped or are new.',
+      valueMeaning: 'Each name shows the studies gained or lost and the change in %. Listed: stopped (10 % or less of last year), new (none last year, 10 or more now), and changes of 20 % or more with enough studies not to be chance. Biggest loss or gain in studies first. Hover a name for both counts.',
+      interpretation: 'Start with the top of the red list: those are the most studies lost. Compare each % with the site’s own change given above the table: a referrer moving with the site is not a change of their own. Needs a year of history: before that, everyone is new.'
+    },
+    'ai-phys-table': {
+      title: 'Top 20 Referring Physicians',
+      purpose: 'The 20 physicians with most studies in the dates picked, and each one’s last 13 weeks against the same 13 weeks a year earlier.',
+      valueMeaning: 'Studies = in the dates picked. Last 13 weeks = to the end date. Same weeks last year = the same 13 weeks, 52 weeks earlier, so season and holidays line up. Change: steady within 10 %, then slight (10–20 %), clear (20–40 %), sharp (over 40 %); a ? means too few studies to rule out chance.',
+      interpretation: 'The end date sets the 13 weeks: move it to look at another quarter. A physician down while the site is up is losing ground even if the % looks small.'
+    },
+    'ai-phys-chart': {
+      title: 'Monthly Referrals',
+      purpose: 'The chosen physician’s studies per month in the dates picked, with the same month a year earlier.',
+      valueMeaning: 'Bars = studies per month, red when down or stopped, green when up or new (last 13 weeks against a year earlier). Dashed line = the same month last year.',
+      interpretation: 'Bars below the dashed line month after month are a real decline. The current month is not finished, so its bar is short.'
     }
   },
 
