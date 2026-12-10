@@ -5,7 +5,8 @@ Standalone medspaCy batch processor. Runs as a separate Docker container
 so medspaCy's RAM footprint and native deps are isolated from the main app.
 
 Polls hl7_oru_reports every 60 seconds, processes unanalyzed rows in chunks,
-writes results to hl7_oru_analysis.
+writes results to hl7_oru_analysis. Rows written by an older model version are
+analysed again in place, a chunk at a time (run_upgrade).
 
 Also keeps the TF-IDF/K-means analysis (ai_nlp_cache) up to date on its own
 (run_scoring), and polls oru_nlp_jobs every few seconds for "Rebuild clusters"
@@ -309,7 +310,9 @@ def _clean_text(t):
     return (t or '').lower().replace('’', "'")[:8000]
 
 
-def _affirmed_phrases_batch(texts):
+def _affirmed_phrases_batch(texts, strict=False):
+    """strict: raise instead of falling back to the rule-based matcher, for the upgrade
+    pass, which must never stamp a fallback result with the medspaCy version."""
     if not texts:
         return []
     cleaned = [_clean_text(t) for t in texts]
@@ -328,9 +331,24 @@ def _affirmed_phrases_batch(texts):
             try:
                 return _docs_to_sets(nlp.pipe(cleaned, batch_size=64, n_process=1))
             except Exception:
-                pass
+                if strict:
+                    raise
 
+    if strict:
+        raise RuntimeError("medspaCy is not loaded")
     return [_affirmed_phrases_rule_based(t) for t in cleaned]
+
+
+def _labels(affirmed):
+    """The canonical labels of a report's affirmed phrases, benign ones left out."""
+    seen, labels = set(), []
+    for phrase, label in DIAGNOSES:
+        if label in _BENIGN_LABELS or label in seen:
+            continue
+        if phrase in affirmed:
+            seen.add(label)
+            labels.append(label)
+    return labels
 
 
 # ConText categories that run_batch() treats as "not a current finding".
@@ -497,13 +515,7 @@ def run_batch():
             affirmed_list = _affirmed_phrases_batch(texts)
 
             for r, affirmed in zip(chunk, affirmed_list):
-                seen, labels = set(), []
-                for phrase, label in DIAGNOSES:
-                    if label in _BENIGN_LABELS or label in seen:
-                        continue
-                    if phrase in affirmed:
-                        seen.add(label)
-                        labels.append(label)
+                labels = _labels(affirmed)
                 pg_array = '{' + ','.join(labels) + '}'
                 try:
                     with conn.cursor() as cur:
@@ -526,6 +538,78 @@ def run_batch():
         print(f"[NLP Worker] Batch complete — {committed}/{total} reports analyzed.")
     finally:
         conn.close()
+
+
+# ── Old analysis rows, brought to the current model (10 Dec 2026) ─────────────
+# _REQUEUES only re-reads reports whose text a later model reads differently; every
+# other row kept the version it was written with (on 10 Dec: 329,473 medspacy-v1
+# rows next to 23,503 v4, so anything counted over v4 alone was a skewed sample).
+# Those rows also predate vocabulary edits and may come from the rule-based
+# fallback, so relabelling them would be a guess: they are analysed again. In place
+# (UPDATE, never DELETE), so the critical findings log keeps every report while the
+# pass runs, and down the report ids from where it stopped, as run_scoring walks
+# its pass (the 18 Nov lesson: never re-scan what is done). New reports still go
+# first: run_batch runs every _POLL_SECONDS whatever this pass is doing.
+_UPGRADE = {'below': None, 'done': False}
+_UPGRADE_BUDGET_SECONDS = 30
+
+_STALE = """
+    SELECT r.id, r.impression_text, r.report_text
+    FROM hl7_oru_analysis a
+    JOIN hl7_oru_reports r ON r.id = a.report_id
+    WHERE a.nlp_version IS DISTINCT FROM %(v)s AND {where}
+    ORDER BY a.report_id DESC
+    LIMIT %(n)s
+"""
+
+
+def run_upgrade():
+    """Analyse old rows again for up to _UPGRADE_BUDGET_SECONDS. Returns True when it
+    stopped on the budget with old rows left. Nothing happens while medspaCy is down:
+    the rule-based fallback would be stamped with the medspaCy version."""
+    if _UPGRADE['done'] or _NLP is None:
+        return False
+    conn = _get_conn()
+    upgraded = 0
+    try:
+        deadline = time.monotonic() + _UPGRADE_BUDGET_SECONDS
+        while time.monotonic() < deadline:
+            with conn.cursor(cursor_factory=psycopg2.extras.NamedTupleCursor) as cur:
+                if _UPGRADE['below'] is None:
+                    cur.execute(_STALE.format(where="TRUE"),
+                                {'v': _NLP_MODEL_VERSION, 'n': _CHUNK})
+                else:
+                    cur.execute(_STALE.format(where="a.report_id < %(below)s"),
+                                {'v': _NLP_MODEL_VERSION, 'n': _CHUNK, 'below': _UPGRADE['below']})
+                rows = cur.fetchall()
+            conn.commit()
+            if not rows:
+                _UPGRADE.update(done=True, below=None)
+                print(f"[NLP Worker] Every analysed report is on {_NLP_MODEL_VERSION}.")
+                return False
+            affirmed_list = _affirmed_phrases_batch(
+                [(r.impression_text or r.report_text or '') for r in rows], strict=True)
+            values = []
+            for r, affirmed in zip(rows, affirmed_list):
+                labels = _labels(affirmed)
+                values.append((labels, len(labels) > 0, _NLP_MODEL_VERSION, r.id, _NLP_MODEL_VERSION))
+            with conn.cursor() as cur:
+                psycopg2.extras.execute_batch(cur, """
+                    UPDATE hl7_oru_analysis
+                    SET affirmed_labels = %s::TEXT[], is_critical = %s,
+                        nlp_version = %s, analyzed_at = NOW()
+                    WHERE report_id = %s AND nlp_version IS DISTINCT FROM %s
+                """, values)
+            conn.commit()
+            upgraded += len(rows)
+            _UPGRADE['below'] = rows[-1].id
+            time.sleep(_SCORE_PAUSE_SECONDS)
+        return True
+    finally:
+        conn.close()
+        if upgraded:
+            print(f"[NLP Worker] Re-analysed {upgraded} old report(s) with {_NLP_MODEL_VERSION} "
+                  f"(now below report id {_UPGRADE['below'] or '-'}).")
 
 
 # ── TF-IDF/K-means analysis (ai_nlp_cache), automatic ────────────────────────
@@ -904,6 +988,7 @@ def main():
     # still run every _POLL_SECONDS.
     next_batch = 0.0
     backlog = False
+    upgrading = False
     while True:
         try:
             run_pending_jobs()
@@ -917,6 +1002,13 @@ def main():
                 run_batch()
             except Exception as e:
                 print(f"[NLP Worker] Batch error: {e}")
+
+        if due or upgrading:
+            try:
+                upgrading = run_upgrade()
+            except Exception as e:
+                upgrading = False
+                print(f"[NLP Worker] Upgrade of old analysis rows error: {e}")
 
         if due or backlog:
             try:
