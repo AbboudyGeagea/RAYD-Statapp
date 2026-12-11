@@ -68,12 +68,15 @@ def is_db_empty():
     Returns True if ANY of the critical ETL tables has zero rows.
     This covers a fresh environment or a partially failed previous sync.
     """
+    # EXISTS, not COUNT(*) (2026-12-11): the count read every row of etl_didb_raw_images and
+    # etl_image_locations, the largest tables, on every start: 110 s on LAUMC and growing nightly,
+    # all of it before the app answered (update.sh "Waiting for app to respond"). One row is enough.
     try:
         for table in CRITICAL_TABLES:
-            result = db.session.execute(
-                text(f"SELECT COUNT(*) FROM {table}")
+            has_rows = db.session.execute(
+                text(f"SELECT EXISTS (SELECT 1 FROM {table})")
             ).scalar()
-            if result == 0:
+            if not has_rows:
                 logger.warning(f"[Startup Check] Table '{table}' is empty — triggering initial ETL.")
                 return True
         return False

@@ -90,6 +90,32 @@ def test_no_backup_on_this_server():
     assert 'backup' not in open(os.path.join(root, 'scripts', 'healthcheck.sh'), encoding='utf-8').read()
 
 
+def test_startup_check_never_counts_the_big_tables(app, monkeypatch):
+    # The start asked COUNT(*) of every ETL table, the image tables included: 110 s on LAUMC before
+    # the app answered (2026-12-11). It only needs to know whether a table is empty.
+    import app as app_module
+    from sqlalchemy import event
+    from db import db
+    seen = []
+
+    def spy(conn, cursor, statement, *a):
+        seen.append(statement)
+
+    with app.app_context():
+        event.listen(db.engine, 'before_cursor_execute', spy)
+        try:
+            db.session.execute(text("DELETE FROM etl_didb_raw_images"))
+            db.session.commit()
+            monkeypatch.setattr(app_module, 'CRITICAL_TABLES', ['sites'])
+            assert app_module.is_db_empty() is False
+            monkeypatch.setattr(app_module, 'CRITICAL_TABLES', ['sites', 'etl_didb_raw_images'])
+            assert app_module.is_db_empty() is True
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', spy)
+            db.session.rollback()
+    assert not any('COUNT(' in s.upper() for s in seen)
+
+
 def test_migrations_check_names_what_is_missing(app):
     from db import db
     from utils import system_health
