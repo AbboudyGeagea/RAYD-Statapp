@@ -855,3 +855,25 @@ def test_the_etl_log_is_read_from_the_main_database_whatever_hospital_is_picked(
         with app.app_context():
             db.session.execute(text("DELETE FROM etl_job_log WHERE records_processed = 4401"))
             db.session.commit()
+
+
+def test_sjh_reads_the_pacs_audit_record_of_the_main_database(app, ids, sjh):
+    """11 Dec 2026 (operator: "data is not separated yet between RH and SJH"): the nightly site
+    route moves SJH's audit events to SJH's database, but the record of what the copy holds is
+    written by the ETL on the main database only. Read in SJH's database it was missing, so every
+    audit figure of SJH (Report 36's TAT comparison, Report 37, the wet reads) was empty."""
+    from db import db
+    from utils import site_db
+    from ETL_JOBS.etl_pacs_audit import coverage
+    with app.app_context():
+        db.session.execute(text("""INSERT INTO settings (key, value)
+                                   VALUES ('pacs_audit_copied_from', '2026-01-01'),
+                                          ('pacs_audit_copied_until', '2026-12-10 05:00:00')
+                                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"""))
+        db.session.commit()
+        sjh(r"DELETE FROM settings WHERE key LIKE 'pacs\_audit\_%'")
+        held = (datetime(2026, 1, 1), datetime(2026, 12, 10, 5))
+        assert coverage(db.session) == held
+        with site_db.use_site(ids['SJH']):
+            assert coverage(db.session) == held          # was (None, None)
+            db.session.rollback()

@@ -112,11 +112,36 @@ def _as_ts(value):
 
 
 def coverage(conn):
-    """(first moment, last moment) the copy holds without a gap, or (None, None)."""
-    start, end = _as_date(_setting(conn, FROM_KEY)), _as_ts(_setting(conn, UNTIL_KEY))
+    """(first moment, last moment) the copy holds without a gap, or (None, None).
+
+    The record is the ETL's, written on the main database only (the copy runs there, for every
+    hospital, like etl_job_log: CLAUDE.md rule 10). A site database (SJH) holds the events of its
+    own studies, moved by the nightly site route, but not this record: read there, every audit
+    figure of SJH (Report 36's TAT tabs, Report 37, the wet reads) said the copy did not exist
+    (operator 11 Dec 2026: "data is not separated yet between RH and SJH"). So inside a site
+    database's request or use_site() block the record is read on the main database."""
+    values = _main_record()
+    if values is None:
+        values = (_setting(conn, FROM_KEY), _setting(conn, UNTIL_KEY))
+    start, end = _as_date(values[0]), _as_ts(values[1])
     if start is None or end is None:
         return None, None
     return datetime.combine(start, time.min), end
+
+
+def _main_record():
+    """(from, until) as the main database holds them, when a site database is being read;
+    None on the main database, or outside an app (conn is then the main database itself)."""
+    try:
+        from utils import site_db
+        if not site_db.has_site_databases() or site_db.current_site_id() == site_db.default_site_id():
+            return None
+        from db import db
+        with db.engine.connect() as main:
+            return _setting(main, FROM_KEY), _setting(main, UNTIL_KEY)
+    except Exception:
+        logging.exception("PACS audit coverage: the main database's record could not be read")
+        return None
 
 
 def _plan(pg_engine, now):

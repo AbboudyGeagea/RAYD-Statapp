@@ -40,6 +40,10 @@
         .chart-card-desc { padding: 8px 24px 12px 24px; font-size: 13px; color: #52525b; font-style: italic; line-height: 1.5; border-bottom: 1px solid rgba(255,255,255,0.05); }
         .chart-card-body { padding: 16px; flex: 1; }
 
+        /* A grid cell never grows to fit a chart drawn wider than it (11 Dec 2026: two 786 px
+           columns in a 1,290 px page); the chart follows the cell instead (fitCharts). */
+        .r36-part .grid > * { min-width: 0; }
+
         /* Section description strip */
         .section-desc { font-size: 13px; color: #64748b; font-style: italic; line-height: 1.6; margin-bottom: 20px; padding: 12px 16px; background: rgba(96,165,250,0.06); border-left: 3px solid #60a5fa; border-radius: 0 8px 8px 0; }
 
@@ -79,7 +83,7 @@
                 <a href="/viewer/38" class="text-[#60a5fa] hover:underline">Report 38, the ER dashboard</a>.</p>
         </header>
 
-        <div class="flex-1 overflow-y-auto p-8">
+        <div class="flex-1 overflow-y-auto p-8" style="overflow-x:hidden">{# a chart's hidden tooltip, parked past the edge, gave the page a sideways scrollbar #}
             {# The tabs show at once and each loads alone when pressed (operator 2026-11-19: "report 36
                loading is slow"): /report/36/part/<name> with the left panel's current values,
                rendered from the partial named in data-part-template, cached five minutes per part. #}
@@ -240,6 +244,29 @@
                         const s = document.createElement('script');
                         if (old.src) s.src = old.src; else s.textContent = old.textContent;
                         old.replaceWith(s);
+                    });
+                    fitCharts(el);
+                }
+                // A tab's charts are drawn the moment its HTML arrives, before the page's Tailwind
+                // has written the CSS of the tab's two- and four-column grids: they took the full
+                // width (1,546 px) and kept it, spilling over the next chart and the page's edge
+                // (operator 11 Dec 2026, TAT comparison). Each chart now follows its box.
+                const fitted = new WeakSet();
+                function fitCharts(root) {
+                    if (!window.echarts || typeof ResizeObserver === 'undefined') return;
+                    root.querySelectorAll('[_echarts_instance_]').forEach(dom => {
+                        if (fitted.has(dom)) return;
+                        fitted.add(dom);
+                        let queued = false;
+                        new ResizeObserver(() => {
+                            if (queued) return;
+                            queued = true;
+                            requestAnimationFrame(() => {
+                                queued = false;
+                                const c = echarts.getInstanceByDom(dom);
+                                if (c && dom.clientWidth) c.resize();
+                            });
+                        }).observe(dom);
                     });
                 }
                 function load(name, force) {
