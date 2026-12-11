@@ -46,7 +46,11 @@ routes/
   report_22.py                  — main radiology stats (date/modality/physician filters)
   super_report.py               — aggregated multi-section report; page script static/js/super_report.js
                                    (2026-11-20); dates validated (400); tests in
-                                   tests/test_super_report.py. Its blocks (key, label, the slow data
+                                   tests/test_super_report.py. Speed (2026-12-11, a year took 127 s):
+                                   both periods run at once (_collect_periods, a thread each, the
+                                   request's site + rh scope); each period reads the view once into
+                                   a temp table every figure reads (_studies_once): a query reading
+                                   a new s.* column adds it to _STUDY_COLS. Its blocks (key, label, the slow data
                                    sections each needs) are utils/super_report_blocks.py: a hidden
                                    block is neither queried nor written about; both periods get the
                                    same sections. The written analysis is by rules,

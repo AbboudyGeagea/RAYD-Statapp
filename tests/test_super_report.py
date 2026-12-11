@@ -178,6 +178,35 @@ def test_a_hidden_block_skips_its_slow_queries(app, capsys):
         print(f"\n  statements: every block {len(full.seen)}, summary + volume only {len(light.seen)}")
 
 
+def test_the_studies_are_read_once_per_period(app):
+    """11 Dec 2026 (a year took 127 s): the view, joins and filters are worked out once, into a
+    temporary table every figure reads (the wet reads keep their own read of the view, here
+    skipped: no PACS audit copy). The figures stay those of the view: two CT studies on RH, the
+    SJH one and the SR left out."""
+    from routes.super_report import _collect_data
+    from utils import super_report_blocks as sr_blocks
+    with app.app_context():
+        device('CTX1', 'CT', 'RH')
+        device('CTS1', 'CT', 'SJH')
+        device('SRX1', 'SR', 'RH')
+        study(D1, 'CTX1', 'CT')
+        study(D1, 'CTX1', 'CT', 'E', tat_min=30)
+        study(D1, 'CTS1', 'CT')
+        study(D1, 'SRX1', 'SR')
+        for keys in (['summary', 'volume', 'tat', 'radiologists'], None):
+            with Statements() as s:
+                data = _collect_data(D1.isoformat(), D1.isoformat(), {}, site_id('RH'),
+                                     sections=sr_blocks.sections(keys))
+            assert sum('etl_didb_studies s ' in q for q in s.seen) == 1, keys
+            assert data['kpis']['total_studies'] == 2
+            assert data['modality_series'] == [{'modality': 'CT', 'cnt': 2}]
+            assert (data['tat']['reported_count'], data['tat']['er_reported_count']) == (2, 1)
+            assert data['tat']['median_tat_min'] == 20.0
+        # dropped once read: nothing is left on the connection
+        from db import db
+        assert db.session.execute(text("SELECT to_regclass('pg_temp.sr_studies')")).scalar() is None
+
+
 def test_the_comparison_period_gets_the_same_sections_and_the_page_sends_its_blocks(client, monkeypatch):
     """Item 42: the analysis compares every figure, so both periods are computed alike."""
     from routes import super_report
