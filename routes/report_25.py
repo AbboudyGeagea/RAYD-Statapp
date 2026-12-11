@@ -160,7 +160,8 @@ def get_gold_standard_data(form_data):
     # set by routes/report_36._gold only, never by Report 25's own panel.
     exclude_er = form_data.get("exclude_er") == "1"
     if exclude_er:
-        where_clauses.append(f"NOT {er_study_sql('')}")
+        # sub. = the template's columns (it gives study_db_uid since migration 0190)
+        where_clauses.append(f"NOT {er_study_sql('sub.')}")
 
     # Build secondary filter fragments for raw SQL queries against etl_didb_studies (prefix "s.")
     # aetitle_modality_map is joined whenever a modality filter OR the site rule needs it —

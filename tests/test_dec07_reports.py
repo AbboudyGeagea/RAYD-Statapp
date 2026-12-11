@@ -68,6 +68,41 @@ def test_report_36_leaves_out_exactly_the_studies_report_38_counts(sql):
     assert er == 1 and report_38._ER_WHERE == er_study_sql('s.')
 
 
+def test_an_order_from_the_emergency_department_makes_an_er_study(sql):
+    """Operator 2026-12-11: SJH's PACS writes no location (DEF), so its ER studies are known by
+    their HIS order's location: EM, ER, ED, at SJH with -J. One rule for Reports 36, 38 and 25."""
+    from db import db
+    from routes import report_36, report_38
+    from routes.report_25 import get_gold_standard_data
+    device(sql, 'CT_D7')
+    for uid, his_location in ((70011, 'EM-J'), (70012, ' ed '), (70013, 'ER'), (70014, 'ABC-J'),
+                              (70015, 'EMX'), (70016, None)):
+        study(sql, uid, 'CT_D7', location='DEF', patient_class='O')
+        sql("INSERT INTO etl_orders (order_dbid, study_db_uid, placer_order_number) VALUES (:u, :u, :p)",
+            u=uid, p=f'00{uid}' if his_location else None)
+        if his_location:
+            sql("""INSERT INTO hl7_orders (message_id, placer_order_number, patient_location)
+                   VALUES (:m, :p, :l)""", m=f'D7-{uid}', p=f' 00{uid}', l=his_location)
+    base = ("SELECT s.study_db_uid FROM etl_didb_studies s LEFT JOIN aetitle_modality_map m "
+            "ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.storing_ae)) WHERE s.study_date BETWEEN :start AND :end")
+    span = {'start': PERIOD['start_date'], 'end': PERIOD['end_date']}
+    er = {r[0] for r in db.session.execute(text(base + f" AND {report_38._ER_WHERE}"), span)}
+    assert er == {70011, 70012, 70013}
+    params, clause, _s, _e = report_36._sidebar_filters(MultiDict(PERIOD))
+    assert {r[0] for r in db.session.execute(text(base + clause), params)} == {70014, 70015, 70016}
+    # Report 36's workload tab: Report 25's template without ER (its rows carry study_db_uid, 0190)
+    sql("""UPDATE etl_didb_studies SET rep_study_last_composed_ts = insert_time + interval '1 hour',
+                                     rep_study_last_composed_by = 'dr.d7'
+           WHERE study_db_uid BETWEEN 70011 AND 70016""")
+    with_er = get_gold_standard_data(MultiDict(PERIOD))[0]
+    without = get_gold_standard_data(MultiDict({**PERIOD, 'exclude_er': '1'}))[0]
+    total = lambda d: sum(r['value'] for r in d['modality_split']) if d else None
+    assert (total(with_er), total(without)) == (6, 3), (total(with_er), total(without))
+    from utils.report_filters import er_study_sql
+    with pytest.raises(ValueError):                 # an unqualified study id would be the order's
+        er_study_sql('')
+
+
 def test_report_36_workload_asks_report_25_without_er(sql, monkeypatch):
     from routes import report_36
     seen = {}

@@ -71,7 +71,9 @@ routes/
                                    Report 36 on 2026-11-23, item 14c: a note links there)
   report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
                                    2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
-                                   report_filters.er_study_sql = Report 38's rule); saved presets. Tab "Time bands" (item 14a,
+                                   report_filters.er_study_sql = Report 38's rule: PACS location ER
+                                   / emergency class, OR a HIS order from EM, ER or ED, -J at SJH,
+                                   whose PACS writes no location, 2026-12-11); saved presets. Tab "Time bands" (item 14a,
                                    utils/tat_bands.py): wet read and approval per person, modality
                                    and patient type, from RIS exam done or PACS arrival, in bands
                                    the hospital sets (settings tat_bands_wetread / _approve, saved

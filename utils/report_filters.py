@@ -61,16 +61,40 @@ def room_aetitles(values):
     return sorted(out)
 
 
+# The HIS order locations of the emergency department (operator 2026-12-11): EM, ER and ED, which
+# SJH writes with a -J suffix (EM-J, ER-J, ED-J). Matched as a pattern on UPPER(BTRIM(location)).
+ER_HIS_LOCATION_RE = '^(EM|ER|ED)(-J)?$'
+
+
 def er_study_sql(alias="s."):
     """
     SQL condition: the study is an ER study, as Report 38 (the ER dashboard) counts it. Report
     36 leaves these out (operator 2026-12-07, item 2D: ER turnaround is on Report 38), so the
-    two reports split the studies with one rule. alias is the studies table's prefix ("s.", or
-    "" for Report 25's template columns).
+    two reports split the studies with one rule. alias is the prefix of the columns
+    study_db_uid, patient_location and patient_class ("s.", or "sub." for Report 25's template);
+    never empty. The HIS part is an uncorrelated IN, not an EXISTS: under OR an EXISTS runs once
+    per study (and hl7_orders has no index on the trimmed order number); the IN's set, the
+    studies ordered from the ER, is worked out once and hashed.
+
+    Either the PACS study says ER (location ER or ER-, or an emergency patient class), or the
+    study's HIS order came from the emergency department (ER_HIS_LOCATION_RE, matched through
+    the RIS order by HIS order number, as Report 27 matches them). Why both (operator
+    2026-12-11, counts of 2026): SJH's PACS writes no location (DEF on 41,559 of 41,808 studies),
+    so Report 38 found 1 ER study at SJH against RH's 7,085, while the HIS sent 1,044 SJH orders
+    from EM-J / ER-J; at RH too, 490 orders from EM had no ER in PACS. The RIS visit's class has
+    no ER (outpatient, inpatient, day case). The HIS covers only the months since its orders
+    arrive; before that only the PACS can say.
     """
-    return (f"(UPPER(COALESCE({alias}patient_location, '')) = 'ER'"
+    if not alias:
+        raise ValueError("er_study_sql needs the studies' alias")
+    return (f"(UPPER(COALESCE({alias}patient_location, '')) IN ('ER', 'ER-')"
             f" OR COALESCE({alias}patient_class, '') ILIKE '%ER%'"
-            f" OR COALESCE({alias}patient_class, '') ILIKE '%Emergency%')")
+            f" OR COALESCE({alias}patient_class, '') ILIKE '%Emergency%'"
+            f" OR {alias}study_db_uid IN (SELECT er_o.study_db_uid FROM etl_orders er_o"
+            f" JOIN hl7_orders er_h ON BTRIM(er_h.placer_order_number) = BTRIM(er_o.placer_order_number)"
+            f" WHERE er_o.study_db_uid IS NOT NULL"
+            f" AND NULLIF(BTRIM(er_o.placer_order_number), '') IS NOT NULL"
+            f" AND UPPER(BTRIM(er_h.patient_location)) ~ '{ER_HIS_LOCATION_RE}'))")
 
 
 def picked_sql(bind):
