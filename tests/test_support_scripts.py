@@ -1,8 +1,8 @@
 """
 Support handover (docs/LAUMC_NEXT_SESSION.md, "Support handover to Intermedic"): the version shown
-in the footer and /health (V5), and the scripts Intermedic's staff run — backup / restore /
-healthcheck / support bundle and update.sh's rollback (S1, S2, S4, V2, V6). The scripts are drilled
-on the local stack (a backup, a restore with a marker row, the health check, a bundle); here they
+in the footer and /health (V5), and the scripts Intermedic's staff run — healthcheck / support
+bundle and update.sh's rollback (V2, V6; backup and restore removed 2026-12-11). The scripts are
+drilled on the local stack (the health check, a bundle); here they
 are checked for syntax and for the patient-data filter of the support bundle.
 """
 import os
@@ -12,7 +12,7 @@ import subprocess
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = ['scripts/rayd_common.sh', 'scripts/backup.sh', 'scripts/restore.sh',
+SCRIPTS = ['scripts/rayd_common.sh',
            'scripts/healthcheck.sh', 'scripts/support_bundle.sh', 'update.sh']
 BASH = shutil.which('bash')
 

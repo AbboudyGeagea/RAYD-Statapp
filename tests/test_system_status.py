@@ -75,43 +75,19 @@ def test_orders_are_read_in_every_site_database(app):
                 c.execute(text("DELETE FROM hl7_orders"))
 
 
-def test_backup_check(app, tmp_path, monkeypatch):
+def test_no_backup_on_this_server():
+    """Operator 2026-12-11: "backing up a db of 80gb on the same server is not a smart move, delete
+    the backup process". No backup script, no nightly cron line (an update removes the one an
+    earlier update put), no backup check on System Status or in the health check."""
+    import os
     from utils import system_health
-    monkeypatch.setattr(system_health, 'LOG_ROOT', str(tmp_path))
-    now = dt.datetime(2026, 12, 3, 9, 0)
-    assert system_health.check_backup(now)[0]['level'] == 'fail'
-    (tmp_path / 'backup').mkdir()
-    (tmp_path / 'backup' / 'LAST_OK').write_text('2026-12-03 02:00:10\n/opt/rayd/backups/x\n')
-    (tmp_path / 'backup' / 'LAST_STATUS').write_text('2026-12-03 02:01:00 OK nightly x; off-server: not set (RAYD_BACKUP_COPY_TO)')
-    b = system_health.check_backup(now)[0]
-    assert b['level'] == 'warn' and 'this server only' in b['detail']
-    (tmp_path / 'backup' / 'LAST_STATUS').write_text('2026-12-03 02:01:00 OK nightly x; off-server: copied to /mnt/nas')
-    assert system_health.check_backup(now)[0]['level'] == 'ok'
-    assert system_health.check_backup(now + dt.timedelta(hours=30))[0]['level'] == 'warn'
-    assert system_health.check_backup(now + dt.timedelta(hours=60))[0]['level'] == 'fail'
-
-
-def test_backup_check_small_and_complete(app, tmp_path, monkeypatch):
-    """2026-12-07: nightly backups are small, Sunday's is complete. No complete one yet (the
-    first week) is fine; one over 8 days old, or a Sunday with no room for it, warns."""
-    from utils import system_health
-    monkeypatch.setattr(system_health, 'LOG_ROOT', str(tmp_path))
-    now = dt.datetime(2026, 12, 3, 9, 0)
-    (tmp_path / 'backup').mkdir()
-    (tmp_path / 'backup' / 'LAST_OK').write_text('2026-12-03 02:00:10\nx\n')
-    ok_status = '2026-12-03 02:01:00 OK nightly x; off-server: copied to /mnt/nas'
-    (tmp_path / 'backup' / 'LAST_STATUS').write_text(ok_status)
-    assert system_health.check_backup(now)[0]['level'] == 'ok'                 # no LAST_FULL yet
-    (tmp_path / 'backup' / 'LAST_FULL').write_text('2026-11-30 02:00:00\nx\n')
-    assert system_health.check_backup(now)[0]['level'] == 'ok'
-    (tmp_path / 'backup' / 'LAST_FULL').write_text('2026-11-23 02:00:00\nx\n')
-    b = system_health.check_backup(now)[0]
-    assert b['level'] == 'warn' and 'last complete one' in b['detail'] and 'backup.sh full' in b['fix']
-    (tmp_path / 'backup' / 'LAST_FULL').write_text('2026-11-30 02:00:00\nx\n')
-    (tmp_path / 'backup' / 'LAST_STATUS').write_text(
-        ok_status + '; WARNING: no room for the weekly complete backup (30G free, about 40G needed); small one taken instead')
-    b = system_health.check_backup(now)[0]
-    assert b['level'] == 'warn' and 'no room for the weekly complete backup' in b['detail']
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert not hasattr(system_health, 'check_backup')
+    for gone in ('scripts/backup.sh', 'scripts/restore.sh'):
+        assert not os.path.exists(os.path.join(root, gone)), gone
+    update = open(os.path.join(root, 'update.sh'), encoding='utf-8').read()
+    assert 'bash scripts/backup.sh' not in update and 'rm -f /etc/cron.d/rayd-backup' in update
+    assert 'backup' not in open(os.path.join(root, 'scripts', 'healthcheck.sh'), encoding='utf-8').read()
 
 
 def test_migrations_check_names_what_is_missing(app):

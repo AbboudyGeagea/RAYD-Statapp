@@ -14,9 +14,7 @@ and `rayd_db` (PostgreSQL: one database per hospital).
 | See if everything works | RAYD: Administration > **System Status**. On the server: `sudo bash /opt/rayd/scripts/healthcheck.sh` |
 | Send CHT what they need | `sudo bash /opt/rayd/scripts/support_bundle.sh` (no patient data) |
 | Update RAYD (when CHT asks) | `cd /opt/rayd && sudo bash update.sh LAUMC` |
-| Undo the last update | `sudo bash /opt/rayd/update.sh --rollback` (add `--with-database` to restore the databases too) |
-| Back up now / list backups | `sudo bash /opt/rayd/scripts/backup.sh` / `... backup.sh list` (nightly at 02:00 by itself: small, without the per-image PACS rows; complete on Sundays, or `backup.sh full`) |
-| Restore a backup | `sudo bash /opt/rayd/scripts/restore.sh list`, then `restore.sh <backup>` — read its first lines first |
+| Undo the last update | `sudo bash /opt/rayd/update.sh --rollback` (the code; database changes stay). No backups on this server (operator, 2026-12-11) |
 
 The support guide (how RAYD runs, daily checks, troubleshooting, why figures can differ from the
 PACS, administration, when to call CHT) is being written: its index and the handover plan are in
@@ -27,7 +25,6 @@ PACS, administration, when to call CHT) is being written: its index and the hand
 | Script | Who | What |
 |--------|-----|------|
 | `update.sh` | support | update / roll back (backs up first when the update changes the database) |
-| `scripts/backup.sh`, `scripts/restore.sh` | support | backups of every database and the configuration |
 | `scripts/healthcheck.sh`, `scripts/support_bundle.sh` | support | health check, bundle for CHT |
 | `scripts/regenerate_cert.sh` | support | renew the HTTPS certificate |
 | `scripts/hl7_firewall.sh` | support, with IT | which hosts may send HL7 to port 6661 |

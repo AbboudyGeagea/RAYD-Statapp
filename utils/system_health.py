@@ -215,8 +215,8 @@ def check_disk():
         return []
     pct = round(u.used * 100 / u.total) if u.total else 0
     free = f'{u.free / 1024 ** 3:.0f} GB free'
-    fix = ('Free space on the server: old backups in /opt/rayd/backups beyond what is kept, '
-           'sudo docker image prune -f. Never delete the database folder.')
+    fix = ('Free space on the server: sudo docker image prune -f. '
+           'Never delete the database folder.')
     if pct >= limit('RAYD_HC_DISK_FAIL_PCT'):
         return [_check('disk', 'Server disk', 'fail', f'{pct}% used, {free}', fix)]
     if pct >= limit('RAYD_HC_DISK_WARN_PCT'):
@@ -254,59 +254,6 @@ def check_certificate():
     return [_check('certificate', 'HTTPS certificate', 'ok', f'valid until {when} ({days} days)')]
 
 
-def _last_full_hours(folder, now):
-    """Hours since the last complete backup (scripts/backup.sh LAST_FULL: weekly or full), or None
-    when there is none yet (the first Sunday after the deploy)."""
-    try:
-        with open(os.path.join(folder, 'LAST_FULL'), encoding='utf-8') as f:
-            return _hours(dt.datetime.strptime(f.readline().strip(), '%Y-%m-%d %H:%M:%S'), now)
-    except (OSError, ValueError):
-        return None
-
-
-def check_backup(now):
-    folder = os.path.join(LOG_ROOT, 'backup')
-    try:
-        with open(os.path.join(folder, 'LAST_OK'), encoding='utf-8') as f:
-            last = dt.datetime.strptime(f.readline().strip(), '%Y-%m-%d %H:%M:%S')
-    except (OSError, ValueError):
-        return [_check('backup', 'Backup', 'fail', 'no backup on record',
-                       'On the server: sudo bash /opt/rayd/scripts/backup.sh, then '
-                       'sudo bash /opt/rayd/scripts/backup.sh install-cron (nightly at 02:00).')]
-    try:
-        with open(os.path.join(folder, 'LAST_STATUS'), encoding='utf-8') as f:
-            status = f.read()
-    except OSError:
-        status = ''
-    h = _hours(last, now)
-    log = 'Its log: /opt/rayd/logs/backup/backup.log.'
-    if h >= 50:
-        return [_check('backup', 'Backup', 'fail', f'last good one {_ago(h)}',
-                       'Run one now: sudo bash /opt/rayd/scripts/backup.sh. ' + log)]
-    if h >= 26:
-        return [_check('backup', 'Backup', 'warn', f'last good one {_ago(h)}',
-                       'The nightly run did not happen: is /etc/cron.d/rayd-backup there? ' + log)]
-    if 'FAILED' in status:
-        return [_check('backup', 'Backup', 'warn', f'last good one {_ago(h)}, the latest attempt failed', log)]
-    if 'COPY FAILED' in status:
-        return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, but the copy off the server failed',
-                       'Is the backup share mounted (RAYD_BACKUP_COPY_TO in .env)? ' + log)]
-    if 'WARNING' in status:
-        return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, ' + status.split('WARNING: ', 1)[-1].strip(),
-                       'Free disk space (sudo bash /opt/rayd/scripts/backup.sh list; old dumps, '
-                       'docker image prune -f), then run one: sudo bash /opt/rayd/scripts/backup.sh full. ' + log)]
-    full_h = _last_full_hours(folder, now)
-    if full_h is not None and full_h >= 8 * 24:
-        return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, but the last complete one is {_ago(full_h)}',
-                       'The Sunday backup is the complete one: read its log, free disk space if it says so, '
-                       'then: sudo bash /opt/rayd/scripts/backup.sh full. ' + log)]
-    if 'not set' in status:
-        return [_check('backup', 'Backup', 'warn', f'{_ago(h)}, kept on this server only',
-                       'Set RAYD_BACKUP_COPY_TO in .env to the hospital\'s backup share, so a lost '
-                       'server does not take the backups with it.')]
-    return [_check('backup', 'Backup', 'ok', f'{_ago(h)}, copied off the server')]
-
-
 def check_info(main):
     from utils.version import version_info
     out = [_check('version', 'RAYD version', 'info', version_info()['version'])]
@@ -337,7 +284,6 @@ def run_checks(now=None):
         lambda: check_nlp(main),
         check_disk,
         check_certificate,
-        lambda: check_backup(now),
         lambda: check_info(main),
     ]
     for i, step in enumerate(steps):

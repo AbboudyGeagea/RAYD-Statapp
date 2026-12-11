@@ -14,29 +14,24 @@
 # Usage:
 #   sudo bash update.sh              # pulls the branch checked out now
 #   sudo bash update.sh LAUMC        # pulls from LAUMC branch
-#   sudo bash update.sh LAUMC --no-backup   # skip the database backup (not advised)
 #   sudo bash update.sh --rollback   # back to the code that ran before the last update
-#   sudo bash update.sh --rollback --with-database
-#                                    # ... and the databases as they were before it (loses what
-#                                    #     was written since: see scripts/restore.sh)
 #
-# Backup and rollback (support handover S4, 2026-12-03): when the update brings database
-# migrations, scripts/backup.sh takes a backup of every database first; no backup, no update.
-# It is a small one (2026-12-07): every table but the rows of the two per-image PACS copies
-# (74 of LAUMC's 84 GB), see scripts/backup.sh. Updates without migrations take none.
-# The commit that ran before, the new one and the backup are written to .last_deploy (and
-# logs/deploys.log), which --rollback reads. The code's version goes in VERSION (footer, /health).
+# No backup here, and none on this server (operator 2026-12-11: "backing up a db of 80gb on the
+# same server is not a smart move"): scripts/backup.sh, restore.sh and the nightly cron line are
+# gone; an update removes the cron line /etc/cron.d/rayd-backup if an earlier one installed it.
+# The commit that ran before and the new one are written to .last_deploy (and logs/deploys.log),
+# which --rollback reads: it brings the code back, database changes stay (new tables and columns
+# are ignored by older code). The code's version goes in VERSION (footer, /health).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-ROLLBACK=0; WITH_DB=0; NO_BACKUP=0; BRANCH_ARG=""
+ROLLBACK=0; BRANCH_ARG=""
 for a in "$@"; do
     case "$a" in
         --rollback) ROLLBACK=1 ;;
-        --with-database) WITH_DB=1 ;;
-        --no-backup) NO_BACKUP=1 ;;
+        --no-backup) ;;                       # accepted from old instructions; there is no backup
         -*) echo "unknown option $a"; exit 2 ;;
         *) BRANCH_ARG="$a" ;;
     esac
@@ -90,28 +85,21 @@ echo ""
 # STEP 1: Pull latest code
 # ──────────────────────────────────────────────────────
 PREV_COMMIT="$(git rev-parse HEAD)"
-BACKUP_DIR_USED=""
 
 if [ $ROLLBACK = 1 ]; then
-    # ── ROLLBACK: the code (and on request the databases) as before the last update ──
+    # ── ROLLBACK: the code as before the last update ──
     [ -f .last_deploy ] || error "No update recorded (.last_deploy) — nothing to roll back to."
     LD_PREV="$(sed -n 's/^previous=//p' .last_deploy)"
     LD_NEW="$(sed -n 's/^new=//p' .last_deploy)"
-    LD_BACKUP="$(sed -n 's/^backup=//p' .last_deploy)"
     LD_MIGR="$(sed -n 's/^migrations=//p' .last_deploy)"
     LD_WHEN="$(sed -n 's/^when=//p' .last_deploy)"
     git cat-file -e "${LD_PREV}^{commit}" 2>/dev/null || error "The earlier commit $LD_PREV is not in this repository."
     echo "  Last update : $LD_WHEN, $(git log -1 --format='%h %s' "$LD_PREV" | cut -c1-70)"
     echo "                  →  $(git log -1 --format='%h %s' "$LD_NEW" 2>/dev/null | cut -c1-70)"
     echo "  It applied  : ${LD_MIGR:-0} database migration(s)"
-    if [ $WITH_DB = 1 ]; then
-        [ -n "$LD_BACKUP" ] && [ -d "$LD_BACKUP" ] || error "No backup was taken before that update; roll back the code only (without --with-database)."
-        echo "  Databases   : restored from $LD_BACKUP"
-        echo "                (everything written since that backup is LOST: HL7 received since, user changes)"
-    elif [ "${LD_MIGR:-0}" -gt 0 ]; then
+    if [ "${LD_MIGR:-0}" -gt 0 ]; then
         warn "That update changed the database; the code goes back, the database changes stay."
         warn "This is usually harmless (new tables and columns are ignored by the older code)."
-        warn "If the app misbehaves after it: sudo bash update.sh --rollback --with-database"
     fi
     if [ -t 0 ]; then
         read -r -p "  Type ROLLBACK to go on: " answer
@@ -119,12 +107,9 @@ if [ $ROLLBACK = 1 ]; then
     fi
     info "Step 1/3 — Code back to $(git rev-parse --short=8 "$LD_PREV")..."
     git reset --hard "$LD_PREV" || error "git reset failed."
-    if [ $WITH_DB = 1 ]; then
-        bash scripts/restore.sh "$LD_BACKUP" --yes || error "The database restore stopped (above). The code is back at $LD_PREV; the databases are as the restore left them (the restore never swaps a database that failed)."
-    fi
     write_version
     mv .last_deploy ".last_deploy.rolled_back"
-    echo "$(date '+%F %T') ROLLBACK $(git rev-parse --short=8 "$LD_NEW") -> $(git rev-parse --short=8 "$LD_PREV") database=$([ $WITH_DB = 1 ] && echo "restored $LD_BACKUP" || echo kept)" >> logs/deploys.log
+    echo "$(date '+%F %T') ROLLBACK $(git rev-parse --short=8 "$LD_NEW") -> $(git rev-parse --short=8 "$LD_PREV")" >> logs/deploys.log
     ok "Code back at $(git log --oneline -1 | cut -c1-80)."
 else
     info "Step 1/3 — Pulling latest code from '$BRANCH'..."
@@ -136,31 +121,22 @@ else
     for m in $(git ls-tree --name-only "origin/$BRANCH" migrations/ 2>/dev/null | xargs -n1 basename 2>/dev/null | grep -E '^[0-9].*\.sql$' || true); do
         echo "$APPLIED_LIST" | grep -qxF "$m" || PENDING=$((PENDING+1))
     done
-    if [ "$PENDING" -gt 0 ] && [ $NO_BACKUP = 0 ]; then
-        info "This update brings $PENDING database migration(s): backup of every database first..."
-        bash scripts/backup.sh pre-update || error "The backup failed (above), so nothing was updated. The site is untouched."
-        BACKUP_DIR_USED="$(sed -n 2p backups/LAST_OK 2>/dev/null)"
-        ok "Backup: $BACKUP_DIR_USED"
-    elif [ "$PENDING" -gt 0 ]; then
-        warn "$PENDING migration(s) and --no-backup: a rollback can only bring the code back."
-    else
-        info "No database migration in this update: a rollback needs the code only, no backup taken."
-    fi
+    [ "$PENDING" -gt 0 ] && info "This update brings $PENDING database migration(s)."
 
     git checkout "$BRANCH" || error "git checkout $BRANCH failed."
     git reset --hard "origin/$BRANCH" || error "git reset failed."
     write_version
     if [ "$(git rev-parse HEAD)" != "$PREV_COMMIT" ]; then
-        printf 'when=%s\nbranch=%s\nprevious=%s\nnew=%s\nmigrations=%s\nbackup=%s\n' \
-            "$(date '+%d/%m/%Y %H:%M')" "$BRANCH" "$PREV_COMMIT" "$(git rev-parse HEAD)" "$PENDING" "$BACKUP_DIR_USED" > .last_deploy
-        echo "$(date '+%F %T') UPDATE $(git rev-parse --short=8 "$PREV_COMMIT") -> $(git rev-parse --short=8 HEAD) migrations=$PENDING backup=${BACKUP_DIR_USED:-none}" >> logs/deploys.log
+        printf 'when=%s\nbranch=%s\nprevious=%s\nnew=%s\nmigrations=%s\n' \
+            "$(date '+%d/%m/%Y %H:%M')" "$BRANCH" "$PREV_COMMIT" "$(git rev-parse HEAD)" "$PENDING" > .last_deploy
+        echo "$(date '+%F %T') UPDATE $(git rev-parse --short=8 "$PREV_COMMIT") -> $(git rev-parse --short=8 HEAD) migrations=$PENDING" >> logs/deploys.log
     fi
     ok "Code up to date with '$BRANCH'."
 fi
 
-# The nightly backup's cron line, once (scripts/backup.sh install-cron).
-if [ ! -f /etc/cron.d/rayd-backup ] && [ "$(id -u)" = 0 ] && [ -d /etc/cron.d ]; then
-    bash scripts/backup.sh install-cron && ok "Nightly backup scheduled (02:00, /etc/cron.d/rayd-backup)."
+# The nightly backup is gone (2026-12-11): its cron line goes too, if an earlier update put it.
+if [ -f /etc/cron.d/rayd-backup ] && [ "$(id -u)" = 0 ]; then
+    rm -f /etc/cron.d/rayd-backup && ok "Nightly backup removed (/etc/cron.d/rayd-backup)."
 fi
 
 # ──────────────────────────────────────────────────────
@@ -381,5 +357,5 @@ echo "  Branch : $BRANCH  →  $(git log --oneline -1)"
 echo "  Logs   : $COMPOSE logs -f"
 echo "  Restart: $COMPOSE restart"
 echo "  Health : sudo bash scripts/healthcheck.sh"
-[ -f .last_deploy ] && echo "  Undo   : sudo bash update.sh --rollback   (add --with-database to restore the databases too)"
+[ -f .last_deploy ] && echo "  Undo   : sudo bash update.sh --rollback   (the code; database changes stay)"
 echo ""

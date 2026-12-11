@@ -41,8 +41,6 @@ bash "$RAYD/scripts/healthcheck.sh" > "$W/healthcheck.txt" 2>&1
     echo; echo "== containers"; docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
     echo; echo "== container load"; docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>/dev/null
     echo; echo "== docker disk"; docker system df 2>/dev/null
-    echo; echo "== backups"; bash "$RAYD/scripts/backup.sh" list 2>/dev/null | tail -12
-    echo; echo "== cron"; cat /etc/cron.d/rayd-backup 2>/dev/null || echo "(no backup cron line)"
 } > "$W/server.txt" 2>&1
 
 for c in "$APP_CONTAINER" rayd_nlp rayd_proxy "$DB_CONTAINER"; do
@@ -55,8 +53,6 @@ if [ -d "$RAYD/logs" ]; then
         grep -E -A8 'WARNING|ERROR|CRITICAL|Traceback' "$f" 2>/dev/null | tail -1500 | scrub > "$W/logs/app_$rel"
         [ -s "$W/logs/app_$rel" ] || rm -f "$W/logs/app_$rel"
     done
-    cp "$RAYD/logs/backup/backup.log" "$W/logs/backup.log" 2>/dev/null
-    cp "$RAYD/logs/backup/restore.log" "$W/logs/restore.log" 2>/dev/null
 fi
 
 {
@@ -82,7 +78,7 @@ cat > "$W/README.txt" <<EOF
 RAYD support bundle for CHT, made $(date '+%d/%m/%Y %H:%M') on $(hostname).
 version.txt      code running, recent commits and updates
 healthcheck.txt  scripts/healthcheck.sh at the time of the bundle
-server.txt       disk, memory, containers, backups
+server.txt       disk, memory, containers
 database.txt     ETL log, database sizes, last HL7, migrations (no patient rows)
 logs/            container logs of the last $HOURS h and the app's warnings/errors, filtered:
                  HL7-looking lines removed, numbers of 5+ digits shown as #####

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# scripts/rayd_common.sh — shared by backup.sh, restore.sh, healthcheck.sh, support_bundle.sh and
-# update.sh (support handover, docs/LAUMC_NEXT_SESSION.md "Support handover to Intermedic").
+# scripts/rayd_common.sh — shared by healthcheck.sh, support_bundle.sh and update.sh
+# (support handover, docs/LAUMC_NEXT_SESSION.md "Support handover to Intermedic").
 # Sourced, never run. Reads .env without executing it (a value with a space or a $ stays a value).
 #
 #   RAYD_DIR   the installation (default /opt/rayd; the repository folder on a laptop)

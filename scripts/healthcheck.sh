@@ -22,7 +22,6 @@ ORM_W=$(lim RAYD_HC_ORM_WARN_H 24); ORM_F=$(lim RAYD_HC_ORM_FAIL_H 72)
 ETL_MAX=$(lim RAYD_HC_ETL_MAX_H 26)
 DISK_W=$(lim RAYD_HC_DISK_WARN_PCT 85); DISK_F=$(lim RAYD_HC_DISK_FAIL_PCT 95)
 CERT_W=$(lim RAYD_HC_CERT_WARN_DAYS 30); CERT_F=$(lim RAYD_HC_CERT_FAIL_DAYS 7)
-BACKUP_ROOT="${RAYD_BACKUP_DIR:-$RAYD/backups}"
 
 if [ -t 1 ]; then G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; N='\033[0m'; else G=''; Y=''; R=''; N=''; fi
 WORST=0
@@ -117,7 +116,7 @@ for p in "$RAYD" "$DOCKER_ROOT"; do
     read -r pct free mnt <<<"$(df -P -h "$p" | awk 'NR==2 {gsub("%","",$5); print $5, $4, $6}')"
     [ -n "${pct:-}" ] || continue
     case " ${SEEN_MNT:-} " in *" $mnt "*) continue ;; esac; SEEN_MNT="${SEEN_MNT:-} $mnt"
-    if [ "$pct" -ge "$DISK_F" ]; then line FAIL "disk $mnt" "${pct}% used, $free free — old backups ($BACKUP_ROOT), docker image prune -f"
+    if [ "$pct" -ge "$DISK_F" ]; then line FAIL "disk $mnt" "${pct}% used, $free free — docker image prune -f"
     elif [ "$pct" -ge "$DISK_W" ]; then line WARN "disk $mnt" "${pct}% used, $free free"
     else line OK "disk $mnt" "${pct}% used, $free free"; fi
 done
@@ -134,22 +133,5 @@ if [ -f "$CERT" ] && command -v openssl >/dev/null; then
         else line OK "HTTPS certificate" "valid until $WHEN ($DAYS days)"; fi
     else line WARN "HTTPS certificate" "cannot read $CERT"; fi
 else line WARN "HTTPS certificate" "not checked ($CERT or openssl missing)"; fi
-
-# ── backup ───────────────────────────────────────────────────────────────────
-if [ -f "$BACKUP_ROOT/LAST_OK" ]; then
-    T="$(date -d "$(head -1 "$BACKUP_ROOT/LAST_OK")" +%s 2>/dev/null)"
-    H="$(hours_since "$T")"
-    STATUS="$(cat "$BACKUP_ROOT/LAST_STATUS" 2>/dev/null)"
-    if [ -z "$H" ]; then line WARN "backup" "cannot read $BACKUP_ROOT/LAST_OK"
-    elif [ "$H" -ge 50 ]; then line FAIL "backup" "last good one ${H} h ago — sudo bash $RAYD/scripts/backup.sh; log: $RAYD/logs/backup/backup.log"
-    elif [ "$H" -ge 26 ]; then line WARN "backup" "last good one ${H} h ago — is the cron line there? ls /etc/cron.d/rayd-backup"
-    elif echo "$STATUS" | grep -q FAILED; then line WARN "backup" "last good one ${H} h ago, but the latest attempt failed: ${STATUS#* * }"
-    elif echo "$STATUS" | grep -q 'COPY FAILED'; then line WARN "backup" "${H} h ago, but the copy off the server failed"
-    elif echo "$STATUS" | grep -q 'WARNING'; then line WARN "backup" "${H} h ago, ${STATUS##*WARNING: }"
-    elif echo "$STATUS" | grep -q 'not set'; then line WARN "backup" "${H} h ago, kept on this server only (RAYD_BACKUP_COPY_TO not set)"
-    else line OK "backup" "${H} h ago, copied off the server"; fi
-else
-    line FAIL "backup" "none yet — sudo bash $RAYD/scripts/backup.sh && sudo bash $RAYD/scripts/backup.sh install-cron"
-fi
 
 exit $WORST
