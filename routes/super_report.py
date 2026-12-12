@@ -22,8 +22,10 @@ Register in registry.py:
 
 import logging
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from flask import Blueprint, request, jsonify, render_template
+from flask import Blueprint, current_app, request, jsonify, render_template
 from flask_login import login_required, current_user
 from sqlalchemy import text
 from db import db
@@ -603,8 +605,9 @@ def super_report():
         return jsonify(cached)
 
     try:
-        current = _collect_data(start, end, filters, sections=sections)
-        previous = _collect_data(cmp_start, cmp_end, filters, sections=sections)
+        current, previous = _collect_periods(
+            ((start, end), (cmp_start, cmp_end)), filters, sections
+        )
         narrative = _generate_narrative(
             current, previous, start, end, cmp_start, cmp_end, cmp_days, blocks=blocks,
         )
@@ -625,6 +628,33 @@ def super_report():
     except Exception as e:
         logger.error(f"Super report error: {e}", exc_info=True)
         return jsonify({"error": str(e)}), 500
+
+
+def _collect_periods(periods, filters, sections):
+    """_collect_data for each (start, end) of periods, at the same time, in the order given.
+
+    The current and the comparison period used to run one after the other in the request. Each
+    now runs in its own thread with its own connection (CHN is one database, no site switch);
+    gunicorn is 1 worker x 4 threads and the pool 5 + 10, so the two fit. Each period's time is
+    logged (SUPER_REPORT), so a slow report says where its time went. Same method as LAUMC
+    (2026-12-11)."""
+    app = current_app._get_current_object()
+
+    def one(period):
+        t0 = time.monotonic()
+        with app.app_context():
+            try:
+                return _collect_data(period[0], period[1], filters, sections=sections)
+            finally:
+                db.session.remove()
+                logger.info(
+                    "super report %s to %s: %.1f s (sections %s)",
+                    period[0], period[1], time.monotonic() - t0,
+                    "all" if sections is None else (", ".join(sorted(sections)) or "cheap only"),
+                )
+
+    with ThreadPoolExecutor(max_workers=len(periods), thread_name_prefix="super_report") as pool:
+        return list(pool.map(one, periods))
 
 
 # ─────────────────────────────────────────────
@@ -755,6 +785,60 @@ def _joins():
     return mj, pj
 
 
+# The study columns the queries of _collect_data read (beyond the page's filters, applied once in
+# _studies_once). A query reading another s.* column needs it added here: without it the query
+# fails with "column does not exist", it never answers wrong.
+_STUDY_COLS = (
+    "study_db_uid", "patient_db_uid", "number_of_study_images", "original_storing_ae",
+    "study_has_report", "study_modality", "study_date", "referring_physician_first_name",
+    "referring_physician_last_name", "patient_class", "age_at_exam", "insert_time",
+    "rep_final_timestamp", "rep_final_signed_by", "study_instance_uid",
+    "signing_physician_first_name", "signing_physician_last_name", "procedure_code",
+)
+# The joins of a query reading a temporary table: m and p are its own columns.
+_ONCE_MJ = ("CROSS JOIN LATERAL (SELECT s.m_modality AS modality, "
+            "s.m_station_name AS station_name) m")
+_ONCE_PJ = "CROSS JOIN LATERAL (SELECT s.p_sex AS sex) p"
+_ANALYZE_COLS = ("study_db_uid, study_date, m_modality, study_modality, original_storing_ae, "
+                 "patient_class, procedure_code, study_instance_uid")
+
+
+def _studies_once(name, where, params, mj, pj):
+    """The studies a set of figures reads, read once into the temporary table `name`.
+
+    The Super Report ran about fifteen queries per period, each working out again over the
+    whole period the same studies: etl_didb_studies, its AE-map and patient joins, the page's
+    WHERE. They now read a temporary table holding them once, with the map's and patient's
+    columns beside the study's, and each query keeps its text: m and p become the table's own
+    columns, the WHERE is TRUE. Same method as LAUMC (2026-12-11, a year against a year from
+    127 s to 25 s there).
+
+    The table lives in the transaction (ON COMMIT DROP, gone with a rollback too) and is dropped
+    by _once_done once the last query has read it. Returns (source, mj, pj, where)."""
+    db.session.execute(text(f"DROP TABLE IF EXISTS pg_temp.{name}"))
+    db.session.execute(
+        text(
+            f"""
+        CREATE TEMP TABLE {name} ON COMMIT DROP AS
+        SELECT {", ".join("s." + c for c in _STUDY_COLS)},
+               m.modality AS m_modality, m.station_name AS m_station_name, p.sex AS p_sex
+        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+    """
+        ),
+        params,
+    )
+    # A temporary table has no statistics until asked: the planner would guess its size. Only
+    # the columns grouped or joined on: the whole table's took 0.67 s of a 150k-study year, these
+    # 0.1 s, and the row count is set either way.
+    db.session.execute(text(f"ANALYZE pg_temp.{name} ({_ANALYZE_COLS})"))
+    return f"pg_temp.{name}", _ONCE_MJ, _ONCE_PJ, "TRUE"
+
+
+def _once_done(*names):
+    for name in names:
+        db.session.execute(text(f"DROP TABLE IF EXISTS pg_temp.{name}"))
+
+
 def _collect_data(start, end, filters, include_rollups=True, sections=None):
     """sections: the slow data sections to compute (utils/super_report_blocks.sections of the
     blocks shown); None computes all. Items 42/43 (26 Nov): the comparison period is computed
@@ -783,6 +867,10 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # LIMIT 1 makes one study exactly one row whether or not duplicates exist, so this
     # holds even after the next mapping sync. ORDER BY id keeps the choice deterministic.
     mj, pj = _joins()
+    # the joins as read straight from etl_didb_studies, for the queries that read their own studies
+    mj_view, pj_view = mj, pj
+    # The page's own studies, read once: every figure below reads them (_studies_once).
+    src, mj, pj, where = _studies_once("sr_studies", where, params, mj, pj)
 
     kpis = (
         db.session.execute(
@@ -793,7 +881,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
                SUM(s.number_of_study_images)      AS total_images,
                COUNT(DISTINCT s.original_storing_ae) AS active_aes,
                COUNT(*) FILTER (WHERE s.study_has_report=TRUE) AS studies_with_report
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
     """
             ),
             params,
@@ -809,7 +897,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT COALESCE(m.modality, s.study_modality, 'N/A') AS modality, COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj} WHERE {where_imp}
+        FROM etl_didb_studies s {mj_view} {pj_view} WHERE {where_imp}
         GROUP BY 1 ORDER BY cnt DESC, 1
     """
             ),
@@ -886,7 +974,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT COALESCE(m.modality,s.study_modality,'N/A') AS modality, COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
         GROUP BY 1 ORDER BY cnt DESC LIMIT 5
     """
             ),
@@ -901,7 +989,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT s.study_date::text AS peak_day, COUNT(*) AS peak_count
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
         GROUP BY s.study_date ORDER BY peak_count DESC LIMIT 1
     """
             ),
@@ -916,7 +1004,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT ROUND(COUNT(*)/NULLIF(COUNT(DISTINCT s.study_date),0)::numeric,1) AS avg_per_day
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
     """
             ),
             params,
@@ -931,7 +1019,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
                 f"""
         SELECT TRIM(CONCAT(s.referring_physician_first_name,' ',s.referring_physician_last_name)) AS physician,
                COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
           AND s.referring_physician_last_name IS NOT NULL AND s.referring_physician_last_name != ''
         GROUP BY 1 ORDER BY cnt DESC LIMIT 30
     """
@@ -976,7 +1064,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
                ROUND(AVG(s.age_at_exam),1) AS avg_age,
                MIN(s.age_at_exam) AS min_age,
                MAX(s.age_at_exam) AS max_age
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
     """
             ),
             {**params, **pc_params},
@@ -990,7 +1078,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT COALESCE(s.patient_class, 'Unknown') AS class, COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
         GROUP BY 1 ORDER BY cnt DESC
     """
             ),
@@ -1008,7 +1096,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT s.original_storing_ae AS aetitle, m.station_name AS station_name, COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj}
+        FROM {src} s {mj} {pj}
         WHERE {where} AND s.original_storing_ae IS NOT NULL
         GROUP BY s.original_storing_ae, m.station_name ORDER BY cnt DESC LIMIT 1
     """
@@ -1050,17 +1138,29 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # so every median below is over the timed reports only.
     tat_on = want("tat") or want("er_delayed")
     tat_params = {**params, **pc_params, **audit_params(db.session)}
-    timed_cte = f"""WITH {READERS_CTE},
-        timed AS (
+    # Each study's clock, worked out once (the readers list scans every study, the first open
+    # reads the audit copy) and read by the three TAT figures below.
+    timed_cte = "WITH timed AS (SELECT * FROM pg_temp.sr_timed)"
+    if tat_on:
+        db.session.execute(text("DROP TABLE IF EXISTS pg_temp.sr_timed"))
+        db.session.execute(
+            text(
+                f"""
+            CREATE TEMP TABLE sr_timed ON COMMIT DROP AS
+            WITH {READERS_CTE}
             SELECT s.study_db_uid, s.study_date,
                    COALESCE(m.modality, s.study_modality, 'Unknown') AS modality,
                    ({er_filter}) AS is_er,
                    s.rep_final_timestamp IS NOT NULL AS reported,
                    {TAT_MIN} AS tat_min
-            FROM etl_didb_studies s {mj} {pj}
+            FROM {src} s {mj} {pj}
             {FIRST_OPEN_JOIN}
             WHERE {where}
-        )"""
+        """
+            ),
+            tat_params,
+        )
+        db.session.execute(text("ANALYZE pg_temp.sr_timed (study_date, modality, is_er)"))
 
     # Non-ER studies with TAT > P75 on days that also had ER volume (resource contention proxy)
     er_delayed = 0
@@ -1133,7 +1233,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             text(
                 f"""
         SELECT s.study_date::text AS date, COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
         GROUP BY s.study_date ORDER BY s.study_date
     """
             ),
@@ -1150,7 +1250,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
                 f"""
         SELECT COALESCE(m.modality, s.study_modality, 'Unknown') AS modality,
                COUNT(*) AS cnt
-        FROM etl_didb_studies s {mj} {pj} WHERE {where}
+        FROM {src} s {mj} {pj} WHERE {where}
         GROUP BY 1 ORDER BY cnt DESC LIMIT 15
     """
             ),
@@ -1165,6 +1265,14 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # study-date bound of the page's WHERE is swapped for the final-date one; every other
     # filter applies as on the rest of the page.
     rad_where = where_any.replace("s.study_date BETWEEN :start AND :end", FINAL_IN_RANGE, 1)
+    # Its studies (both kinds, by final date) differ from the page's: read once on their own,
+    # and only when the matrix is shown (otherwise each query is cut short by :rad_on).
+    rad_on = want("rad_matrix")
+    if rad_on:
+        rad_src, rad_mj, rad_pj, rad_where = _studies_once(
+            "sr_rad_studies", rad_where, params, mj_view, pj_view)
+    else:
+        rad_src, rad_mj, rad_pj = "etl_didb_studies", mj_view, pj_view
     _PAM_SR = ALIAS_JOIN
     _RAD = RAD_NAME
     _RAD_OK = "TRUE " + RAD_OK
@@ -1176,7 +1284,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         SELECT {_RAD} AS radiologist,
                COALESCE(m.modality, s.study_modality, 'Unknown') AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
-        FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
+        FROM {rad_src} s {rad_mj} {rad_pj} {_PAM_SR}
         WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 3 DESC
     """
@@ -1194,7 +1302,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         SELECT {_RAD} AS radiologist,
                COALESCE(m.station_name, s.original_storing_ae, 'Unknown') AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
-        FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
+        FROM {rad_src} s {rad_mj} {rad_pj} {_PAM_SR}
         WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 3 DESC
     """
@@ -1211,7 +1319,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
                 f"""
         WITH top_procs AS (
             SELECT s.procedure_code
-            FROM etl_didb_studies s {mj} {pj}
+            FROM {rad_src} s {rad_mj} {rad_pj}
             WHERE {rad_where} AND :rad_on AND s.rep_final_timestamp IS NOT NULL
               AND s.procedure_code IS NOT NULL AND s.procedure_code != ''
             GROUP BY 1 ORDER BY COUNT(DISTINCT s.study_db_uid) DESC LIMIT 60
@@ -1219,7 +1327,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         SELECT {_RAD} AS radiologist,
                COALESCE(NULLIF(TRIM(pm.procedure_name),''), s.procedure_code) AS proc,
                COUNT(DISTINCT s.study_db_uid) AS cnt
-        FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
+        FROM {rad_src} s {rad_mj} {rad_pj} {_PAM_SR}
         LEFT JOIN procedure_duration_map pm ON UPPER(TRIM(s.procedure_code)) = UPPER(TRIM(pm.procedure_code))
         JOIN top_procs tp ON tp.procedure_code = s.procedure_code
         WHERE {rad_where} AND {_RAD_OK} AND :rad_on
@@ -1239,7 +1347,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         SELECT {_RAD} AS radiologist,
                TO_CHAR(s.rep_final_timestamp, 'YYYY-MM') AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
-        FROM etl_didb_studies s {mj} {pj} {_PAM_SR}
+        FROM {rad_src} s {rad_mj} {rad_pj} {_PAM_SR}
         WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 2
     """
@@ -1249,6 +1357,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .mappings()
         .fetchall()
     )
+    _once_done("sr_studies", "sr_timed", "sr_rad_studies")
 
     return {
         "kpis": dict(kpis),
