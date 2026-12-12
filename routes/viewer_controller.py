@@ -6,8 +6,13 @@ from db import ReportAccessControl, db
 from utils.permissions import permission_required
 
 from routes.report_registry import get_report
+from utils.imported_studies import local_sql
 
 viewer_bp = Blueprint('viewer', __name__, url_prefix='/viewer')
+
+# Imported studies (accession "Import-…") are out of every study figure on the home
+# dashboard and the daily briefing (utils/imported_studies.py).
+_LOCAL_S = local_sql('s')
 
 
 def seed_report_access(user_id):
@@ -80,6 +85,7 @@ def daily_briefing():
                     ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.original_storing_ae))
                 WHERE s.study_date <= CURRENT_DATE - 1
                   AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+                  AND """ + _LOCAL_S + """
             ),
             s AS MATERIALIZED (
                 SELECT
@@ -95,6 +101,7 @@ def daily_briefing():
                     ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.original_storing_ae))
                 WHERE s.study_date >= (SELECT d FROM latest) - 7
                   AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+                  AND """ + _LOCAL_S + """
             ),
             avg30 AS (
                 SELECT COALESCE(COUNT(*)::float / NULLIF(COUNT(DISTINCT s.study_date),0), 0) AS v
@@ -104,6 +111,7 @@ def daily_briefing():
                 WHERE s.study_date BETWEEN (SELECT d FROM latest) - 30
                                        AND (SELECT d FROM latest) - 1
                   AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+                  AND """ + _LOCAL_S + """
             ),
             top_mod AS (
                 SELECT modality, COUNT(*) AS cnt
@@ -312,6 +320,7 @@ def yesterday_overview():
                 LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.original_storing_ae))
                 WHERE s.study_date = CURRENT_DATE - 1
                   AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+                  AND """ + _LOCAL_S + """
             ),
             o AS MATERIALIZED (
                 SELECT order_status, scheduled_datetime
@@ -324,6 +333,7 @@ def yesterday_overview():
                 LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.original_storing_ae))
                 WHERE s.study_date >= CURRENT_DATE - 365
                   AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+                  AND """ + _LOCAL_S + """
                 GROUP BY s.patient_db_uid
             ),
             avg7 AS (
@@ -335,6 +345,7 @@ def yesterday_overview():
                 WHERE s.study_date >= CURRENT_DATE - 8
                   AND s.study_date <  CURRENT_DATE - 1
                   AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+                  AND """ + _LOCAL_S + """
             ),
             peak AS (
                 SELECT EXTRACT(HOUR FROM scheduled_datetime)::int AS hr, COUNT(*) AS cnt
@@ -382,6 +393,7 @@ def yesterday_overview():
             WHERE s.study_date = CURRENT_DATE - 1
               AND s.referring_physician_first_name IS NOT NULL
               AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+              AND """ + _LOCAL_S + """
               AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
             GROUP BY 1
             ORDER BY 2 DESC
@@ -397,6 +409,7 @@ def yesterday_overview():
             WHERE s.study_date = CURRENT_DATE - 1
               AND s.original_storing_ae IS NOT NULL
               AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+              AND """ + _LOCAL_S + """
               AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
             GROUP BY 1
             ORDER BY 2 DESC
@@ -420,6 +433,7 @@ def yesterday_overview():
             WHERE s.study_date = CURRENT_DATE - 1
               AND s.original_storing_ae IS NOT NULL
               AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+              AND """ + _LOCAL_S + """
               AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
             GROUP BY s.original_storing_ae
             HAVING COALESCE(MAX(m.daily_capacity_minutes), MAX(ws.std_opening_minutes), 480) > 0

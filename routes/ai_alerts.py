@@ -13,9 +13,15 @@ from flask import Blueprint, jsonify
 from flask_login import login_required
 from sqlalchemy import text
 from db import db
+from utils.imported_studies import local_sql
 
 logger = logging.getLogger(__name__)
 ai_alerts_bp = Blueprint("ai_alerts", __name__)
+
+# Imported studies (accession "Import-…") are out of the TAT and device-volume alerts:
+# they keep the outside exam's date, often years back, so one read this week would be a
+# TAT spike of months. The storage alert keeps them (they do take disk space).
+_LOCAL = local_sql(None)
 
 
 @ai_alerts_bp.route("/ai/alerts")
@@ -33,6 +39,7 @@ def alerts():
                     FROM etl_didb_studies
                     WHERE study_date >= CURRENT_DATE - INTERVAL '5 weeks'
                       AND rep_final_timestamp IS NOT NULL
+                      AND """ + _LOCAL + """
                     GROUP BY 1 ORDER BY 1 DESC
                 )
                 SELECT wk, avg_tat FROM weekly LIMIT 5
@@ -77,6 +84,7 @@ def alerts():
                     WHERE study_date >= CURRENT_DATE - INTERVAL '6 weeks'
                       AND original_storing_ae IS NOT NULL
                       AND original_storing_ae NOT IN (SELECT aetitle FROM aetitle_modality_map WHERE exclude_from_stats = TRUE)
+                      AND """ + _LOCAL + """
                     GROUP BY 1, 2
                 ),
                 stats AS (

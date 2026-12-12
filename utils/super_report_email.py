@@ -121,6 +121,11 @@ def key_figures(data):
              change(k.get('total_studies'), pk.get('total_studies'))),
             ('Patients', count(k.get('total_patients')), count(pk.get('total_patients')),
              change(k.get('total_patients'), pk.get('total_patients')))]
+    # Imported studies (accession "Import-…") are out of every figure above; shown on
+    # their own line so the reader sees what was left out.
+    imp, pimp = (c.get('imported') or {}).get('total'), (p.get('imported') or {}).get('total')
+    if num(imp) or num(pimp):
+        rows.append(('Imported studies (not counted above)', count(imp), count(pimp), change(imp, pimp)))
     if 'tat' in data['blocks']:
         share = lambda tt, kk: (f"{num(tt.get('reported_count')) / num(kk.get('total_studies')) * 100:.1f} %"
                                 if num(kk.get('total_studies')) else '—')

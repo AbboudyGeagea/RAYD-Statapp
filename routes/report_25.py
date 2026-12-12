@@ -27,6 +27,7 @@ from sqlalchemy import text
 from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
 from routes.insights_engine import run_tech_insights
+from utils.imported_studies import local_sql
 
 logger = logging.getLogger("report_25")
 
@@ -109,6 +110,10 @@ def get_gold_standard_data(form_data):
         _sec_filters += " AND s.patient_location IN :locations"
     # Whether secondary queries need the modality JOIN
     _sec_needs_mod_join = "modalities" in params
+    # Imported studies (accession "Import-…") are out of every study figure here, but
+    # not out of the addendum rate, which counts reports by final date as Report 36
+    # does (utils/imported_studies.py).
+    _sec_local = " AND " + local_sql("s")
 
     # 2. Fetch SQL Template
     template_res = db.session.execute(text("SELECT report_sql_query FROM report_template WHERE report_id = 25")).fetchone()
@@ -116,7 +121,16 @@ def get_gold_standard_data(form_data):
         return None, start, end
     
     # 3. Execute Query
-    sql_exec = f"SELECT * FROM ({template_res[0]}) as sub WHERE {' AND '.join(where_clauses)}"
+    # The stored SQL has no accession or study uid column to filter on outside, so its
+    # studies table is swapped for the site's own studies only.
+    base_sql = template_res[0]
+    _from = "FROM etl_didb_studies s"
+    if _from in base_sql:
+        base_sql = base_sql.replace(
+            _from, f"FROM (SELECT * FROM etl_didb_studies _s WHERE {local_sql('_s')}) s", 1)
+    else:
+        logger.warning("Report 25: stored SQL has no '%s'; imported studies not filtered", _from)
+    sql_exec = f"SELECT * FROM ({base_sql}) as sub WHERE {' AND '.join(where_clauses)}"
     df = pd.DataFrame(db.session.execute(text(sql_exec), params).mappings().all())
     
     if df.empty:
@@ -325,7 +339,7 @@ def get_gold_standard_data(form_data):
             LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(s.original_storing_ae)) = UPPER(TRIM(m.aetitle))
             WHERE s.study_status ILIKE '%unread%'
               AND s.study_date BETWEEN :start AND :end
-              {_sec_filters}
+              {_sec_filters}{_sec_local}
             GROUP BY 1, 2
             ORDER BY
                 CASE bucket WHEN '0-24h' THEN 1 WHEN '24-48h' THEN 2 WHEN '48-72h' THEN 3 ELSE 4 END
@@ -354,7 +368,7 @@ def get_gold_standard_data(form_data):
             LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(s.original_storing_ae)) = UPPER(TRIM(m.aetitle))
             WHERE s.study_date BETWEEN :start AND :end
               AND o.scheduled_datetime IS NOT NULL
-              {_sec_filters}
+              {_sec_filters}{_sec_local}
             GROUP BY 1, 2
             ORDER BY 1, 2
         """), {**params,
@@ -408,7 +422,7 @@ def get_gold_standard_data(form_data):
             FROM etl_didb_studies s {_MJ25}
             WHERE s.study_date BETWEEN :start AND :end
               AND {_NOT_SR}
-              {_sec_filters}
+              {_sec_filters}{_sec_local}
         """), params).mappings().first()
         if cov and cov['total']:
             coverage_pct = int(round(cov['reported'] / cov['total'] * 100))
@@ -449,7 +463,7 @@ def get_gold_standard_data(form_data):
                 {"LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(s.original_storing_ae)) = UPPER(TRIM(m.aetitle))" if _sec_needs_mod_join else ""}
                 WHERE s.study_date BETWEEN :start AND :end
                   AND o.scheduled_datetime IS NOT NULL
-                  {_sec_filters}
+                  {_sec_filters}{_sec_local}
                 GROUP BY 1 ORDER BY 1
             """), params).fetchall()
         })(),

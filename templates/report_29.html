@@ -171,6 +171,22 @@
                     </div>
                 </div>
 
+                {% if stats.imported and stats.imported.studies %}
+                <!-- ── Imported share (kept in every figure above) ── -->
+                <div class="kpi" style="text-align:left;">
+                    <div class="kpi-label" style="margin-bottom:4px;">Of which imported studies</div>
+                    <div class="text-sm text-slate-300">
+                        <span class="font-black text-violet-400">{{ stats.imported.gb }} GB</span>
+                        ({{ stats.imported.pct }}% of the period's storage) ·
+                        {{ "{:,}".format(stats.imported.studies) }} studies
+                        {% if stats.imported.by_modality %}·
+                        {% for m in stats.imported.by_modality %}{{ m.modality }} {{ m.gb }} GB{% if not loop.last %}, {% endif %}{% endfor %}
+                        {% endif %}
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-1">Studies imported from outside (accession starting "Import-"). They take disk space, so they stay in the figures above; this is their share.</div>
+                </div>
+                {% endif %}
+
                 <!-- ── Alerts ── -->
                 {% if alerts %}
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

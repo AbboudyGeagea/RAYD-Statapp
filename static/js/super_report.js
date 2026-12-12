@@ -250,6 +250,9 @@ function render(d) {
     const pae = (prev.ae_ops || {});
     const kpis = [
         {label:'Studies',    cur:cur.kpis.total_studies,  prev:prev.kpis.total_studies,  color:'#60a5fa', icon:'bi-journal-medical'},
+        {label:'Imported',   cur:(cur.imported||{}).total, prev:(prev.imported||{}).total, color:'#c084fc', icon:'bi-box-arrow-in-down',
+         title:'Studies imported from outside (accession starting "Import-"). Not counted in any other figure. ' +
+               ((cur.imported||{}).by_modality||[]).map(m => m.modality + ' ' + fmt(m.cnt)).join(' · ')},
         {label:'Patients',   cur:cur.kpis.total_patients, prev:prev.kpis.total_patients, color:'#34d399', icon:'bi-people'},
         {label:'Images',     cur:cur.kpis.total_images,   prev:prev.kpis.total_images,   color:'#a78bfa', icon:'bi-images'},
         {label:'Storage GB', cur:cur.storage.total_gb,    prev:prev.storage.total_gb,    color:'#2dd4bf', icon:'bi-hdd-stack'},

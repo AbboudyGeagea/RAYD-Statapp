@@ -5,13 +5,18 @@ from flask import Blueprint, render_template, request, Response
 from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
+from utils.imported_studies import imported_sql
 
 report_22_bp = Blueprint("report_22", __name__)
 
-def get_where_params(form):
+def get_where_params(form, imported=False):
+    """Filters on the base_data CTE. Every base_data carries is_imported:
+    imported=False (default) keeps the site's own studies, the figure every chart
+    shows; imported=True keeps only the imported ones, for their own card."""
     start_date = form.get("start_date")
     end_date = form.get("end_date")
-    where = "WHERE study_date BETWEEN :start AND :end"
+    where = ("WHERE study_date BETWEEN :start AND :end"
+             f" AND is_imported = {'TRUE' if imported else 'FALSE'}")
     params = {"start": start_date, "end": end_date}
     
     if form.get("f_class_active") == "on" and form.get("f_class"):
@@ -89,7 +94,8 @@ def report_22():
                 s.patient_class,
                 s.age_at_exam,
                 COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.referring_physician_first_name, s.referring_physician_last_name)), ''), 'Unknown') as physician,
-                s.patient_location, p.fallback_id as patient_id
+                s.patient_location, p.fallback_id as patient_id,
+                """ + imported_sql('s') + """ AS is_imported
             FROM etl_didb_studies s
             LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle
             LEFT JOIN etl_patient_view p ON p.patient_db_uid::TEXT = s.patient_db_uid::TEXT
@@ -256,6 +262,17 @@ def report_22():
         """), params).scalar() or 0
         data['orphan_order_count'] = int(orphan_count)
 
+        # Imported studies (accession "Import-…"): out of every figure above and
+        # below, counted here on their own, with the same filters.
+        where_imp, params_imp = get_where_params(request.values, imported=True)
+        res_imported = db.session.execute(text(f"""
+            {cte}
+            SELECT COALESCE(modality, 'UNMAPPED') AS modality, COUNT(*) AS cnt
+            FROM base_data {where_imp}
+            GROUP BY 1 ORDER BY 2 DESC, 1
+        """), params_imp).fetchall()
+        imported_by_mod = [{"modality": r[0], "cnt": int(r[1])} for r in res_imported]
+
         # Consolidated: proc age outlier counts in a single query
         age_proc_counts = db.session.execute(text(f"""
             {cte}
@@ -289,12 +306,14 @@ def report_22():
 
         # Build grouped structure: {modality: [(procedure, count), ...]}
         proc_mod_grouped = {}
-        proc_mod_modalities = []
         for mod, proc, cnt in res_proc_mod:
-            if mod not in proc_mod_grouped:
-                proc_mod_grouped[mod] = []
-                proc_mod_modalities.append(mod)
-            proc_mod_grouped[mod].append({"procedure": proc, "cnt": int(cnt)})
+            proc_mod_grouped.setdefault(mod, []).append({"procedure": proc, "cnt": int(cnt)})
+        # Every list on this page runs highest first (customer, 2026-12-12): modalities by
+        # their total, procedures within each by count.
+        for items in proc_mod_grouped.values():
+            items.sort(key=lambda x: -x["cnt"])
+        proc_mod_modalities = sorted(proc_mod_grouped,
+                                     key=lambda m: (-sum(x["cnt"] for x in proc_mod_grouped[m]), m))
 
         # 3. Demographics — count excluded records before filtering
         dq_counts = db.session.execute(text(f"""
@@ -340,7 +359,8 @@ def report_22():
             mod_map[mod]["count"] += count
 
         final_tree = {"name": f"TOTAL\n{total_vol}", "children": []}
-        for m_name, m_data in mod_map.items():
+        # Busiest modality first (left), each with its procedures highest first.
+        for m_name, m_data in sorted(mod_map.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
             m_node = {"name": f"{m_name}\n{m_data['count']}", "children": []}
             top_procs = sorted(m_data["procs"].items(), key=lambda x: x[1], reverse=True)[:5]
             for p_name, p_count in top_procs:
@@ -353,9 +373,10 @@ def report_22():
         for phys, mod, cnt in res_phys_mod:
             phys_mod_map.setdefault(phys, {})[mod] = cnt
             all_mods.add(mod)
-        # Keep top 10 physicians by total volume
+        # Keep top 10 physicians by total volume, highest first; the stack segments
+        # (and legend) run from the biggest modality among them to the smallest.
         top10_phys = sorted(phys_mod_map, key=lambda p: sum(phys_mod_map[p].values()), reverse=True)[:10]
-        all_mods = sorted(all_mods)
+        all_mods = sorted(all_mods, key=lambda m: (-sum(phys_mod_map[p].get(m, 0) for p in top10_phys), m))
 
         phys_status_map = {}
         all_statuses_set = set()
@@ -363,12 +384,21 @@ def report_22():
             phys_status_map.setdefault(phys, {})[status] = cnt
             all_statuses_set.add(status)
         top10_phys_st = sorted(phys_status_map, key=lambda p: sum(phys_status_map[p].values()), reverse=True)[:10]
-        all_statuses_list = sorted(all_statuses_set)
+        all_statuses_list = sorted(all_statuses_set,
+                                   key=lambda s: (-sum(phys_status_map[p].get(s, 0) for p in top10_phys_st), s))
+
+        # Ranked [name, count] lists, highest first. Not dicts: tojson sorts dict keys
+        # alphabetically, which is how these charts came out in name order.
+        def _ranked(rows):
+            return [[r[0], int(r[1])] for r in sorted(rows, key=lambda r: (-int(r[1] or 0), str(r[0])))]
 
         data = {
-            "stat_c": {r[0]: r[1] for r in res_status},
-            "phys_c": {r[0]: r[1] for r in res_phys},
-            "phys_unique": {r[0]: r[1] for r in res_phys_unique},
+            "orphan_order_count": data['orphan_order_count'],
+            "imported_total": sum(r["cnt"] for r in imported_by_mod),
+            "imported_by_mod": imported_by_mod,
+            "stat_c": _ranked(res_status),
+            "phys_c": _ranked(res_phys),
+            "phys_unique": _ranked(res_phys_unique),
             "phys_churn": [{"name": r[0], "cur": r[1], "prev": r[2], "change": r[3]} for r in res_phys_trend],
             "at_risk": [
                 {
@@ -386,7 +416,8 @@ def report_22():
                 for r in res_at_risk
             ],
             "tree_data": [final_tree],
-            "gender_data": [{"name": k, "value": v} for k, v in gender_counts.items() if v > 0],
+            "gender_data": sorted(({"name": k, "value": v} for k, v in gender_counts.items() if v > 0),
+                                  key=lambda g: -g["value"]),
             "age_labels": sorted(age_map.keys()),
             "age_values": [age_map[a] for a in sorted(age_map.keys())],
             "phys_mod": {
@@ -397,7 +428,9 @@ def report_22():
                     for mod in all_mods
                 ]
             },
-            "phys_age": [{"name": r[0], "avg_age": float(r[1]) if r[1] else 0} for r in res_phys_age],
+            # Highest average age first (the bar's own number), not by volume.
+            "phys_age": sorted(({"name": r[0], "avg_age": float(r[1]) if r[1] else 0} for r in res_phys_age),
+                               key=lambda p: -p["avg_age"]),
             "proc_age": [{"code": r[0], "avg_age": float(r[1]) if r[1] else 0, "min_age": float(r[2]) if r[2] else 0, "max_age": float(r[3]) if r[3] else 0, "p25": float(r[4]) if r[4] else 0, "p50": float(r[5]) if r[5] else 0, "p75": float(r[6]) if r[6] else 0, "cnt": int(r[7])} for r in res_proc_age],
             "age_phys_outliers": age_phys_outliers,
             "age_proc_outliers": age_proc_outliers,
@@ -446,7 +479,8 @@ def status_drilldown_22():
                 s.study_status, s.patient_class, p.sex,
                 COALESCE(NULLIF(TRIM(CONCAT_WS(' ',
                     s.referring_physician_first_name,
-                    s.referring_physician_last_name)), ''), 'Unknown') AS physician
+                    s.referring_physician_last_name)), ''), 'Unknown') AS physician,
+                {imported_sql('s')} AS is_imported
             FROM etl_didb_studies s
             LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle
             LEFT JOIN etl_patient_view p ON p.patient_db_uid::TEXT = s.patient_db_uid::TEXT
@@ -502,7 +536,8 @@ def export_report_22():
                    COALESCE(m.modality, s.study_modality) AS modality,
                    p.sex, s.study_status, s.patient_location,
                    TRIM(CONCAT_WS(' ', s.referring_physician_first_name, s.referring_physician_last_name)) as physician,
-                   p.fallback_id as patient_id
+                   p.fallback_id as patient_id,
+                   {imported_sql('s')} AS is_imported
             FROM etl_didb_studies s
             LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle
             LEFT JOIN etl_patient_view p ON p.patient_db_uid::TEXT = s.patient_db_uid::TEXT

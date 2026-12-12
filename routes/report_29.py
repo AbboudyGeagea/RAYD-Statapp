@@ -4,8 +4,34 @@ from flask import Blueprint, render_template, request, Response
 from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
+from utils.imported_studies import imported_sql
 
 report_29_bp = Blueprint("report_29", __name__)
+
+
+def imported_storage(start, end):
+    """Storage of the imported studies (accession "Import-…") in the period. They stay
+    in every storage figure, because they do take disk space (the user's decision), and
+    this share is shown beside them. Same joins, SR rule and size unit as the
+    summary_storage_daily rollup (ETL_JOBS/etl_analytics_refresh.py), which has no
+    accession column to split on."""
+    rows = db.session.execute(text(f"""
+        SELECT COALESCE(s.study_modality, 'UNKNOWN') AS modality,
+               COALESCE(SUM(il.image_size_kb), 0)::numeric / 1073741824 AS gb,
+               COUNT(DISTINCT s.study_db_uid) AS studies
+        FROM etl_didb_studies s
+        JOIN etl_didb_raw_images r ON r.study_db_uid = s.study_db_uid
+        JOIN etl_image_locations il ON il.raw_image_db_uid = r.raw_image_db_uid
+        WHERE s.study_date BETWEEN :start AND :end
+          AND s.study_modality != 'SR'
+          AND {imported_sql('s')}
+        GROUP BY 1 ORDER BY 2 DESC
+    """), {"start": start, "end": end}).mappings().all()
+    return {
+        "gb": round(float(sum(r["gb"] for r in rows)), 2),
+        "studies": int(sum(r["studies"] for r in rows)),
+        "by_modality": [{"modality": r["modality"], "gb": round(float(r["gb"]), 2)} for r in rows],
+    }
 
 
 def get_report_data(form_data):
@@ -67,6 +93,14 @@ def report_29():
             stats["top_modality_gb"]   = round(float(mod_df.iloc[0]["total_gb"]), 1) if not mod_df.empty else 0
             stats["total_studies"]     = int(df["study_count"].sum())
             stats["avg_mb_per_study"]  = round(float((df["total_gb"].sum() * 1024) / max(df["study_count"].sum(), 1)), 1)
+            try:
+                imp = imported_storage(display_start, display_end)
+                total_gb = float(df["total_gb"].sum())
+                imp["pct"] = round(imp["gb"] / total_gb * 100, 1) if total_gb > 0 else 0
+                stats["imported"] = imp
+            except Exception:
+                db.session.rollback()
+                stats["imported"] = None
             modality_bar_json = {
                 "labels": mod_df["modality"].tolist(),
                 "datasets": [{

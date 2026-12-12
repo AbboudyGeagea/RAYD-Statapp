@@ -123,6 +123,22 @@
                     <p class="text-[10px] text-slate-400">Actual study volume should be study count + orphan orders due to unlinked HL7 orders.</p>
                 </div>
             </div>
+            <div class="card border-l-4 border-violet-400 bg-violet-950/10 p-4">
+                <div class="card-header">Imported Studies<i class="bi bi-info-circle chart-info-icon" data-explain="r22-imported" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></div>
+                <div class="card-desc">Studies imported from outside (accession starting "Import-"). They are not counted in any chart on this page.</div>
+                <div class="p-4">
+                    <p class="text-4xl font-black text-violet-400">{{ data.imported_total }}</p>
+                    {% if data.imported_by_mod %}
+                    <div class="flex flex-wrap gap-2 mt-2">
+                        {% for r in data.imported_by_mod %}
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300">{{ r.modality }} {{ r.cnt }}</span>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="text-[10px] text-slate-400">No imported studies in the selected period.</p>
+                    {% endif %}
+                </div>
+            </div>
         </section>
 
         <!-- Predictive Churn: At-Risk Physicians -->
@@ -586,9 +602,9 @@
             const statusChart = echarts.init(document.getElementById('c2'));
             statusChart.setOption({
                 tooltip: { trigger: 'axis' },
-                xAxis: { type: 'category', data: Object.keys(d.stat_c), axisLabel: style },
+                xAxis: { type: 'category', data: d.stat_c.map(r => r[0]), axisLabel: style },
                 yAxis: { type: 'value', splitLine: { lineStyle: { color: '#111827' } }, axisLabel: style },
-                series: [{ data: Object.values(d.stat_c), type: 'bar', itemStyle: { color: '#f59e0b', borderRadius: [4, 4, 0, 0] } }]
+                series: [{ data: d.stat_c.map(r => r[1]), type: 'bar', itemStyle: { color: '#f59e0b', borderRadius: [4, 4, 0, 0] } }]
             });
             statusChart.on('click', params => openDrilldown(params.name));
 
@@ -596,9 +612,11 @@
             echarts.init(document.getElementById('c3')).setOption({
                 tooltip: { trigger: 'item' },
                 xAxis: { type: 'value', splitLine: { show: false }, axisLabel: { show: false } },
-                yAxis: { type: 'category', data: Object.keys(d.phys_c).reverse(), axisLabel: style },
-                series: [{ 
-                    data: Object.values(d.phys_c).reverse(), 
+                // Ranked highest first; a category y-axis draws its first item at the
+                // bottom, so reversed copies put the highest on top.
+                yAxis: { type: 'category', data: d.phys_c.map(r => r[0]).reverse(), axisLabel: style },
+                series: [{
+                    data: d.phys_c.map(r => r[1]).reverse(),
                     type: 'bar', 
                     itemStyle: { color: '#8b5cf6', borderRadius: [0, 4, 4, 0] },
                     label: { show: true, position: 'right', color: '#8b5cf6', fontSize: 10 }
@@ -609,9 +627,9 @@
             echarts.init(document.getElementById('c_unique_phys')).setOption({
                 tooltip: { trigger: 'item', formatter: '{b}: {c} Patients' },
                 xAxis: { type: 'value', splitLine: { show: false }, axisLabel: { show: false } },
-                yAxis: { type: 'category', data: Object.keys(d.phys_unique).reverse(), axisLabel: style },
-                series: [{ 
-                    data: Object.values(d.phys_unique).reverse(), 
+                yAxis: { type: 'category', data: d.phys_unique.map(r => r[0]).reverse(), axisLabel: style },
+                series: [{
+                    data: d.phys_unique.map(r => r[1]).reverse(),
                     type: 'bar', 
                     itemStyle: { color: '#10b981', borderRadius: [0, 4, 4, 0] },
                     label: { show: true, position: 'right', color: '#10b981', fontSize: 10 }
@@ -625,10 +643,11 @@
                 legend: { bottom: 0, textStyle: { color: '#94a3b8', fontSize: 10 } },
                 grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
                 xAxis: { type: 'value', axisLabel: { show: false } },
-                yAxis: { type: 'category', data: d.phys_mod.physicians, axisLabel: { color: '#64748b', fontSize: 10 } },
+                // Busiest physician on top (first y category is drawn at the bottom).
+                yAxis: { type: 'category', data: [...d.phys_mod.physicians].reverse(), axisLabel: { color: '#64748b', fontSize: 10 } },
                 series: d.phys_mod.series.map((s, i) => ({
                     name: s.name, type: 'bar', stack: 'total',
-                    data: s.data,
+                    data: [...s.data].reverse(),
                     itemStyle: { color: modColors[i % modColors.length] },
                     label: { show: false }
                 }))
@@ -746,10 +765,11 @@
                     legend: { bottom: 0, textStyle: { color: '#94a3b8', fontSize: 10 }, type: 'scroll' },
                     grid: { left: '3%', right: '4%', bottom: '20%', containLabel: true },
                     xAxis: { type: 'value', axisLabel: { show: false } },
-                    yAxis: { type: 'category', data: d.phys_status.physicians, axisLabel: { color: '#64748b', fontSize: 10 } },
+                    // Busiest physician on top (first y category is drawn at the bottom).
+                    yAxis: { type: 'category', data: [...d.phys_status.physicians].reverse(), axisLabel: { color: '#64748b', fontSize: 10 } },
                     series: d.phys_status.series.map((s, i) => ({
                         name: s.name, type: 'bar', stack: 'total',
-                        data: s.data,
+                        data: [...s.data].reverse(),
                         itemStyle: { color: statusColors[i % statusColors.length] }
                     }))
                 });
@@ -762,8 +782,8 @@
                     type: 'pie', radius: [20, 100], roseType: 'area', center: ['50%', '50%'],
                     itemStyle: { borderRadius: 6 },
                     label: { show: false },
-                    data: d.gender_data,
-                    color: ['#3b82f6', '#ec4899']
+                    // Larger group first; colour follows the name, not the position.
+                    data: d.gender_data.map(g => ({ ...g, itemStyle: { color: g.name === 'F' ? '#ec4899' : '#3b82f6' } }))
                 }]
             });
 

@@ -32,6 +32,7 @@ from routes.report_cache import cache_get, cache_put
 from utils.stats import _pct, _fmt
 from utils.radiologist_sql import ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE
 from utils.tat_first_open import READERS_CTE, FIRST_OPEN_JOIN, TAT_MIN, audit_params
+from utils.imported_studies import imported_sql, local_sql
 
 
 def _is_admin():
@@ -631,11 +632,17 @@ def super_report():
 # ─────────────────────────────────────────────
 
 
-def _build_where(start, end, filters):
+def _build_where(start, end, filters, imported=False):
+    """imported: False (default) = the site's own studies, the figure every block shows;
+    True = imported studies only (accession "Import-…", utils/imported_studies.py), for
+    their own KPI; None = both, for the radiologist matrix, which counts reports by
+    final date as Report 36 does and so keeps a reported import."""
     clauses = [
         "s.study_date BETWEEN :start AND :end",
         "COALESCE(m.modality, s.study_modality, '') != 'SR'",   # convention 2: SR only
     ]
+    if imported is not None:
+        clauses.append(imported_sql("s") if imported else local_sql("s"))
     params = {"start": start, "end": end}
 
     multi = {
@@ -757,6 +764,8 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         return sections is None or section in sections
 
     where, params = _build_where(start, end, filters)
+    where_any, _ = _build_where(start, end, filters, imported=None)
+    where_imp, _ = _build_where(start, end, filters, imported=True)
     # LATERAL ... LIMIT 1, not a plain LEFT JOIN. aetitle_modality_map's UNIQUE is on
     # the RAW aetitle while every consumer matches on UPPER(TRIM(...)), so 'ct99' and
     # 'CT99' are both legal rows AND both match the same study -- the fan-out migration
@@ -791,6 +800,23 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         )
         .mappings()
         .fetchone()
+    )
+
+    # Imported studies: out of every study figure here, counted on their own with the
+    # same filters (utils/imported_studies.py).
+    imported_by_mod = (
+        db.session.execute(
+            text(
+                f"""
+        SELECT COALESCE(m.modality, s.study_modality, 'N/A') AS modality, COUNT(*) AS cnt
+        FROM etl_didb_studies s {mj} {pj} WHERE {where_imp}
+        GROUP BY 1 ORDER BY cnt DESC, 1
+    """
+            ),
+            params,
+        )
+        .mappings()
+        .fetchall()
     )
 
     # orders
@@ -1005,6 +1031,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             SELECT original_storing_ae, COUNT(*) AS cnt
             FROM etl_didb_studies
             WHERE study_date BETWEEN :start AND :end
+              AND {local_sql(None)}
             GROUP BY original_storing_ae
         ) sub ON UPPER(TRIM(sub.original_storing_ae)) = UPPER(TRIM(am.aetitle))
         WHERE am.modality != 'SR'
@@ -1137,7 +1164,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # CHN rule (utils/radiologist_sql.py): a report counts on the day it was FINALIZED, so the
     # study-date bound of the page's WHERE is swapped for the final-date one; every other
     # filter applies as on the rest of the page.
-    rad_where = where.replace("s.study_date BETWEEN :start AND :end", FINAL_IN_RANGE, 1)
+    rad_where = where_any.replace("s.study_date BETWEEN :start AND :end", FINAL_IN_RANGE, 1)
     _PAM_SR = ALIAS_JOIN
     _RAD = RAD_NAME
     _RAD_OK = "TRUE " + RAD_OK
@@ -1225,6 +1252,10 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
 
     return {
         "kpis": dict(kpis),
+        "imported": {
+            "total": sum(int(r["cnt"]) for r in imported_by_mod),
+            "by_modality": [dict(r) for r in imported_by_mod],
+        },
         "orders": dict(orders),
         "storage": {**dict(storage), "by_modality": [dict(r) for r in storage_by_mod]},
         "volume": {

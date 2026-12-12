@@ -190,12 +190,28 @@
 
 
             <!-- KPI -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div class="data-card p-6 border-l-4 border-l-indigo-500 !h-auto">
                 <p class="text-xs font-bold text-slate-500 uppercase mb-1">Total Analyzed Studies</p>
                 <p class="text-4xl font-black text-white">{{ "{:,}".format(metrics.total_count) }}</p>
                 <p class="text-sm text-slate-500 mt-2 italic">
-                    Total imaging studies matching the selected date range, drawn from the ETL studies table.
+                    Imaging studies done here in the selected date range, drawn from the ETL studies table. Imported studies are not included.
                 </p>
+            </div>
+            <div class="data-card p-6 border-l-4 border-l-violet-500 !h-auto">
+                <p class="text-xs font-bold text-slate-500 uppercase mb-1">Imported Studies</p>
+                <p class="text-4xl font-black text-violet-400">{{ "{:,}".format(metrics.imported_total or 0) }}</p>
+                {% if metrics.imported_by_mod %}
+                <div class="flex flex-wrap gap-2 mt-2">
+                    {% for r in metrics.imported_by_mod %}
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-violet-500/15 text-violet-300">{{ r.modality }} {{ "{:,}".format(r.cnt) }}</span>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                <p class="text-sm text-slate-500 mt-2 italic">
+                    Studies imported from outside (accession starting "Import-") with the same filters. They are left out of every chart on this page.
+                </p>
+            </div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">

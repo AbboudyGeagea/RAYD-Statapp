@@ -28,6 +28,13 @@ const ChartExplanations = {
       interpretation: 'A small steady number is normal: an exam ordered in several parts is often stored under one accession. A sudden rise usually means accession numbers are not reaching PACS, or exams are being done without their order.',
       caveats: 'CHN’s HL7 order feed starts on 6 October 2026, so a period before that date shows no orphans.'
     },
+    'r22-imported': {
+      title: 'Imported Studies',
+      purpose: 'Studies imported into the PACS from outside (a patient CD or another site) in the selected period, with the same filters as the rest of the page.',
+      valueMeaning: 'The total, then the count per modality. A study counts as imported when its accession number starts with "Import-", which the PACS gives every imported study.',
+      interpretation: 'These studies are left out of every other chart and count on this page, so the totals show only exams done here. SR and OT are left out here too, as everywhere on this page.',
+      caveats: 'An imported study later matched to a local order gets a local accession number, and from then on it counts as a local study. Imported studies keep the date of the original exam, which can be years back or, when it was typed wrongly, in the future.'
+    },
     'r22-early-churn': {
       title: 'Early Churn Warning',
       purpose: 'Referring physicians who are still sending patients but whose monthly referrals fell during the selected period.',

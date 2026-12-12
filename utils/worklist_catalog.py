@@ -202,6 +202,10 @@ FIELDS = [
      'col': 'order_status', 'datasets': {ST}, 'options': 'distinct', 'group': True},
     {'id': 'linked', 'label': 'Linked study', 'tab': 'study', 'type': 'yesno', 'col': 'linked',
      'datasets': {ST}},
+    {'id': 'imported', 'label': 'Imported', 'tab': 'study', 'type': 'yesno', 'col': 'imported',
+     'datasets': {ST},
+     'hint': 'A study imported from outside (accession starting "Import-"). The reports leave '
+             'these out of their counts; here every study stays, so use this to keep or drop them.'},
     {'id': 'store_delay_minutes', 'label': 'Study time → stored in PACS (min)', 'tab': 'study',
      'type': 'range', 'col': 'store_delay_minutes', 'datasets': {ST}, 'unit': 'minutes'},
 
@@ -353,7 +357,8 @@ LABELS = {
 'transcribed_at': 'Transcribed',
     'prelim_signed_at': 'Prelim signed', 'final_signed_at': 'Final signed',
     'addendum_at': 'Addendum', 'report_stage': 'Report stage', 'has_report': 'Report',
-    'has_addendum': 'Addendum', 'linked': 'Linked', 'technologist': 'Technologist',
+    'has_addendum': 'Addendum', 'linked': 'Linked', 'imported': 'Imported',
+    'technologist': 'Technologist',
     'performing_physician': 'Performing physician', 'reading_radiologist': 'Reading radiologist',
     'signing_radiologist': 'Signing radiologist', 'radiologist': 'Radiologist',
 'referring': 'Referring', 'images': 'Images', 'series': 'Series','report_tat_hours': 'Report TAT (h)', 'prelim_tat_hours': 'Prelim TAT (h)',
@@ -376,7 +381,7 @@ _COLUMN_IDS = {
          'has_addendum', 'linked', 'technologist', 'performing_physician', 'reading_radiologist',
          'signing_radiologist', 'referring', 'images', 'series', 'report_tat_hours',
          'prelim_tat_hours', 'store_delay_minutes', 'start_delay_minutes', 'oru_report',
-         'critical', 'findings', 'study_uid'],
+         'critical', 'findings', 'imported', 'study_uid'],
     SE: ['study_at', 'accession', 'patient_id', 'study_date', 'hour', 'weekday', 'modality',
          'study_modality', 'series_number', 'series_description', 'protocol',
          'body_part', 'images', 'station', 'manufacturer', 'institution', 'department',
@@ -469,6 +474,8 @@ COLUMN_DOCS = {
         'critical':          'true when the NLP found a critical finding in a report of the '
                              'study.',
         'findings':          'NLP findings of the study\'s reports, comma-separated.',
+        'imported':          'true for a study imported from outside: its accession starts with '
+                             '"Import-". The app\'s reports leave these out of their counts.',
     },
     SE: {
         'series_uid':        'PACS series key. One row per series.',

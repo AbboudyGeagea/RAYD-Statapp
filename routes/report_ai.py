@@ -8,6 +8,11 @@ from flask_login import login_required, current_user
 from sqlalchemy import text
 from db import db, get_report_start_date, user_has_page
 from routes.report_cache import cache_get, cache_put
+from utils.imported_studies import local_sql
+
+# Imported studies (accession "Import-…") are out of every study figure here
+# (utils/imported_studies.py).
+_LOCAL_S, _LOCAL = local_sql("s"), local_sql(None)
 
 logger = logging.getLogger("REPORT_AI")
 report_ai_bp = Blueprint("report_ai", __name__)
@@ -203,6 +208,7 @@ def _get_volume_intelligence(start, end):
         FROM etl_didb_studies
         WHERE study_date BETWEEN :s AND :e
           AND COALESCE(study_modality, '') != 'SR'
+          AND """ + _LOCAL + """
         GROUP BY study_date
         ORDER BY study_date
     """), {"s": start, "e": end}).fetchall()
@@ -229,6 +235,7 @@ def _get_volume_intelligence(start, end):
         LEFT JOIN aetitle_modality_map m ON m.aetitle = s.original_storing_ae
         WHERE s.study_date BETWEEN :s AND :e
           AND COALESCE(m.modality, s.study_modality, '') != 'SR'
+          AND """ + _LOCAL_S + """
         GROUP BY 1 ORDER BY 2 DESC LIMIT 8
     """), {"s": start, "e": end}).fetchall()
 
@@ -265,6 +272,7 @@ def _get_utilization_intelligence(start, end):
         FROM etl_didb_studies s
         LEFT JOIN procedure_duration_map pm ON pm.procedure_code = s.procedure_code
         WHERE s.study_date BETWEEN :s AND :e
+          AND """ + _LOCAL_S + """
         GROUP BY 1, 2
         ORDER BY 1, 2
     """), {"s": start, "e": end}).fetchall()
@@ -282,6 +290,7 @@ def _get_utilization_intelligence(start, end):
         WHERE s.study_date BETWEEN :s AND :e
           AND s.original_storing_ae IS NOT NULL
           AND COALESCE(am.modality, s.study_modality, '') != 'SR'
+          AND """ + _LOCAL_S + """
         GROUP BY 1, 2
         ORDER BY 1, 3 DESC
     """), {"s": start, "e": end}).fetchall()
@@ -381,6 +390,7 @@ def _get_physician_intelligence(start, end):
         WHERE study_date BETWEEN :s AND :e
           AND referring_physician_first_name IS NOT NULL
           AND COALESCE(study_modality, '') != 'SR'
+          AND """ + _LOCAL + """
         GROUP BY 1, 2
         ORDER BY 1, 2
     """), {"s": start, "e": end}).fetchall()
@@ -404,6 +414,7 @@ def _get_physician_intelligence(start, end):
         WHERE s.study_date BETWEEN :s AND :e
           AND s.referring_physician_first_name IS NOT NULL
           AND COALESCE(am.modality, s.study_modality, '') != 'SR'
+          AND """ + _LOCAL_S + """
         GROUP BY 1, 2
         ORDER BY 1, 3 DESC
     """), {"s": start, "e": end}).fetchall()

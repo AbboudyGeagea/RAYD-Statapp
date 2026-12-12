@@ -5,11 +5,17 @@ from datetime import date
 from db import db, user_has_page
 from utils.financial import _get_config, effective_rate
 from utils.permissions import permission_required
+from utils.imported_studies import local_sql
 
 financial_dashboard_bp = Blueprint('financial_dashboard', __name__)
 
+# Imported studies (accession "Import-…") are not CHN's billed exams: out of every
+# figure here (utils/imported_studies.py). With no CHN order they carried no RVU, but
+# they still counted as studies and lowered revenue per study.
+_LOCAL = local_sql('s')
+
 # ── Shared SQL fragments ───────────────────────────────────────────────────────
-_STUDY_BASE = """
+_STUDY_BASE = f"""
     FROM etl_didb_studies s
     LEFT JOIN aetitle_modality_map m ON m.aetitle = s.original_storing_ae
     LEFT JOIN etl_orders o           ON o.study_db_uid = s.study_db_uid
@@ -18,6 +24,7 @@ _STUDY_BASE = """
     WHERE s.study_date BETWEEN :start AND :end
       AND COALESCE(UPPER(TRIM(COALESCE(m.modality, s.study_modality, ''))), '') != 'SR'
       AND s.study_has_report = true
+      AND {_LOCAL}
 """
 
 _MOD_EXPR = "UPPER(TRIM(COALESCE(m.modality, s.study_modality, 'Unknown')))"
@@ -74,6 +81,7 @@ def _collect(start: str, end: str) -> dict:
         WHERE s.study_date >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '12 months')
           AND COALESCE(UPPER(TRIM(COALESCE(m.modality, s.study_modality, ''))), '') != 'SR'
           AND s.study_has_report = true
+          AND {_LOCAL}
         GROUP BY 1, 2
         ORDER BY 1, 2
     """), {}).fetchall()

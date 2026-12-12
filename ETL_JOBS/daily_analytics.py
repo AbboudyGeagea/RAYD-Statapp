@@ -28,6 +28,10 @@ if ROOT not in sys.path:
 
 from sqlalchemy import create_engine, text
 from utils.stats import _pct, _fmt
+from utils.imported_studies import local_sql
+
+# Imported studies (accession "Import-…") are out of every KPI (utils/imported_studies.py).
+_LOCAL_S, _LOCAL = local_sql("s"), local_sql(None)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -96,6 +100,7 @@ def _collect(conn, start, end):
             COUNT(DISTINCT s.study_date)     AS active_days
         FROM etl_didb_studies s
         WHERE s.study_date BETWEEN :s AND :e
+          AND """ + _LOCAL_S + """
     """), p).mappings().fetchone()
 
     tat = conn.execute(text("""
@@ -108,6 +113,7 @@ def _collect(conn, start, end):
         WHERE study_date BETWEEN :s AND :e
           AND insert_time IS NOT NULL
           AND rep_final_timestamp IS NOT NULL
+          AND """ + _LOCAL + """
     """), p).fetchone()
 
     orders = conn.execute(text("""
@@ -131,6 +137,7 @@ def _collect(conn, start, end):
         WHERE study_date BETWEEN :s AND :e
           AND referring_physician_last_name IS NOT NULL
           AND referring_physician_last_name != ''
+          AND """ + _LOCAL + """
         GROUP BY 1 ORDER BY cnt DESC LIMIT 5
     """), p).fetchall()
 
@@ -140,6 +147,7 @@ def _collect(conn, start, end):
         FROM etl_didb_studies s
         LEFT JOIN aetitle_modality_map m ON m.aetitle = s.original_storing_ae
         WHERE s.study_date BETWEEN :s AND :e
+          AND """ + _LOCAL_S + """
         GROUP BY 1 ORDER BY cnt DESC LIMIT 5
     """), p).fetchall()
 

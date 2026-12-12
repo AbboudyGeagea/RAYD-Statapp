@@ -10,12 +10,17 @@ from flask import Blueprint, request, jsonify, render_template
 from flask_login import login_required
 from sqlalchemy import text
 from db import db
+from utils.imported_studies import local_sql
 
 logger = logging.getLogger("REFERRING_INTEL")
 referring_intel_bp = Blueprint("referring_intel", __name__)
 
 _MJ = "LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle"
-_SR = "COALESCE(m.modality, s.study_modality, '') != 'SR'"
+# Every study query here goes through _SR, so it also keeps imported studies
+# (accession "Import-…") out: their outside senders ("NINI LABORATORY"…) are not CHN
+# referrers. The NLP findings / critical-rate queries join ORU reports instead and keep
+# a CHN report on an imported study.
+_SR = "COALESCE(m.modality, s.study_modality, '') != 'SR' AND " + local_sql("s")
 _PHY = "TRIM(CONCAT(s.referring_physician_first_name, ' ', s.referring_physician_last_name))"
 
 # The History Window (6M / 12M / 24M / All) on every panel; months=0 is "All": no window.

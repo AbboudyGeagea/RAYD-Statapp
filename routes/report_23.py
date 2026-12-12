@@ -7,10 +7,15 @@ from flask import Blueprint, render_template, request, Response
 from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
+from utils.imported_studies import uid_sql
 
 report_23_bp = Blueprint('report_23', __name__)
 
-def get_report_config(form):
+def get_report_config(form, imported=False):
+    """imported=False (default) keeps the site's own studies, the figure every chart
+    shows; imported=True keeps only imported ones (accession "Import-…") for their
+    own card. The stored base SQL has study_db_uid but no accession, so the test
+    goes through study_db_uid."""
     base_sql_query = text("SELECT report_sql_query FROM report_template WHERE report_id = 23")
     base_sql = db.session.execute(base_sql_query).scalar()
 
@@ -31,7 +36,7 @@ def get_report_config(form):
     end   = form.get("end_date",   default_end)
 
     # Build extra WHERE clauses
-    extra = []
+    extra = [uid_sql("base_data.study_db_uid", imported=imported)]
     params = {"s": start, "e": end}
 
     if form.get("f_mod_active") == "on" and form.get("f_mod"):
@@ -129,6 +134,23 @@ def report_23():
             WHERE study_date BETWEEN :s AND :e{extra_where}
             GROUP BY 1, 2, 3
         """)
+
+        # Imported studies: out of every figure on the page, counted on their own
+        # with the same filters.
+        _, _, _, imp_params, imp_where = get_report_config(request.values, imported=True)
+        try:
+            imp_rows = db.session.execute(text(f"""
+                {cte_base}
+                SELECT COALESCE(modality, 'UNMAPPED') AS modality, COUNT(*) AS cnt
+                FROM base_data
+                WHERE study_date BETWEEN :s AND :e{imp_where}
+                GROUP BY 1 ORDER BY 2 DESC, 1
+            """), imp_params).fetchall()
+            metrics["imported_by_mod"] = [{"modality": r[0], "cnt": int(r[1])} for r in imp_rows]
+            metrics["imported_total"] = sum(r["cnt"] for r in metrics["imported_by_mod"])
+        except Exception as e:
+            db.session.rollback()
+            print(f"Error counting imported studies: {e}")
 
         try:
             df_agg  = pd.DataFrame(db.session.execute(agg_sql,  params).fetchall())
