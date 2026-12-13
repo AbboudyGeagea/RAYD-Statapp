@@ -94,7 +94,9 @@ routes/
                                    bands; per finding, month, modality, patient type
   report_38.py                  — Report 38, the ER dashboard (until 2026-11-14 the page /er,
                                    routes/er_dashboard.py; /er redirects): TAT, target compliance,
-                                   unread ER studies; migration 0150
+                                   unread ER studies; migration 0150. Section "Critical results in
+                                   the ER" (2026-12-13): Report 36's critical tab for ER studies
+                                   (utils/critical_tat.build, within_h = the page's target)
   report_39.py                  — Report 39, Staff status (item 9, migration 0157): everyone on the
                                    RIS and PACS by PACS group and RIS role, who left (inactive on
                                    the RIS and/or PACS, utils/staff_status.py), their activity in

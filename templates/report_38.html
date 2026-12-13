@@ -104,6 +104,13 @@
                 </div>
             </div>
 
+            <!-- Critical results in the ER (2026-12-13): studies whose report holds a finding ticked
+                 critical on the ORU page, next to every other ER study; Report 36's tab, for the ER -->
+            <div id="critical-section" class="card p-5 hidden">
+                <p class="section-title" style="color:#f87171"><i class="bi bi-exclamation-diamond-fill mr-1"></i> Critical Results in the ER<i class="bi bi-info-circle chart-info-icon" data-explain="er-critical" role="button" tabindex="0" aria-label="About this section" title="About this section"></i></p>
+                <div id="critical-body"></div>
+            </div>
+
             <!-- Trend chart -->
             <div class="card p-5">
                 <p class="section-title"><i class="bi bi-graph-up mr-1"></i> Daily Average TAT (hours)<i class="bi bi-info-circle chart-info-icon" data-explain="er-trend" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
@@ -196,6 +203,7 @@ async function loadData() {
 
     renderKPIs(d.kpi);
     renderUnread(d.unread, d.kpi.sla_limit);
+    renderCritical(d.critical);
     renderTrend(d.trend, d.kpi.sla_limit);
     renderHistogram(d.histogram, d.kpi.sla_limit);
     renderModality(d.by_modality, d.kpi.sla_limit);
@@ -300,6 +308,54 @@ function renderKPIs(k) {
             <p class="text-[10px] text-slate-500 mt-1">${k.unread_today === 0 ? 'All ER studies reported ✓' : 'studies awaiting a radiologist today'}</p>
         </div>
     `;
+}
+
+function renderCritical(c) {
+    // Critical results in the ER (utils/critical_tat.build): times in hours; the first result is
+    // measured against the reporting target in the panel.
+    const sec = document.getElementById('critical-section'), body = document.getElementById('critical-body');
+    sec.classList.remove('hidden');
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const h = v => v == null ? '—' : Number(v).toFixed(1) + 'h';
+    const pct = w => !w || w.pct == null ? '—' : w.pct + '%';
+    if (!c) { body.innerHTML = '<p class="text-sm text-slate-500">This section could not be worked out; try again in a few minutes.</p>'; return; }
+    if (!c.critical_labels.length) { body.innerHTML = '<p class="text-sm text-slate-500">No finding is ticked critical. Tick the critical findings on the ORU page (Manage Keywords → Critical findings).</p>'; return; }
+    if (!c.reported) { body.innerHTML = '<p class="text-sm text-slate-500">No ER study with a report read by the NLP in these dates.</p>'; return; }
+    const cr = c.overall.critical, ot = c.overall.other, w = c.first_within;
+    const share = (100 * c.critical / c.reported).toFixed(1);
+    const kpi = (v, label, sub, color) => `
+        <div class="kpi-card ${color || ''}">
+            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">${label}</p>
+            <p class="text-2xl font-black text-white">${v}</p>
+            <p class="text-[10px] text-slate-500 mt-1">${sub}</p>
+        </div>`;
+    const wColor = w.pct == null ? '' : w.pct >= 90 ? 'green' : w.pct >= 75 ? 'amber' : 'red';
+    const rows = c.by_label.map(r => `
+        <tr>
+            <td class="py-2 px-4 font-bold">${esc(r.label)}</td>
+            <td class="py-2 px-4">${r.n}</td>
+            <td class="py-2 px-4">${h(r.first.median)}</td>
+            <td class="py-2 px-4">${pct(r.first_within)}</td>
+            <td class="py-2 px-4">${h(r.final.median)}</td>
+        </tr>`).join('');
+    body.innerHTML = `
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+            ${kpi(c.critical.toLocaleString(), 'Critical ER studies', `${share}% of ${c.reported.toLocaleString()} reported`, 'red')}
+            ${kpi(h(cr.first.median), 'First result, median', `other ER studies ${h(ot.first.median)}`)}
+            ${kpi(pct(w), `First result within ${w.limit}h`, `${w.n} of ${cr.first.n} measured (reporting target)`, wColor)}
+            ${kpi(h(cr.final.median), 'Final report, median', `other ER studies ${h(ot.final.median)}`)}
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead><tr class="border-b border-[#28332e] text-[#f87171] text-[10px] uppercase tracking-widest font-black">
+                    <th class="pb-3 px-4">Critical finding</th><th class="pb-3 px-4">Studies</th>
+                    <th class="pb-3 px-4">First result, median</th><th class="pb-3 px-4">Within ${w.limit}h</th>
+                    <th class="pb-3 px-4">Final report, median</th>
+                </tr></thead>
+                <tbody class="divide-y divide-[#28332e]">${rows}</tbody>
+            </table>
+        </div>
+        <p class="text-[10px] text-slate-500 italic mt-3">From RIS exam done (else when the images reached PACS). First result = the preliminary report or the final one, whichever came first. A study with two critical findings counts under each. The findings are read from the report text by the NLP: no one checked them report by report.</p>`;
 }
 
 function renderUnread(rows, sla) {

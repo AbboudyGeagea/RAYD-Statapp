@@ -1065,6 +1065,12 @@ const ChartExplanations = {
     // Rows: Rizk Hospital studies with patient location ER in the dates chosen.
     // TAT = report time (last composed, else PACS final, else the HL7 result) minus the
     // PACS arrival.
+    'er-critical': {
+      title: 'Critical Results in the ER',
+      purpose: 'How fast ER studies whose report holds a critical finding were reported, next to every other ER study.',
+      valueMeaning: 'Critical = the report affirms a finding ticked critical on the ORU page (Manage Keywords → Critical findings). Times run from RIS exam done (else from when the images reached PACS) to the first result (the preliminary report or the final one, whichever came first) and to the final report; medians in hours. "Within" = the share of critical studies whose first result came within the reporting target in the panel. Per finding: a study with two critical findings counts under each.',
+      interpretation: 'Critical ER results should come out faster than the other ER studies and within the target. The figures follow the ticks; the findings are read by the NLP and not checked by a person. The same view for every other study is Report 36, tab "Critical results".'
+    },
     'er-unread': {
       title: 'Currently Unread ER Studies — Today',
       purpose: 'ER studies dated today that have no report yet.',

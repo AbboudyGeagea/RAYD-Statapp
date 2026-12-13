@@ -115,6 +115,23 @@ def _sla_hours():
     return hours if hours > 0 else DEFAULT_SLA_HOURS
 
 
+def _critical(start, end, params, mod_clause):
+    """Critical results in the ER (2026-12-13, operator: the same view as Report 36's "Critical
+    results" tab, for the ER studies Report 36 leaves out): studies whose report holds a finding
+    ticked critical on the ORU page, next to every other ER study, the first result measured
+    against this page's reporting target (utils/critical_tat.build). Its own failure leaves the
+    rest of the dashboard as it is."""
+    from utils import critical_tat
+    try:
+        return critical_tat.build(start, end, params, f"AND {_ER_WHERE} {mod_clause}",
+                                  within_h=_sla_hours())
+    except Exception:
+        import logging
+        logging.getLogger('report_38').exception('Failed to compute the ER critical results')
+        db.session.rollback()
+        return None
+
+
 @report_38_bp.route('/er')
 @login_required
 def old_address():
@@ -301,6 +318,7 @@ def data():
         by_radiologist = [dict(r) for r in rad_rows]
 
         return jsonify({
+            'critical':      _critical(start, end, params, mod_clause),
             'kpi': {
                 'total':        total,
                 'reported':     reported,

@@ -103,6 +103,36 @@ def test_the_target_is_set_in_hours(client, sql):
     assert load(client, sla_hours='0')['kpi']['sla_limit'] == 60                 # not positive: 1 h
 
 
+def oru(sql, uid, labels, critical):
+    """The study's report, as the NLP worker analysed it."""
+    sql("INSERT INTO hl7_oru_reports (id, accession_number, report_text) VALUES (:u, :a, 'x')", u=uid, a=f'38{uid}')
+    sql("""INSERT INTO hl7_oru_analysis (report_id, affirmed_labels, is_critical, nlp_version)
+           VALUES (:u, :l, :c, 'medspacy-v6')""", u=uid, l=labels, c=critical)
+
+
+def test_critical_results_in_the_er(client, sql):
+    """Report 36's "Critical results" tab, for the ER studies Report 36 leaves out (2026-12-13):
+    the first result measured against this page's reporting target."""
+    study(sql, 1, 'CT_ER', minutes=45)
+    study(sql, 2, 'MR_ER', minutes=90)
+    study(sql, 3, 'CT_ER', location='OPD', minutes=30)          # not ER: Report 36's
+    oru(sql, 1, ['Pneumothorax'], True)
+    oru(sql, 2, [], False)
+    oru(sql, 3, ['Pneumothorax'], True)
+
+    c = load(client)['critical']
+    assert (c['reported'], c['critical']) == (2, 1)
+    assert c['first_within'] == {'limit': 1.0, 'n': 1, 'pct': 100.0}       # 45 min, target 1 h
+    assert c['overall']['critical']['final']['median'] == 0.75
+    assert c['overall']['other']['final']['median'] == 1.5
+    assert [(r['label'], r['n'], r['first_within']['pct']) for r in c['by_label']] == [('Pneumothorax', 1, 100.0)]
+    assert load(client, sla_hours='0.5')['critical']['first_within']['pct'] == 0.0
+    assert load(client, modality='MR', mod_enabled='on')['critical']['critical'] == 0
+
+    html = client.get('/report/38', headers=ADMIN).get_data(as_text=True)
+    assert 'id="critical-section"' in html and 'data-explain="er-critical"' in html
+
+
 def test_the_page_opens_on_the_last_30_days(client, sql):
     html = client.get('/report/38', headers=ADMIN).get_data(as_text=True)
     first = (date.today() - timedelta(days=30)).isoformat()

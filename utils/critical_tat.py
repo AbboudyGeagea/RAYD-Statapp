@@ -116,15 +116,27 @@ def _group(rows, key):
     return out
 
 
-def _medians(rows):
-    return {'n': len(rows),
-            'first': stats(r['first_h'] for r in rows),
-            'final': stats(r['final_h'] for r in rows)}
+def within(rows, limit_h):
+    """{'limit', 'n', 'pct'}: the rows whose first result came within limit_h hours, of those measured."""
+    measured = [r['first_h'] for r in rows if r['first_h'] is not None]
+    n = sum(1 for h in measured if h <= limit_h)
+    return {'limit': limit_h, 'n': n, 'pct': round(100.0 * n / len(measured), 1) if measured else None}
 
 
-def build(start, end, params=None, filters=''):
-    """The tab's figures for studies dated start..end. params / filters: Report 36's left panel
-    (utils.report_filters.sidebar_filters, aliases s and m)."""
+def _medians(rows, limit_h=None):
+    out = {'n': len(rows),
+           'first': stats(r['first_h'] for r in rows),
+           'final': stats(r['final_h'] for r in rows)}
+    if limit_h is not None:
+        out['first_within'] = within(rows, limit_h)
+    return out
+
+
+def build(start, end, params=None, filters='', within_h=None):
+    """The figures for studies dated start..end. params / filters: the report's filters on aliases
+    s and m (Report 36: its left panel, utils.report_filters.sidebar_filters; Report 38: the ER
+    rule and its modality dropdown). within_h: the target the first result is measured against
+    (Report 38's reporting target); by default the first limit of the wet read bands."""
     limits = tat_bands.load_bands()
     critical_labels = [r[0] for r in db.session.execute(text(_CRITICAL_LABELS_SQL))]
     ticked = set(critical_labels)
@@ -154,17 +166,14 @@ def build(start, end, params=None, filters=''):
             'n': len(group), 'first': stats(firsts), 'final': stats(finals),
             'first_bands': bands(firsts, out['limits']['first']),
             'final_bands': bands(finals, out['limits']['final'])}
-    first_limit = out['limits']['first'][0]
-    measured = [r['first_h'] for r in crit if r['first_h'] is not None]
-    out['first_within'] = {
-        'limit': first_limit, 'n': sum(1 for h in measured if h <= first_limit),
-        'pct': round(100.0 * sum(1 for h in measured if h <= first_limit) / len(measured), 1) if measured else None}
+    limit_h = within_h if within_h is not None else out['limits']['first'][0]
+    out['first_within'] = within(crit, limit_h)
 
     per_label = {}
     for r in crit:
         for label in r['labels']:
             per_label.setdefault(label, []).append(r)
-    out['by_label'] = sorted(({'label': label, **_medians(group)} for label, group in per_label.items()),
+    out['by_label'] = sorted(({'label': label, **_medians(group, limit_h)} for label, group in per_label.items()),
                              key=lambda x: (-x['n'], x['label']))
 
     crit_by, other_by = _group(crit, lambda r: r['month']), _group(other, lambda r: r['month'])
