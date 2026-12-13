@@ -1655,15 +1655,7 @@ def _collect_data(start, end, filters, rh_site_id=None, include_rollups=True, se
             "by_procedure": [dict(r) for r in rad_proc_rows],
             "by_month": [dict(r) for r in rad_month_rows],
         },
-        "crn": (
-            (
-                _get_crn_summary(start, end)
-                if include_rollups
-                else {"critical_count": _critical_count(start, end)}
-            )
-            if want("crn")
-            else {}
-        ),
+        "crn": _get_crn_summary(start, end) if include_rollups and want("crn") else {},
         "utilization": (
             _get_utilization_summary(start, end) if want("utilization") else {"available": False}
         ),
@@ -1816,42 +1808,27 @@ def _get_critical_tat(start, end, src, mj, pj, where, params):
 
 
 def _get_crn_summary(start, end):
-    """Critical Result Notification activity for the period.
+    """Critical Result Notification activity for the period: the notifications only.
 
-    Not site-scoped (no established site-resolution join for hl7_oru_reports /
-    crn_notifications yet) and not filtered by Super Report's other active
-    filters -- a period-only rollup, same simplification as
-    _get_utilization_summary below. The CRN numbers are Admin > CRN > Report's
-    own summary (utils/crn_admin_ops.report), so the two always agree.
+    Not site-scoped (no established site-resolution join for crn_notifications yet) and not
+    filtered by Super Report's other active filters -- a period-only rollup, same
+    simplification as _get_utilization_summary below. The CRN numbers are Admin > CRN >
+    Report's own summary (utils/crn_admin_ops.report), so the two always agree.
+
+    Until 2026-12-13 its first line also counted the reports flagged critical, by ORU result
+    date, both hospitals, no filters: it disagreed with the "Critical results turnaround"
+    block (study date, the page's filters, this hospital), which now holds that count.
     """
     from utils.crn_admin_ops import report as crn_report
 
     s = crn_report(start, end)["summary"]
     return {
-        "critical_count": _critical_count(start, end),
         "total_notifications": s["total"],
         "acknowledged": s["acknowledged"],
         "overdue": s["overdue"],
         "open": s["open"],
         "median_ack_min": s["median_min"],
     }
-
-
-def _critical_count(start, end):
-    """Reports the NLP worker flagged critical in the period (the CRN card's first line)."""
-    n = db.session.execute(
-        text(
-            """
-        SELECT COUNT(*)
-        FROM hl7_oru_analysis a
-        JOIN hl7_oru_reports r ON r.id = a.report_id
-        WHERE a.is_critical = TRUE
-          AND COALESCE(r.result_datetime, r.received_at)::date BETWEEN :start AND :end
-    """
-        ),
-        {"start": start, "end": end},
-    ).scalar()
-    return int(n or 0)
 
 
 def _get_utilization_summary(start, end):

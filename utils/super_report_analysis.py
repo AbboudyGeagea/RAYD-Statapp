@@ -11,7 +11,8 @@ first, then the change in %; a change of 10 % or more is named, up or down, and 
 "normal"; a base under 10 is a count difference ("+37", not "+3700 %"); each change says what
 drives it. Data checks found on the export are written where they apply: reports whose last
 author is a resident, no emergency patient class, a demo device, a device booked past its
-opening hours, cancellations with no patient class, the CRN count covering both hospitals.
+opening hours, cancellations with no patient class. (The CRN count covering both hospitals is
+gone since 13 Dec 2026: critical studies are counted on the page's studies, critical_turnaround.)
 
 Output: the narrative's section format the page already draws ({icon, color, title, bullets}),
 "In three lines" first and "To act on this week" last; Clinical Insights (signals) kept for
@@ -138,7 +139,7 @@ SECTION_STYLE = {
     "Radiologists and residents": ("bi-person-check", "#60a5fa"),
     "Devices": ("bi-speedometer2", "#22d3ee"),
     "Orders": ("bi-clipboard2-pulse", "#fb923c"),
-    "Critical results": ("bi-exclamation-octagon", "#f87171"),
+    "Critical result notifications": ("bi-exclamation-octagon", "#f87171"),
     "Critical results turnaround": ("bi-alarm", "#f87171"),
     "Scheduling": ("bi-calendar-check", "#38bdf8"),
     "Storage": ("bi-hdd-stack", "#2dd4bf"),
@@ -385,11 +386,10 @@ class _Analysis:
 
     # ── critical results ──
     def crn(self):
-        c, pc = self.c("crn", default={}) or {}, self.c("crn", prev=True, default={}) or {}
-        if "critical_count" not in c:
-            return
-        bullets = [f"{with_change(c.get('critical_count'), pc.get('critical_count'), noun='reports')} flagged critical "
-                   "by the text reader (both hospitals' reports)."]
+        # The notifications only: the reports flagged critical are counted, on this page's studies,
+        # by critical_turnaround (2026-12-13; this count was by ORU date, both hospitals).
+        c = self.c("crn", default={}) or {}
+        bullets = []
         if not self.period.get("crn_enabled"):
             bullets.append("Notifications are off, so none were sent or acknowledged.")
         elif "total_notifications" in c:
@@ -400,7 +400,7 @@ class _Analysis:
                 bullets.append(f"{count(c.get('overdue'))} went overdue, {count(c.get('open'))} still open.")
                 self.act(1, f"{count(late)} critical result notifications overdue or open.",
                          "Admin > CRN > Report lists them.")
-        self.add("Critical results", bullets)
+        self.add("Critical result notifications", bullets)
 
     # ── critical results turnaround (Report 36's "Critical results" tab, 2026-12-13) ──
     def critical_turnaround(self):

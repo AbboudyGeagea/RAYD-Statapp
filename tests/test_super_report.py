@@ -170,7 +170,7 @@ def test_a_hidden_block_skips_its_slow_queries(app, capsys):
                               sections=sr_blocks.sections(['summary', 'volume']))
     assert b['crn'] == {} and b['resident_wetreads'] is None and b['lead_time'] is None
     assert b['utilization'] == {'available': False} and 'kpis' in b and 'volume' in b
-    assert a['resident_wetreads'] is not None and 'critical_count' in a['crn']
+    assert a['resident_wetreads'] is not None and 'total_notifications' in a['crn']
     assert len(light.seen) < len(full.seen)
     assert sr_blocks.sections(['radiologists']) == {'rad_matrix', 'tat'}
     assert sr_blocks.clean(['nope', 'tat', 'tat']) == ['tat'] and sr_blocks.clean([]) == list(sr_blocks.KEYS)

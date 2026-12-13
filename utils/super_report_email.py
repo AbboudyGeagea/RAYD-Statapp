@@ -113,9 +113,6 @@ def key_figures(data):
                  ('Median turnaround', dur(t.get('median_tat_min')), dur(pt.get('median_tat_min')), '')]
     if 'orders' in data['blocks'] and num(o.get('total')):
         rows.append(('RIS orders', count(o.get('total')), count(po.get('total')), change(o.get('total'), po.get('total'))))
-    if 'crn' in data['blocks'] and 'critical_count' in (c.get('crn') or {}):
-        rows.append(('Flagged critical', count(c['crn']['critical_count']), count((p.get('crn') or {}).get('critical_count')),
-                     change(c['crn']['critical_count'], (p.get('crn') or {}).get('critical_count'))))
     ct, pct_ = c.get('critical_tat') or {}, p.get('critical_tat') or {}
     if 'critical_tat' in data['blocks'] and ct.get('reported'):
         first = lambda x: ((((x.get('overall') or {}).get('critical') or {}).get('first') or {}).get('median'))

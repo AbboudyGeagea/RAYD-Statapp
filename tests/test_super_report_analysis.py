@@ -25,7 +25,7 @@ CUR = {
                     "idlest": [{"ae": "LOGIQE9", "avg": 2.9}]},
     "ae_ops": {"busiest_ae": "XRAY-3 Emergency Department", "busiest_cnt": 247, "idle_ae": "USDemoPhilips", "idle_cnt": 0},
     "orders": {"total": 1588, "fulfilled": 1496, "fulfillment_pct": "94.2"},
-    "crn": {"critical_count": 285},
+    "crn": {},
     "lead_time": {"ahead_days": 7,
                   "kpi": {"exams": 1588, "same_day_pct": 92.2, "ahead_pct": 1.9, "cancelled_pct": 4.2,
                           "rescheduled_pct": 1.7, "after": 386, "median_days": 0},
@@ -49,7 +49,7 @@ PREV = {
     "utilization": {"available": True, "avg_utilization": 30.6},
     "ae_ops": {"busiest_ae": "XRAY-3 Emergency Department", "busiest_cnt": 206},
     "orders": {"total": 1394, "fulfilled": 1280, "fulfillment_pct": "91.8"},
-    "crn": {"critical_count": 316},
+    "crn": {},
     "lead_time": {"kpi": {"exams": 1394, "same_day_pct": 88.5, "ahead_pct": 2.5, "cancelled_pct": 6.0,
                           "rescheduled_pct": 2.1, "after": 416, "median_days": 0}},
     "storage": {"total_gb": 122.4},
@@ -133,7 +133,7 @@ def test_the_data_checks_of_the_export():
     assert "MR: 75 of 199 (38 %) created after the exam." in t
     assert "Nearly every cancelled appointment (66 of 66) has no patient class." in t
     assert "Images -11 % while studies +18 %: the modality mix changed." in t
-    assert "285 reports (-31, -9.8 %) flagged critical by the text reader (both hospitals' reports)." in t
+    assert "flagged critical by the text reader" not in t                # 2026-12-13: Critical results turnaround
     assert "Notifications are off, so none were sent or acknowledged." in t
     assert "sabine.khoury@sj 38 (+37)" in t
     assert "normal" not in t.lower()
@@ -156,10 +156,10 @@ def test_only_the_blocks_shown_are_written_about():
 
 def test_crn_with_notifications_on_flags_what_is_late():
     cur = deepcopy(CUR)
-    cur["crn"] = {"critical_count": 20, "total_notifications": 18, "acknowledged": 15, "overdue": 2, "open": 1,
+    cur["crn"] = {"total_notifications": 18, "acknowledged": 15, "overdue": 2, "open": 1,
                   "median_ack_min": 14}
     s = sections(["crn"], cur=cur, crn_enabled=True)
-    assert "2 went overdue, 1 still open." in s["Critical results"]
+    assert "2 went overdue, 1 still open." in s["Critical result notifications"]
     assert s["To act on this week"][0].startswith("3 critical result notifications overdue or open.")
 
 

@@ -1011,10 +1011,10 @@ const ChartExplanations = {
       interpretation: 'Critical studies should be reported faster than the others. The figures follow the ticks: while every finding is ticked, "critical" means any finding. The findings are read by the NLP and not checked by a person. Report 36 → Critical results has the month, modality and patient type detail; Report 38 the ER.'
     },
     'sr-crn': {
-      title: 'Critical Findings (CRN)',
-      purpose: 'Critical results found in the period and the critical result notifications sent for them.',
-      valueMeaning: 'Critical findings = HL7 reports the language engine marked critical, by result date. CRNs, acknowledged, went overdue, still open and median time to acknowledge are the figures of Administration → CRN → Report. Only the dates apply, not the other filters. A banner shows when CRN is off or in dry-run.',
-      interpretation: 'While CRN is off, only the first row has meaning. Once live, anything still open or overdue needs a call.'
+      title: 'Critical Result Notifications (CRN)',
+      purpose: 'The critical result notifications sent in the period and what became of them.',
+      valueMeaning: 'CRNs, acknowledged, went overdue, still open and median time to acknowledge are the figures of Administration → CRN → Report. Only the dates apply, not the other filters. A banner shows when CRN is off or in dry-run. How many studies had a critical finding, and how fast they were reported, is the Critical Results Turnaround card.',
+      interpretation: 'While CRN is off, every figure is zero. Once live, anything still open or overdue needs a call.'
     },
     'sr-util': {
       title: 'Device Utilization',

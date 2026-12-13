@@ -360,12 +360,12 @@ function render(d) {
         subSection('Slowest Modalities', (t.by_modality||[]).slice(0, 5).map(m=>row(m.modality, fmtD(m.median_tat_min)+' min', null)).join('')
             || '<p class="text-slate-600 text-xs">No data</p>');
 
-    // Critical Findings (CRN)
-    const c = cur.crn, pc_ = prev.crn;
+    // Critical result notifications (CRN): the notifications only; the reports flagged critical
+    // are counted in Critical Results Turnaround (2026-12-13)
+    const c = cur.crn || {};
     document.getElementById('super-crn').innerHTML =
         (!d.crn_enabled ? '<p style="font-size:9px;color:#f59e0b;font-weight:700;margin-bottom:6px;">CRN IS OFF — Admin &gt; CRN &gt; Settings</p>'
           : d.crn_dry_run ? '<p style="font-size:9px;color:#f59e0b;font-weight:700;margin-bottom:6px;">DRY-RUN MODE — no real SMS sent yet</p>' : '') +
-        row('Critical findings', fmt(c.critical_count), pct(c.critical_count, pc_.critical_count)) +
         row('CRNs', fmt(c.total_notifications), null) +
         row('Acknowledged', fmt(c.acknowledged), null) +
         rowWarn('Went overdue', fmt(c.overdue), c.overdue > 0) +
