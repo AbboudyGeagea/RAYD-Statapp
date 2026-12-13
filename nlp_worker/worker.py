@@ -232,11 +232,15 @@ def _apply_critical(conn):
 #      "… dissection" are phrases of their own, so medspaCy (longest phrase wins) no longer
 #      reads them as a tumour, lung emphysema or an arterial dissection (2026-12-13). Every
 #      report is read again in place by run_upgrade.
-_NLP_MODEL_VERSION = 'medspacy-v5'
-# The migration that brings v5's vocabulary. The worker waits for it at startup, or it would
-# stamp v5 on reports read with the old vocabulary (the app applies migrations as it starts,
-# at the same time as this container).
-_VOCABULARY_MIGRATION = '0191_oru_vocabulary_v5_critical.sql'
+# v6 = ruptures that are not emergencies get labels of their own (migration 0192 and
+#      _PATTERN_RULES: "complete rupture of the ACL", a ruptured Baker's cyst, a breast implant,
+#      the membranes), "nodes dissection" is surgical, and a sentence that starts with a digit
+#      is a sentence of its own (_digit_sentence_start), 2026-12-13.
+_NLP_MODEL_VERSION = 'medspacy-v6'
+# The migration that brings the current vocabulary. The worker waits for it at startup, or it
+# would stamp the new version on reports read with the old vocabulary (the app applies
+# migrations as it starts, at the same time as this container).
+_VOCABULARY_MIGRATION = '0192_oru_vocabulary_v6_rupture.sql'
 _MIGRATION_WAIT_SECONDS = 600
 
 # ai_nlp_cache.nlp_version (migration 0126). Rows with any other value are
@@ -274,6 +278,95 @@ _NO_CHANGE_PHRASES = [
 ]
 
 
+# ── Rules that need more than a phrase (v6, 13 Dec 2026) ─────────────────────
+# Measured on LAUMC's archive: of 2,025 reports labelled Rupture, about 4 % were a vessel
+# (aneurysm, AComm, bladder). The rest: "complete rupture of the anterior cruciate ligament"
+# (MR 1,049, US 302), ruptured Baker's cysts, breast implants, the membranes. The anatomy comes
+# AFTER "rupture of the", so no fixed phrase covers it: these are spaCy token patterns. Each
+# match counts as the label's first active phrase in the vocabulary (migration 0192), so the
+# label, its tick and its on/off switch stay on the ORU page; a label with no active phrase
+# turns its patterns off. A match is longer than "rupture", and the longest match wins.
+# Only what a list names leaves Rupture: "ruptured anterior communicating artery aneurysm" and
+# "rupture of the papillary muscle" stay Rupture.
+_SIDE = {"LOWER": {"IN": ["right", "left", "bilateral"]}, "OP": "?"}
+_ART = {"LOWER": {"IN": ["the", "a", "an"]}, "OP": "?"}
+_RUPTURE_OF = [{"LOWER": "rupture"}, {"LOWER": "of"}, _ART, _SIDE]
+_RUPTURED = [{"LOWER": "ruptured"}, _ART, _SIDE]
+_PART = {"LOWER": {"IN": ["anterior", "posterior", "medial", "lateral", "ulnar", "radial", "distal",
+                          "proximal", "common", "deep", "superficial", "anteromedial",
+                          "posterolateral", "inferior", "superior", "plantar"]}, "OP": "?"}
+_TENDON = {"LOWER": {"IN": [
+    "acl", "pcl", "mcl", "lcl", "cruciate", "talofibular", "tibiofibular", "calcaneofibular",
+    "collateral", "scapholunate", "lunotriquetral", "patellofemoral", "syndesmosis", "syndesmotic",
+    "supraspinatus", "infraspinatus", "subscapularis", "rotator", "cuff", "achilles", "biceps",
+    "triceps", "patellar", "quadriceps", "quadricipital", "tibialis", "peroneus", "peroneal",
+    "extensor", "flexor", "plantaris", "gluteus", "gluteal", "hamstring", "hamstrings",
+    "semimembranosus", "semitendinosus", "gastrocnemius", "soleus", "pectoralis", "deltoid",
+    "adductor", "fascia", "retinaculum", "tendon", "tendons", "ligament", "ligaments",
+    "ligamentous", "tendinous", "muscle", "muscular", "graft", "bundle"]}}
+_CYST_KIND = {"LOWER": {"IN": ["popliteal", "baker", "bakers", "ganglion", "epidermal", "epidermoid",
+                               "synovial", "parameniscal", "meniscal", "sebaceous"]}}
+_CYST = {"LOWER": {"IN": ["cyst", "cysts"]}}
+_UP_TO_4 = {"OP": "{0,4}"}          # "popliteal (baker's) cyst", "epidermal inclusion cyst"
+_GYN = {"LOWER": {"IN": ["ovarian", "ovary", "corpus", "luteal", "follicular", "functional",
+                         "hemorrhagic", "haemorrhagic", "endometrioma", "endometriotic"]}}
+_FORNIX = {"LOWER": {"IN": ["fornix", "fornices", "forniceal", "calyx", "calyceal", "caliceal"]}}
+_IMPLANT = {"LOWER": {"IN": ["implant", "implants", "prosthesis", "prostheses"]}}
+_BREAST = {"LOWER": {"IN": ["breast", "silicone", "saline", "mammary"]}, "OP": "?"}
+_RUPTURE = {"LOWER": {"IN": ["rupture", "ruptured"]}}
+
+_PATTERN_RULES = [
+    ('Tendon / Ligament Rupture', _RUPTURE_OF + [_PART, _TENDON]),
+    ('Tendon / Ligament Rupture', _RUPTURED + [_PART, _TENDON]),
+    ('Tendon / Ligament Rupture', _RUPTURE_OF + [{"LOWER": "long"}, {"LOWER": "head"}]),
+    ('Tendon / Ligament Rupture', [_TENDON, {"LOWER": "rupture"}]),
+    ('Tendon / Ligament Rupture', [{"LOWER": "long"}, {"LOWER": "head"}, {"LOWER": "rupture"}]),
+    ('Cyst Rupture', _RUPTURED + [_CYST_KIND, _UP_TO_4, _CYST]),
+    ('Cyst Rupture', _RUPTURED + [{"LOWER": "ganglion"}]),
+    ('Cyst Rupture', _RUPTURE_OF + [_CYST_KIND, _UP_TO_4, _CYST]),
+    ('Cyst Rupture', [_CYST_KIND, _UP_TO_4, _CYST, {"LOWER": "rupture"}]),
+    ('Implant Rupture', _RUPTURED + [_BREAST, _IMPLANT]),
+    ('Implant Rupture', _RUPTURE_OF + [_BREAST, _IMPLANT]),
+    ('Implant Rupture', [_BREAST, _IMPLANT, {"LOWER": "rupture"}]),
+    ('Rupture of Membranes', [{"LOWER": "premature", "OP": "?"}, {"LOWER": "rupture"},
+                              {"LOWER": "of"}, _ART, {"LOWER": {"IN": ["amniotic", "fetal"]}, "OP": "?"},
+                              {"LOWER": {"IN": ["membrane", "membranes"]}}]),
+    ('Gynaecological / Renal Rupture', _RUPTURED + [_GYN]),
+    ('Gynaecological / Renal Rupture', _RUPTURE_OF + [_GYN]),
+    ('Gynaecological / Renal Rupture', [_GYN, {"OP": "{0,2}"}, _CYST, {"LOWER": "rupture"}]),
+    ('Gynaecological / Renal Rupture', _RUPTURE_OF + [{"LOWER": "renal", "OP": "?"}, _FORNIX]),
+    ('Gynaecological / Renal Rupture', [_FORNIX, _RUPTURE]),
+]
+
+
+def _pattern_target_rules(TargetRule, diagnoses):
+    """TargetRules for _PATTERN_RULES whose label has an active phrase, each matching as that
+    label's first phrase (so _labels finds it)."""
+    first = {}
+    for phrase, label in diagnoses:
+        first.setdefault(label, phrase)
+    return [TargetRule(first[label], "FINDING", pattern=pattern)
+            for label, pattern in _PATTERN_RULES if label in first]
+
+
+# PyRuSH, the sentence splitter, does not end a sentence before a digit: in "No fracture. 3 mm
+# effusion." the "no" of the first sentence negated the effusion, and "No mass effect. 2 cm mass
+# in the liver." lost the mass. Found 13 Dec 2026. A token after ". " that starts with a digit
+# now starts a sentence, unless the word before the full stop is an abbreviation ("approx. 3
+# mm", "fig. 2").
+_ABBREVIATIONS = {'approx', 'fig', 'figs', 'vs', 'no', 'nos', 'nr', 'dr', 'ca', 'cf', 'ref',
+                  'max', 'min', 'est', 'vol', 'p', 'pp', 'e.g', 'i.e'}
+
+
+def _digit_sentence_start(doc):
+    for i in range(1, len(doc) - 1):
+        stop = doc[i]
+        if (stop.text == '.' and stop.whitespace_ and doc[i + 1].text[:1].isdigit()
+                and doc[i - 1].lower_ not in _ABBREVIATIONS):
+            doc[i + 1].is_sent_start = True
+    return doc
+
+
 def _same_clause(target, modifier, span_between):
     """ConText on_modifies callback for the post-posed "excluded" cues: negate only
     a finding in the same clause, so "Large pleural effusion, pulmonary embolism
@@ -300,8 +393,12 @@ def _load_medspacy():
         import medspacy
         from medspacy.target_matcher import TargetRule
         from medspacy.context import ConTextRule
+        from spacy.language import Language
 
         nlp = medspacy.load(enable=["sentencizer", "medspacy_target_matcher", "medspacy_context"])
+        if not Language.has_factory("rayd_digit_sentence_start"):
+            Language.component("rayd_digit_sentence_start", func=_digit_sentence_start)
+        nlp.add_pipe("rayd_digit_sentence_start", after=nlp.pipe_names[0])
 
         target_matcher = nlp.get_pipe("medspacy_target_matcher")
         seen, rules = set(), []
@@ -313,6 +410,7 @@ def _load_medspacy():
             if kw not in seen:
                 rules.append(TargetRule(kw, "FINDING"))
                 seen.add(kw)
+        rules.extend(_pattern_target_rules(TargetRule, DIAGNOSES))
         target_matcher.add(rules)
 
         # "non" is deliberately NOT one of the French cues: spaCy splits
@@ -389,10 +487,13 @@ def _affirmed_phrases_batch(texts, strict=False):
     nlp = _load_medspacy()
 
     if nlp is not None:
+        # A pattern rule's match ("rupture of the right supraspinatus") counts as its literal,
+        # the label's phrase (_PATTERN_RULES); a phrase rule's literal is the phrase itself.
         def _docs_to_sets(docs):
             return [
-                {ent.text.lower() for ent in doc.ents
-                 if not ent._.is_negated and not ent._.is_historical}
+                {w for ent in doc.ents
+                 if not ent._.is_negated and not ent._.is_historical
+                 for w in (ent.text.lower(), ent._.literal)}
                 for doc in docs
             ]
         try:

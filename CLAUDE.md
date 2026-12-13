@@ -242,7 +242,11 @@ ETL_JOBS/
 nlp_worker/worker.py            — standalone medspaCy batch loop (polls every 60s). Bumping
                                    _NLP_MODEL_VERSION re-reads every report in place (run_upgrade,
                                    ~45 min for 353K); is_critical follows the vocabulary's tick
-                                   (run_critical, no NLP). v5 = migration 0191's phrases
+                                   (run_critical, no NLP). v5 = migration 0191's phrases; v6 =
+                                   0192 + _PATTERN_RULES (spaCy token patterns, "rupture of the
+                                   ACL" → Tendon / Ligament Rupture, counted as the label's first
+                                   phrase) + a sentence starts at a digit after ". ". medspaCy runs
+                                   only in rayd_nlp: tests/test_nlp_v6_medspacy.py runs there
 migrations/NNNN_*.sql           — schema migrations (canonical source of truth)
 init-db/schema.sql              — initial schema applied by docker-entrypoint
 install.sh                      — full production install script

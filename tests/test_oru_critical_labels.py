@@ -70,6 +70,10 @@ def tick(client, label, critical, headers=SUPER):
                        json={'canonical_label': label, 'is_critical': critical})
 
 
+# Migration 0192 (v6): ruptures that are not emergencies start unticked.
+V6_UNTICKED = {'Tendon / Ligament Rupture', 'Cyst Rupture', 'Implant Rupture', 'Rupture of Membranes'}
+
+
 def test_v5_phrases_are_seeded_and_every_label_starts_critical(app):
     rows = dict((p, (l, b)) for p, l, b in sql(app, """
         SELECT phrase, canonical_label, is_benign FROM oru_diagnosis_vocabulary
@@ -77,7 +81,30 @@ def test_v5_phrases_are_seeded_and_every_label_starts_critical(app):
     assert rows == {'mass effect': ('Mass Effect', False), 'neck dissection': ('Surgical Dissection', True),
                     'subcutaneous emphysema': ('Subcutaneous Emphysema', False),
                     'body mass': ('Body Measurement', True), 'rupture': ('Rupture', False)}
-    assert sql(app, "SELECT COUNT(*) FROM oru_diagnosis_vocabulary WHERE NOT is_critical") == [(0,)]
+    unticked = {l for (l,) in sql(app, "SELECT DISTINCT canonical_label FROM oru_diagnosis_vocabulary "
+                                       "WHERE NOT is_critical")}
+    assert unticked == V6_UNTICKED                                   # every other label ticked
+
+
+def test_v6_rupture_labels_every_pattern_has_its_label_and_only_vessels_stay_rupture(app, worker):
+    labels = dict(sql(app, """SELECT canonical_label, bool_and(is_critical) FROM oru_diagnosis_vocabulary
+                              WHERE active GROUP BY 1"""))
+    for label, _ in worker._PATTERN_RULES:                           # else its patterns are off
+        assert label in labels, label
+    assert labels['Gynaecological / Renal Rupture'] is True          # the radiologists decide
+    assert labels['Rupture'] is True
+    assert all(labels[l] is False for l in V6_UNTICKED)
+    assert sql(app, "SELECT canonical_label, is_benign FROM oru_diagnosis_vocabulary "
+                    "WHERE phrase = 'nodes dissection'") == [('Surgical Dissection', True)]
+
+    class Rule:                                                      # medspaCy's TargetRule, stubbed
+        def __init__(self, literal, category, pattern=None):
+            self.literal, self.pattern = literal, pattern
+    diagnoses = [('rupture', 'Rupture'), ('tendon rupture', 'Tendon / Ligament Rupture'),
+                 ('ligament rupture', 'Tendon / Ligament Rupture')]
+    rules = worker._pattern_target_rules(Rule, diagnoses)
+    assert rules and {r.literal for r in rules} == {'tendon rupture'}   # the label's first phrase;
+    #                                         labels without an active phrase have no patterns
 
 
 def test_only_the_settings_capability_ticks_and_a_label_is_ticked_as_a_whole(app, client):
@@ -90,7 +117,8 @@ def test_only_the_settings_capability_ticks_and_a_label_is_ticked_as_a_whole(app
     vocab = client.get('/oru/diagnosis-vocabulary', headers=SUPER).get_json()['vocabulary']
     assert {v['phrase'] for v in vocab if v['canonical_label'] == 'Tumor / Mass' and not v['is_critical']} \
         == {'tumor', 'tumour', 'tumeur', 'mass'}
-    assert all(v['is_critical'] for v in vocab if v['canonical_label'] != 'Tumor / Mass')
+    assert all(v['is_critical'] for v in vocab
+               if v['canonical_label'] != 'Tumor / Mass' and v['canonical_label'] not in V6_UNTICKED)
 
 
 def test_the_tick_reaches_analysed_reports_without_any_nlp(app, client, worker):
