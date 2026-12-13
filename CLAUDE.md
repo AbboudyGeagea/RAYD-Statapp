@@ -135,7 +135,11 @@ routes/
                                    no rh view. utils/sticky_notes_monthly.py keeps each month's
                                    workbook from the 2nd and emails it through the mail server
                                    (email_server.py). Migrations 0143, 0144, 0146, 0147
-  oru_analytics.py              — HL7 ORU analytics (NLP word cloud, critical findings log)
+  oru_analytics.py              — HL7 ORU analytics (NLP word cloud, critical findings log). "Critical"
+                                   = a vocabulary label ticked critical (oru_diagnosis_vocabulary.
+                                   is_critical, migration 0191, Manage Keywords; a label is critical
+                                   when all its phrases are ticked), or an admin's oru_crit: word;
+                                   the built-in CRITICAL words no longer list a report
   viewer_controller.py          — daily briefing, home dashboard
   mapping_controller.py         — AE/modality/procedure mapping config (lazy-loaded tabs)
   hl7_orders_route.py           — HL7 order analytics
@@ -235,7 +239,10 @@ ETL_JOBS/
                                    separate 05:30 `daily_analytics_snapshot` job, which
                                    runs ETL_JOBS/daily_analytics.py instead, populating
                                    analytics_snapshots for the daily briefing)
-nlp_worker/worker.py            — standalone medspaCy batch loop (polls every 60s)
+nlp_worker/worker.py            — standalone medspaCy batch loop (polls every 60s). Bumping
+                                   _NLP_MODEL_VERSION re-reads every report in place (run_upgrade,
+                                   ~45 min for 353K); is_critical follows the vocabulary's tick
+                                   (run_critical, no NLP). v5 = migration 0191's phrases
 migrations/NNNN_*.sql           — schema migrations (canonical source of truth)
 init-db/schema.sql              — initial schema applied by docker-entrypoint
 install.sh                      — full production install script

@@ -130,36 +130,97 @@ CRITICAL = [
 # see migration 0103) instead of a hardcoded constant. Populated once at startup
 # by _load_vocabulary(); picking up an admin's edit requires restarting this
 # container (`docker compose restart rayd-nlp`) -- no rebuild/redeploy needed.
+# The critical tick (is_critical, migration 0191) is the exception: re-read every batch.
 
 DIAGNOSES = []          # [(phrase, canonical_label), ...]
 _BENIGN_LABELS = set()  # canonical labels considered benign
+_CRITICAL_LABELS = set()  # labels that make a report critical (migration 0191), re-read every batch
 _PHRASE_AUTOMATON = None
+
+# is_critical through to_jsonb(), so the worker still runs (every label critical, as before
+# migration 0191) on a database that has not got the column yet: run_batch also records CRN
+# markers, which must never stop on a vocabulary problem.
+_VOCABULARY_SQL = """
+    SELECT phrase, canonical_label, is_benign,
+           COALESCE((to_jsonb(v) ->> 'is_critical')::boolean, TRUE) AS is_critical
+    FROM oru_diagnosis_vocabulary v
+    WHERE active = TRUE
+    ORDER BY id
+"""
+
+
+def _critical_of(rows):
+    """Labels that make a report critical: not benign, and every phrase of the label ticked."""
+    unticked = {r.canonical_label for r in rows if not r.is_critical}
+    return {r.canonical_label for r in rows if not r.is_benign} - unticked
+
 
 def _load_vocabulary(conn):
     with conn.cursor(cursor_factory=psycopg2.extras.NamedTupleCursor) as cur:
-        cur.execute("""
-            SELECT phrase, canonical_label, is_benign
-            FROM oru_diagnosis_vocabulary
-            WHERE active = TRUE
-            ORDER BY id
-        """)
+        cur.execute(_VOCABULARY_SQL)
         rows = cur.fetchall()
     diagnoses = [(r.phrase, r.canonical_label) for r in rows]
     benign = {r.canonical_label for r in rows if r.is_benign}
-    return diagnoses, benign
+    return diagnoses, benign, _critical_of(rows)
 
 
 def _init_vocabulary():
-    global DIAGNOSES, _BENIGN_LABELS, _PHRASE_AUTOMATON
+    global DIAGNOSES, _BENIGN_LABELS, _CRITICAL_LABELS, _PHRASE_AUTOMATON
     conn = _get_conn()
     try:
-        DIAGNOSES, _BENIGN_LABELS = _load_vocabulary(conn)
+        DIAGNOSES, _BENIGN_LABELS, _CRITICAL_LABELS = _load_vocabulary(conn)
     finally:
         conn.close()
     all_phrases = sorted({p for p, _ in DIAGNOSES} | set(CRITICAL))
     _PHRASE_AUTOMATON = _AhoCorasick(all_phrases)
     print(f"[NLP Worker] Vocabulary loaded — {len(DIAGNOSES)} diagnosis phrases, "
-          f"{len(CRITICAL)} critical keywords.")
+          f"{len(_CRITICAL_LABELS)} critical labels, {len(CRITICAL)} critical keywords.")
+
+
+def _is_critical(labels):
+    return any(label in _CRITICAL_LABELS for label in labels)
+
+
+# ── The critical tick, applied to rows already analysed ──────────────────────
+# Unticking a label changes no affirmed_labels, only which of them make a report
+# critical, so no NLP runs: is_critical is worked out again from the stored labels,
+# a range of report ids at a time. Once at startup (the tick may have changed while
+# the worker was down), then whenever the ticked set changes.
+_APPLIED_CRITICAL = {'labels': None}
+_CRITICAL_RANGE = 50000
+
+
+def _apply_critical(conn):
+    with conn.cursor(cursor_factory=psycopg2.extras.NamedTupleCursor) as cur:
+        cur.execute(_VOCABULARY_SQL)
+        labels = _critical_of(cur.fetchall())
+    conn.commit()
+    _CRITICAL_LABELS.clear()
+    _CRITICAL_LABELS.update(labels)
+    if _APPLIED_CRITICAL['labels'] == labels:
+        return 0
+    wanted = sorted(labels)
+    with conn.cursor() as cur:
+        cur.execute("SELECT MIN(report_id), MAX(report_id) FROM hl7_oru_analysis")
+        lo, hi = cur.fetchone()
+    conn.commit()
+    changed = 0
+    if lo is not None:
+        for start in range(lo, hi + 1, _CRITICAL_RANGE):
+            with conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE hl7_oru_analysis
+                    SET is_critical = COALESCE(affirmed_labels && %(l)s::TEXT[], FALSE)
+                    WHERE report_id >= %(a)s AND report_id < %(b)s
+                      AND is_critical IS DISTINCT FROM COALESCE(affirmed_labels && %(l)s::TEXT[], FALSE)
+                """, {'l': wanted, 'a': start, 'b': start + _CRITICAL_RANGE})
+                changed += cur.rowcount
+            conn.commit()
+    _APPLIED_CRITICAL['labels'] = labels
+    if changed:
+        print(f"[NLP Worker] Critical labels now {len(labels)}: is_critical changed on "
+              f"{changed} analysed report(s).")
+    return changed
 
 
 # Bump when the model or vocabulary changes. Stale rows are only re-analysed
@@ -167,7 +228,16 @@ def _init_vocabulary():
 # v2 = ConTextRule("non") removed (2026-10-07).
 # v3 = ’ normalised; "pas d'", "absence d'", "is/was excluded", "mais" (2026-10-07).
 # v4 = "no interval change in X" no longer negates X (2026-10-07).
-_NLP_MODEL_VERSION = 'medspacy-v4'
+# v5 = vocabulary of migration 0191: "mass effect", "subcutaneous emphysema" and surgical
+#      "… dissection" are phrases of their own, so medspaCy (longest phrase wins) no longer
+#      reads them as a tumour, lung emphysema or an arterial dissection (2026-12-13). Every
+#      report is read again in place by run_upgrade.
+_NLP_MODEL_VERSION = 'medspacy-v5'
+# The migration that brings v5's vocabulary. The worker waits for it at startup, or it would
+# stamp v5 on reports read with the old vocabulary (the app applies migrations as it starts,
+# at the same time as this container).
+_VOCABULARY_MIGRATION = '0191_oru_vocabulary_v5_critical.sql'
+_MIGRATION_WAIT_SECONDS = 600
 
 # ai_nlp_cache.nlp_version (migration 0126). Rows with any other value are
 # recomputed by the next on-demand job; rows with none (written before negation
@@ -481,6 +551,15 @@ def _detect_crn_markers(conn, rows):
 
 # ── Batch processing (medspaCy negation-aware analysis) ───────────────────────
 
+def run_critical():
+    """The critical tick: re-read, and applied to analysed reports when it changed."""
+    conn = _get_conn()
+    try:
+        return _apply_critical(conn)
+    finally:
+        conn.close()
+
+
 def run_batch():
     conn = _get_conn()
     try:
@@ -524,7 +603,7 @@ def run_batch():
                                 (report_id, affirmed_labels, is_critical, nlp_version, analyzed_at)
                             VALUES (%s, %s::TEXT[], %s, %s, NOW())
                             ON CONFLICT (report_id) DO NOTHING
-                        """, (r.id, pg_array, len(labels) > 0, _NLP_MODEL_VERSION))
+                        """, (r.id, pg_array, _is_critical(labels), _NLP_MODEL_VERSION))
                     # Commit per row: a failure on one row must only roll back that
                     # row, not every prior success in this chunk (previously a
                     # single rollback() here discarded the whole chunk-so-far).
@@ -592,7 +671,7 @@ def run_upgrade():
             values = []
             for r, affirmed in zip(rows, affirmed_list):
                 labels = _labels(affirmed)
-                values.append((labels, len(labels) > 0, _NLP_MODEL_VERSION, r.id, _NLP_MODEL_VERSION))
+                values.append((labels, _is_critical(labels), _NLP_MODEL_VERSION, r.id, _NLP_MODEL_VERSION))
             with conn.cursor() as cur:
                 psycopg2.extras.execute_batch(cur, """
                     UPDATE hl7_oru_analysis
@@ -951,6 +1030,34 @@ def _requeue_changed_reports():
         conn.close()
 
 
+def _wait_for_vocabulary_migration():
+    """Wait until the app has applied _VOCABULARY_MIGRATION (it runs migrations as it starts,
+    alongside this container), at most _MIGRATION_WAIT_SECONDS: past that the worker goes on
+    with the vocabulary it finds, and says so, rather than stop analysing reports."""
+    deadline = time.monotonic() + _MIGRATION_WAIT_SECONDS
+    said = False
+    while True:
+        conn = _get_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT to_regclass('public.schema_migrations') IS NOT NULL")
+                if not cur.fetchone()[0]:
+                    return
+                cur.execute("SELECT 1 FROM schema_migrations WHERE name = %s", (_VOCABULARY_MIGRATION,))
+                if cur.fetchone():
+                    return
+        finally:
+            conn.close()
+        if time.monotonic() >= deadline:
+            print(f"[NLP Worker] {_VOCABULARY_MIGRATION} still not applied after "
+                  f"{_MIGRATION_WAIT_SECONDS}s: going on with the vocabulary as it is.")
+            return
+        if not said:
+            print(f"[NLP Worker] Waiting for the app to apply {_VOCABULARY_MIGRATION}...")
+            said = True
+        time.sleep(5)
+
+
 def main():
     print("[NLP Worker] Starting up...")
     # Background work: the web app and Postgres on the same host come first (19 Nov 2026)
@@ -970,6 +1077,7 @@ def main():
             time.sleep(5)
 
     print("[NLP Worker] DB ready.")
+    _wait_for_vocabulary_migration()
     _init_vocabulary()
     _load_medspacy()
     try:
@@ -998,6 +1106,10 @@ def main():
         due = time.monotonic() >= next_batch
         if due:
             next_batch = time.monotonic() + _POLL_SECONDS
+            try:
+                run_critical()
+            except Exception as e:
+                print(f"[NLP Worker] Critical labels not re-read: {e}")
             try:
                 run_batch()
             except Exception as e:

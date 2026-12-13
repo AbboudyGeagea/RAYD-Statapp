@@ -28,6 +28,7 @@ TABLE_LABELS = {
     'go_live_config': 'ETL start date',
     'brayn_rules': 'BRAYN rule',
     'brayn_placeholders': 'BRAYN placeholder list',
+    'oru_diagnosis_vocabulary': 'ORU findings vocabulary',   # migration 0191: the critical tick
 }
 
 

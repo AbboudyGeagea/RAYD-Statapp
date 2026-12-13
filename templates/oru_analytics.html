@@ -472,8 +472,21 @@
               </div>
             </div>
 
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+              <div style="font-size:10px;font-weight:800;color:var(--critical);letter-spacing:0.05em;text-transform:uppercase;margin-bottom:4px;">
+                <i class="bi bi-exclamation-octagon-fill" aria-hidden="true"></i> Critical findings
+              </div>
+              <div style="font-size:9px;color:var(--muted);margin-bottom:8px;">
+                Tick the findings that are critical results. A report is critical when one of its findings is ticked;
+                an unticked finding still counts everywhere else (word cloud, reports). Reports already analysed follow within a minute.
+              </div>
+              <div id="critical-label-chips" style="display:flex;flex-wrap:wrap;gap:6px;min-height:22px;">
+                <span style="font-size:10px;color:var(--muted);font-style:italic;">Loading…</span>
+              </div>
+            </div>
+
             <details style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
-              <summary style="font-size:10px;font-weight:700;color:var(--muted);cursor:pointer;">Built-in keywords (read-only)</summary>
+              <summary style="font-size:10px;font-weight:700;color:var(--muted);cursor:pointer;">Built-in keywords the NLP looks for (read-only)</summary>
               <div id="builtin-kw-chips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;"></div>
             </details>
 
@@ -1155,7 +1168,44 @@ function loadVocabulary() {
     .catch(e => console.warn('vocabulary load', e));
 }
 
+// The findings (vocabulary labels) and whether each is a critical result (migration 0191).
+// Same rule as the server: benign when any phrase is benign, critical when every phrase is ticked.
+function renderCriticalLabels(list) {
+  const wrap = document.getElementById('critical-label-chips');
+  if (!wrap) return;
+  const labels = {};
+  list.forEach(v => {
+    if (!v.active) return;
+    const l = labels[v.canonical_label] || (labels[v.canonical_label] = {benign: false, critical: true});
+    if (v.is_benign) l.benign = true;
+    if (!v.is_critical) l.critical = false;
+  });
+  const names = Object.keys(labels).filter(n => !labels[n].benign).sort((a, b) => a.localeCompare(b));
+  if (!names.length) {
+    wrap.innerHTML = '<span style="font-size:10px;color:var(--muted);font-style:italic;">No findings in the vocabulary.</span>';
+    return;
+  }
+  wrap.innerHTML = names.map(n => `
+    <label class="chip ${labels[n].critical ? 'chip-critical' : 'chip-neutral'}" style="cursor:pointer;">
+      <input type="checkbox" ${labels[n].critical ? 'checked' : ''} data-label="${esc(n)}"
+             onchange="setLabelCritical(this)" aria-label="${esc(n)} is a critical result"> ${esc(n)}
+    </label>`).join('');
+}
+
+function setLabelCritical(box) {
+  box.disabled = true;
+  fetch('/oru/diagnosis-vocabulary/critical', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({canonical_label: box.dataset.label, is_critical: box.checked})
+  }).then(r => r.json()).then(d => {
+    if (d.error) alert('Error: ' + d.error);
+    loadVocabulary();
+  }).catch(e => { alert('Request failed: ' + e); loadVocabulary(); });
+}
+
 function renderVocabChips(list) {
+  renderCriticalLabels(list);
   const wrap = document.getElementById('vocab-chips');
   if (!wrap) return;
   if (!list.length) {

@@ -98,6 +98,8 @@ CONFIG_TABLES = [
     'physician_alias_map',
     # Report AI's holiday calendar, seeded by migration 0169
     'ai_calendar',
+    # the ORU findings vocabulary and its critical tick (migrations 0103, 0191)
+    'oru_diagnosis_vocabulary',
 ]
 
 
@@ -312,6 +314,9 @@ def app(database_url):
     # Report 29, storage audit (opens without a query since 19 Nov 2026)
     from routes.report_29 import report_29_bp
     flask_app.register_blueprint(report_29_bp)
+    # the ORU page: its critical findings log and the vocabulary's critical tick (migration 0191)
+    from routes.oru_analytics import oru_bp
+    flask_app.register_blueprint(oru_bp)
 
     from db import db
     from sqlalchemy import text

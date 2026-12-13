@@ -37,6 +37,7 @@ def worker(app, database_url, monkeypatch):
     monkeypatch.setattr(w, '_NLP', object())                       # medspaCy "loaded"
     monkeypatch.setattr(w, 'DIAGNOSES', [('pneumothorax', 'Pneumothorax'), ('cyst', 'Cyst')])
     monkeypatch.setattr(w, '_BENIGN_LABELS', {'Cyst'})
+    monkeypatch.setattr(w, '_CRITICAL_LABELS', {'Pneumothorax'})
     w.analysed = []
 
     def fake_batch(texts, strict=False):
@@ -87,6 +88,15 @@ def test_old_rows_are_analysed_again_in_place_and_current_rows_left_alone(app, w
             assert labels == [] and not critical                  # benign label left out
     assert all(r[1] == ['Wrong'] for r in rows[20:])               # current rows untouched
     assert len(worker.analysed) == 20
+
+
+def test_a_label_unticked_critical_is_kept_but_does_not_make_the_report_critical(app, worker, monkeypatch):
+    old_rows(app, 1, 2)
+    monkeypatch.setattr(worker, '_CRITICAL_LABELS', set())         # migration 0191: Pneumothorax unticked
+    monkeypatch.setattr(worker, '_UPGRADE_BUDGET_SECONDS', 3600)
+    worker.run_upgrade()
+    assert sql(app, "SELECT affirmed_labels, is_critical FROM hl7_oru_analysis WHERE report_id = 2") \
+        == [(['Pneumothorax'], False)]
 
 
 def test_the_pass_resumes_below_where_it_stopped_and_reads_each_report_once(app, worker, monkeypatch):

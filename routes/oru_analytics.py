@@ -188,13 +188,17 @@ def _get_diagnoses():
     """Returns (diagnoses, benign_labels, automaton, rule_version)."""
     from utils.site_db import current_site_id
     _diag_cache = _diag_caches.setdefault(current_site_id(), {
-        'rows': None, 'benign': None, 'automaton': None, 'version': None, 'loaded_at': 0})
+        'rows': None, 'benign': None, 'critical': None, 'automaton': None, 'version': None,
+        'loaded_at': 0})
     now = time.time()
     if _diag_cache['rows'] is None or now - _diag_cache['loaded_at'] > _DIAG_TTL:
         try:
+            # is_critical through to_jsonb(): every label critical, as before migration 0191,
+            # on a database without the column, instead of an empty vocabulary.
             rows = db.session.execute(text("""
-                SELECT phrase, canonical_label, is_benign
-                FROM oru_diagnosis_vocabulary
+                SELECT phrase, canonical_label, is_benign,
+                       COALESCE((to_jsonb(v) ->> 'is_critical')::boolean, TRUE) AS is_critical
+                FROM oru_diagnosis_vocabulary v
                 WHERE active = TRUE
                 ORDER BY id
             """)).fetchall()
@@ -202,16 +206,39 @@ def _get_diagnoses():
             rows = []
         diagnoses = [(r.phrase, r.canonical_label) for r in rows]
         benign = {r.canonical_label for r in rows if r.is_benign}
+        # Same rule as the NLP worker (_critical_of): not benign, every phrase of the label ticked.
+        unticked = {r.canonical_label for r in rows if not r.is_critical}
+        critical = {r.canonical_label for r in rows if not r.is_benign} - unticked
         all_phrases = sorted({p for p, _ in diagnoses} | set(CRITICAL))
         version_src = '|'.join(all_phrases).encode('utf-8')
         _diag_cache.update(
             rows=diagnoses,
             benign=benign,
+            critical=critical,
             automaton=_AhoCorasick(all_phrases),
             version='rule-v2:' + hashlib.md5(version_src).hexdigest()[:12],
             loaded_at=now,
         )
     return _diag_cache['rows'], _diag_cache['benign'], _diag_cache['automaton'], _diag_cache['version']
+
+
+def _get_critical_labels():
+    """The labels ticked critical in the vocabulary (migration 0191), from the same cache."""
+    from utils.site_db import current_site_id
+    _get_diagnoses()
+    return _diag_caches[current_site_id()]['critical']
+
+
+def _get_custom_critical_keywords():
+    """The words an administrator added (settings 'oru_crit:*'). Unlike the built-in CRITICAL
+    list, which the vocabulary's labels and their critical tick now stand for."""
+    try:
+        rows = db.session.execute(
+            text("SELECT key FROM settings WHERE key LIKE 'oru_crit:%'")
+        ).fetchall()
+        return [r[0][len('oru_crit:'):].lower() for r in rows]
+    except Exception:
+        return []
 
 
 def _invalidate_diagnoses_cache():
@@ -743,7 +770,12 @@ def oru_data():
     detail_affirmed = [analyzed_affirmed.get(i, set()) for i in range(len(detail_rows))]
 
     # ── Critical findings (most recent 20 within the paginated set) ─────────
-    custom_kws = _get_all_critical_keywords()
+    # A report is listed for a label ticked critical in the vocabulary (migration 0191), or,
+    # failing that, for a word an administrator added. Not for the built-in CRITICAL words any
+    # more: "fracture" or "effusion" found in the text would list a report whose labels the
+    # radiologists unticked.
+    critical_labels = _get_critical_labels()
+    custom_kws = _get_custom_critical_keywords()
     # Last-resort modality for the ~5% of reports with no PACS study to inherit one
     # from (orphans -- reports whose study never reached PACS; 965 of 17,661 over 60
     # days). Their procedure text names the modality outright: "XR: PELVIS, MULTIPLE
@@ -754,7 +786,7 @@ def oru_data():
     for r, affirmed in zip(detail_rows, detail_affirmed):
         seen, hits = set(), []
         for phrase, label in diagnoses:
-            if label in benign_labels or label in seen:
+            if label in benign_labels or label not in critical_labels or label in seen:
                 continue
             if phrase in affirmed or label in affirmed:
                 seen.add(label)
@@ -1267,15 +1299,48 @@ def get_diagnosis_vocabulary():
     if not can(current_user, 'settings'):
         abort(403)
     rows = db.session.execute(text("""
-        SELECT id, phrase, canonical_label, is_benign, active
+        SELECT id, phrase, canonical_label, is_benign, active, is_critical
         FROM oru_diagnosis_vocabulary
         ORDER BY canonical_label, phrase
     """)).fetchall()
     return jsonify({'vocabulary': [
         {'id': r.id, 'phrase': r.phrase, 'canonical_label': r.canonical_label,
-         'is_benign': r.is_benign, 'active': r.active}
+         'is_benign': r.is_benign, 'active': r.active, 'is_critical': r.is_critical}
         for r in rows
     ]})
+
+
+@oru_bp.route('/diagnosis-vocabulary/critical', methods=['POST'])
+@login_required
+def set_label_critical():
+    """Tick or untick a label as critical (migration 0191): all its phrases at once, since a
+    label counts as critical only when every phrase of it is ticked. The NLP worker brings the
+    analysed reports' is_critical in line within a minute; the critical findings log follows
+    once this process's vocabulary cache is cleared, at once here, within _DIAG_TTL elsewhere."""
+    if not can(current_user, 'settings'):
+        abort(403)
+    data = request.get_json(silent=True) or {}
+    label = (data.get('canonical_label') or '').strip()
+    critical = data.get('is_critical')
+    if not label or not isinstance(critical, bool):
+        return jsonify({'error': 'canonical_label and is_critical (true/false) are required'}), 400
+    try:
+        changed = db.session.execute(text("""
+            UPDATE oru_diagnosis_vocabulary
+            SET is_critical = :critical, updated_at = NOW()
+            WHERE canonical_label = :label AND is_critical IS DISTINCT FROM :critical
+        """), {'label': label, 'critical': critical}).rowcount
+        known = db.session.execute(text(
+            "SELECT 1 FROM oru_diagnosis_vocabulary WHERE canonical_label = :label LIMIT 1"
+        ), {'label': label}).first()
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+    if not known:
+        return jsonify({'error': 'Unknown label'}), 404
+    _invalidate_diagnoses_cache()
+    return jsonify({'ok': True, 'canonical_label': label, 'is_critical': critical, 'phrases': changed})
 
 
 @oru_bp.route('/diagnosis-vocabulary', methods=['POST'])
