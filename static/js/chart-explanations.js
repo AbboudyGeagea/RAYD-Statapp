@@ -1010,6 +1010,12 @@ const ChartExplanations = {
       valueMeaning: 'Studies of this page\'s period and filters, ER included, with a report the NLP has read. Critical = the report affirms a finding ticked critical on the ORU page (Manage Keywords → Critical findings). Times run from RIS exam done (else from when the images reached PACS) to the first result (the preliminary report or the final one, whichever came first) and to the final report; medians in hours, the comparison period\'s in brackets. "Within" = the share of critical studies whose first result came within the first wet read band of Report 36\'s "Time bands" tab. The table: the critical findings with the most studies.',
       interpretation: 'Critical studies should be reported faster than the others. The figures follow the ticks: while every finding is ticked, "critical" means any finding. The findings are read by the NLP and not checked by a person. Report 36 → Critical results has the month, modality and patient type detail; Report 38 the ER.'
     },
+    'sr-findings': {
+      title: 'Findings in Reports',
+      purpose: 'How many of the period\'s studies had each finding in their report, next to the comparison period: for planning (how many strokes, embolisms, fractures the department reported).',
+      valueMeaning: 'Studies of the page (its filters, ER included) whose report the NLP has read, matched by accession. A finding counts when the report affirms it (not negated, not historical); benign wording is never counted. A study counts once under each finding it has, so the findings add up to more than the studies. % = studies with the finding / studies with a report read by the NLP. CRITICAL marks the findings ticked critical on the ORU page.',
+      interpretation: 'What the reports say, not how common a disease is: it follows who is referred and how radiologists word their reports. The NLP is not checked by a person. A change in a finding follows the change in reported studies first: compare the % before reading a rise.'
+    },
     'sr-crn': {
       title: 'Critical Result Notifications (CRN)',
       purpose: 'The critical result notifications sent in the period and what became of them.',

@@ -25,6 +25,7 @@ BLOCKS = (
     ('tat', 'Turnaround time', ('tat',)),
     ('crn', 'Critical result notifications (CRN)', ('crn',)),
     ('critical_tat', 'Critical results turnaround', ('critical_tat',)),   # Report 36's tab, 2026-12-13
+    ('findings', 'Findings in reports', ('findings',)),       # NLP labels per study, 2026-12-13
     ('utilization', 'Device utilization', ('utilization',)),
     ('lead_time', 'Patient schedule lead time', ('lead_time',)),
     ('demographics', 'Patient demographics', ()),

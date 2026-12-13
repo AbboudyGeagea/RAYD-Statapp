@@ -267,6 +267,13 @@ def workbook(data):
                                    'Final report, median (h)', 'Final report, 90th pct (h)'],
               [(r['label'], r['n'], med(r, 'first'), med(r, 'final'), (r.get('final') or {}).get('p90'))
                for r in c['critical_tat']['by_label']])
+    if 'findings' in blocks and (c.get('findings') or {}).get('labels'):
+        before = {r['label']: r['n'] for r in (p.get('findings') or {}).get('labels') or []}
+        sheet('Findings', ['Finding (read by the NLP)', 'Studies now', '% of reported', 'Studies before', 'Ticked critical'],
+              [(r['label'], r['n'], r['pct'], before.get(r['label'], 0), 'yes' if r.get('critical') else '')
+               for r in c['findings']['labels']],
+              note=f"{count(c['findings'].get('reported'))} studies with a report read by the NLP; "
+                   "a study counts once under each finding it has")
     if 'storage' in blocks:
         sheet('Storage', ['Modality', 'GB now', 'GB before'],
               _pairs((c.get('storage') or {}).get('by_modality'), (p.get('storage') or {}).get('by_modality'), 'modality', 'gb'))

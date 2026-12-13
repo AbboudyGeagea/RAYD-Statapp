@@ -70,7 +70,10 @@ routes/
                                    Block critical_tat (2026-12-13): Report 36's "Critical results"
                                    (utils/critical_tat.build + summary) on the studies read once,
                                    page filters, ER included; card, analysis section + action,
-                                   email figures + sheet
+                                   email figures + sheet. Block findings (2026-12-13,
+                                   utils/report_findings.py): studies per NLP label, both periods,
+                                   descriptive (no action). Both run in a savepoint, so a failure
+                                   keeps the studies read once
   report_25.py                  — shift & device utilization (its four turnaround copies went to
                                    Report 36 on 2026-11-23, item 14c: a note links there)
   report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator

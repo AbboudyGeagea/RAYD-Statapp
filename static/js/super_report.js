@@ -420,6 +420,39 @@ function render(d) {
     srLeadTime(cur.lead_time, prev.lead_time, d);
     // Critical results turnaround (Report 36's "Critical results" tab)
     srCriticalTat(cur.critical_tat, prev.critical_tat);
+    // Findings in reports (the NLP's labels per study)
+    srFindings(cur.findings, prev.findings);
+}
+
+// ── Findings in reports (utils/report_findings.counts, 2026-12-13) ──────────
+// The change is shown without a colour: more fractures is neither good nor bad news.
+function srFindings(f, pf) {
+    const el = document.getElementById('super-findings');
+    if (!el) return;
+    if (!f) { el.innerHTML = '<p class="text-slate-600 text-xs">Could not be worked out for this period.</p>'; return; }
+    if (!f.reported) { el.innerHTML = '<p class="text-slate-600 text-xs">No study with a report read by the NLP in this period.</p>'; return; }
+    const before = {};
+    ((pf && pf.labels) || []).forEach(r => { before[r.label] = r.n; });
+    const top = (f.labels || []).slice(0, 15);
+    if (!top.length) { el.innerHTML = '<p class="text-slate-600 text-xs">No finding in the reports of this period.</p>'; return; }
+    const rows = top.map(r => {
+        const p = before[r.label];
+        const ch = pf && pf.reported && p ? srChange(`${r.n >= p ? '+' : ''}${fmtD(100 * (r.n - p) / p)}%`, r.n - p, {neutral: true})
+                 : (pf && pf.reported ? '<span class="text-slate-500" style="font-size:9px">new</span>' : '');
+        const crit = r.critical ? ' <span class="text-red-400" style="font-size:9px;font-weight:700">CRITICAL</span>' : '';
+        return `<tr><td class="py-1 pr-3 font-bold">${escHtml(r.label)}${crit}</td>
+                    <td class="py-1 pr-3 text-right">${fmt(r.n)}</td>
+                    <td class="py-1 pr-3 text-right">${fmtD(r.pct)}%</td>
+                    <td class="py-1 text-right">${pf && pf.reported && p ? fmt(p) : '—'} ${ch}</td></tr>`;
+    }).join('');
+    const more = (f.labels || []).length - top.length;
+    el.innerHTML = `<table class="w-full text-xs"><thead><tr class="text-[9px] text-slate-500 uppercase tracking-widest">
+            <th class="text-left pb-1">Finding</th><th class="text-right pb-1">Studies</th>
+            <th class="text-right pb-1">Of ${fmt(f.reported)} reported</th><th class="text-right pb-1">Previous period</th></tr></thead>
+        <tbody>${rows}</tbody></table>
+        <p class="text-[9px] text-slate-600 mt-3">${more > 0 ? `${fmt(more)} more findings not shown. ` : ''}What the reports say,
+        read by the NLP (affirmed, not negated; not checked by a person): for planning, not how common a disease is.
+        A study counts once under each finding it has. ER included.</p>`;
 }
 
 // ── Critical results turnaround (utils/critical_tat.summary, 2026-12-13) ──────────

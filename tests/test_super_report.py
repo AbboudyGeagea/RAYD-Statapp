@@ -457,3 +457,55 @@ def test_the_critical_results_turnaround_for_both_periods(client, app):
     page = client.get('/viewer/super-report-page', headers=ADMIN).get_data(as_text=True)
     assert 'data-block="critical_tat"' in page and 'data-explain="sr-critical-tat"' in page
     assert 'srCriticalTat(cur.critical_tat, prev.critical_tat)' in _page_js()
+
+
+def test_the_findings_in_reports_for_both_periods(client, app, monkeypatch):
+    """How many studies had each finding the NLP affirmed, both periods, read from the studies read
+    once; a study counts once under each finding; the analysis and the email's sheet follow; a
+    failing block (here the critical turnaround) leaves the studies for the next one."""
+    import io
+
+    import openpyxl
+
+    from db import db
+    from routes.super_report import _collect_data
+    from utils import critical_tat, super_report_email
+    with app.app_context():
+        device('CTX1', 'CT', 'RH')
+        for labels in (['Pneumothorax'], ['Pneumothorax', 'Fracture'], ['Fracture'], ['Fracture'], []):
+            critical_study(D1, labels, bool(labels), 1)
+        critical_study(D1 - timedelta(days=7), ['Fracture'], True, 1)              # the comparison week
+
+        def broken(*a, **k):
+            db.session.execute(text('SELECT 1/0'))
+        monkeypatch.setattr(critical_tat, 'build', broken)
+        with Statements() as s:
+            data = _collect_data(D1.isoformat(), D1.isoformat(), {}, site_id('RH'),
+                                 sections={'critical_tat', 'findings'})
+        assert sum('etl_didb_studies s ' in q for q in s.seen) == 1               # the studies read once
+        assert data['critical_tat'] is None and data['findings']['reported'] == 5
+        monkeypatch.undo()
+        assert _collect_data(D1.isoformat(), D1.isoformat(), {}, site_id('RH'), sections={'tat'})['findings'] is None
+
+    q = '/viewer/super-report?start=2026-10-05&end=2026-10-11&cmp_start=2026-09-28&cmp_end=2026-10-04&blocks=findings'
+    r = client.get(q, headers=ADMIN).get_json()
+    f, pf = r['current']['findings'], r['previous']['findings']
+    assert [(x['label'], x['n'], x['pct']) for x in f['labels']] == [('Fracture', 3, 60.0), ('Pneumothorax', 2, 40.0)]
+    assert next(x for x in f['labels'] if x['label'] == 'Pneumothorax')['critical'] is True
+    assert (pf['reported'], pf['labels'][0]['n']) == (1, 1)
+    section = next(s for s in r['narrative'] if s['title'] == 'Findings in reports')['bullets']
+    assert section[0].startswith('5 studies (+4) with a report read by the NLP'), section
+    assert section[1] == 'Most often: Fracture 3 (60.0 %), Pneumothorax 2 (40.0 %).'
+    assert not any('Findings' in a or 'finding' in a for a in
+                   next((s['bullets'] for s in r['narrative'] if s['title'] == 'To act on this week'), []))
+
+    book = openpyxl.load_workbook(io.BytesIO(super_report_email.workbook({
+        'cur': r['current'], 'prev': r['previous'], 'blocks': ['findings'], 'narrative': r['narrative'],
+        'name': 'Weekly', 'brand': {'alt': 'RH'}, 'start': date(2026, 10, 5), 'end': date(2026, 10, 11),
+        'cmp_start': date(2026, 9, 28), 'cmp_end': date(2026, 10, 4)})))
+    rows = list(book['Findings'].iter_rows(min_row=4, values_only=True))
+    assert rows[0][:4] == ('Fracture', 3, 60, 1)
+
+    page = client.get('/viewer/super-report-page', headers=ADMIN).get_data(as_text=True)
+    assert 'data-block="findings"' in page and 'data-explain="sr-findings"' in page
+    assert 'srFindings(cur.findings, prev.findings)' in _page_js()

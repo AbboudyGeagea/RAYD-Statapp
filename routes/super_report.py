@@ -1599,14 +1599,16 @@ def _collect_data(start, end, filters, rh_site_id=None, include_rollups=True, se
         .mappings()
         .fetchall()
     )
-    # last before the studies are dropped: a failure rolls back, which takes them with it
+    # last before the studies are dropped; each in a savepoint, so a failure keeps them
     critical_tat = (
         _get_critical_tat(start, end, src, mj, pj, where, params) if want("critical_tat") else None
     )
+    findings = _get_findings(start, end, src, mj, pj, where, params) if want("findings") else None
     _studies_done()
 
     return {
         "critical_tat": critical_tat,
+        "findings": findings,
         "kpis": dict(kpis),
         "orders": dict(orders),
         "storage": {**dict(storage), "by_modality": [dict(r) for r in storage_by_mod]},
@@ -1798,12 +1800,29 @@ def _get_critical_tat(start, end, src, mj, pj, where, params):
     from utils import critical_tat
 
     try:
-        return critical_tat.summary(
-            critical_tat.build(start, end, params, f"AND {where}", source=src, joins=f"{mj} {pj}")
-        )
+        # a savepoint: a failure undoes this query alone and keeps the studies read once
+        with db.session.begin_nested():
+            return critical_tat.summary(
+                critical_tat.build(start, end, params, f"AND {where}", source=src, joins=f"{mj} {pj}")
+            )
     except Exception:
         logger.exception("critical results turnaround not computed")
-        db.session.rollback()
+        return None
+
+
+def _get_findings(start, end, src, mj, pj, where, params):
+    """Findings in reports (2026-12-13): how many of the page's studies had each finding the NLP
+    affirmed in their report, on the studies read once (utils/report_findings.counts). None when
+    it cannot be worked out (the rest still answers)."""
+    from utils import report_findings
+
+    try:
+        with db.session.begin_nested():
+            return report_findings.counts(
+                start, end, params, f"AND {where}", source=src, joins=f"{mj} {pj}"
+            )
+    except Exception:
+        logger.exception("findings in reports not computed")
         return None
 
 

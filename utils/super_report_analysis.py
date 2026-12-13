@@ -141,6 +141,7 @@ SECTION_STYLE = {
     "Orders": ("bi-clipboard2-pulse", "#fb923c"),
     "Critical result notifications": ("bi-exclamation-octagon", "#f87171"),
     "Critical results turnaround": ("bi-alarm", "#f87171"),
+    "Findings in reports": ("bi-clipboard2-pulse", "#a78bfa"),
     "Scheduling": ("bi-calendar-check", "#38bdf8"),
     "Storage": ("bi-hdd-stack", "#2dd4bf"),
     "Patients": ("bi-people", "#f472b6"),
@@ -437,6 +438,28 @@ class _Analysis:
                      "Report 36 → Critical results shows which findings wait.")
         self.add("Critical results turnaround", bullets)
 
+    # ── findings in reports (utils/report_findings.py, 2026-12-13) ──
+    # Descriptive only: what the reports say, read by the NLP. No action: a finding's count is
+    # not something the department acts on from here (and no person checked the labels).
+    def findings(self):
+        f, pf = self.c("findings", default={}) or {}, self.c("findings", prev=True, default={}) or {}
+        if not f.get("reported") or not f.get("labels"):
+            return
+        cur = {r["label"]: num(r.get("n")) or 0 for r in f["labels"]}
+        prev = {r["label"]: num(r.get("n")) or 0 for r in pf.get("labels") or []}
+        bullets = [f"{with_change(f.get('reported'), pf.get('reported'), noun='studies')} with a report read by the NLP."]
+        bullets.append("Most often: " + ", ".join(
+            f"{r['label']} {count(r['n'])} ({num(r.get('pct')) or 0:.1f} %)" for r in f["labels"][:3]) + ".")
+        if pf.get("reported"):
+            ups, downs, more = _changes(cur, prev, limit=4)
+            if ups:
+                bullets.append(f"Up: {_list(ups)}.")
+            if downs:
+                bullets.append(f"Down: {_list(downs)}.")
+            if more:
+                bullets.append(f"{more} more findings changed by 10 % or more.")
+        self.add("Findings in reports", bullets)
+
     # ── scheduling ──
     def scheduling(self):
         lt, plt = self.c("lead_time", default={}) or {}, self.c("lead_time", prev=True, default={}) or {}
@@ -550,6 +573,8 @@ class _Analysis:
             self.crn()
         if self.on("critical_tat"):
             self.critical_turnaround()
+        if self.on("findings"):
+            self.findings()
         if self.on("lead_time"):
             self.scheduling()
         if self.on("storage"):
