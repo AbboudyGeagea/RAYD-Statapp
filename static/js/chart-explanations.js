@@ -832,6 +832,54 @@ const ChartExplanations = {
       valueMeaning: 'Waiting = exams done on the RIS and not reported; the next columns split them by how long ago the exam was done (today, 1-7, 8-30, over 30 days); Oldest = the earliest exam done in the list; Modalities = how many of each kind. A radiologist with two RIS accounts is counted once, under one name.',
       interpretation: 'A long list or red columns show who has a backlog. Exams done today are expected; those older than a week need attention. The list is as of the last nightly copy from the RIS.'
     },
+    'r36-crit-count': {
+      title: 'Critical studies',
+      purpose: 'Reported studies whose report holds at least one finding ticked critical on the ORU page.',
+      valueMeaning: 'Studies in the dates and filters on the left (ER studies are on Report 38) with a report the NLP has read; critical = the report affirms a finding ticked critical in Manage Keywords → Critical findings. The share is of every study with such a report.',
+      interpretation: 'The figure follows the ticks: unticking a finding that is not a critical result (a fracture on follow-up, say) lowers it within a minute. The findings are read from the report text by the NLP, not checked by a person.'
+    },
+    'r36-crit-first': {
+      title: 'First result, median',
+      purpose: 'How soon a first result (wet read, or the final report when there is none) existed for a critical study.',
+      valueMeaning: 'Half of the critical studies had their first result within this time, counted from RIS exam done (else from when the images reached PACS). "Others" = the same for every other reported study.',
+      interpretation: 'A critical result should come out faster than the rest: if the two figures are close, critical studies are read in the normal queue.'
+    },
+    'r36-crit-final': {
+      title: 'Final report, median',
+      purpose: 'How soon the final report of a critical study was signed.',
+      valueMeaning: 'Half of the critical studies had their final report within this time, from RIS exam done (else from the PACS arrival). Final report = the last composition on PACS, else its final signature, else the time on the report sent to the HIS.',
+      interpretation: 'Compare with the "others" figure and with the hospital\'s targets in the time bands below.'
+    },
+    'r36-crit-within': {
+      title: 'Critical, first result within the first band',
+      purpose: 'The share of critical studies with a first result within the first limit of the wet read bands.',
+      valueMeaning: 'The limit is the first of the wet read bands set on the "Time bands" tab (3 hours unless the hospital changed it). Share of the critical studies whose first result could be measured.',
+      interpretation: 'Set the first wet read limit to the hospital\'s target for critical results to read this as compliance.'
+    },
+    'r36-crit-bands': {
+      title: 'Time to report, in the hospital\'s time bands',
+      purpose: 'Critical studies and every other study, side by side, in the bands the hospital set on the "Time bands" tab.',
+      valueMeaning: 'First result: the wet read bands; final report: the approval bands. Measured = studies whose time could be worked out (a start and a later end); each band = the share (and number) of them reported in that window.',
+      interpretation: 'Critical studies should sit further left (in the first bands) than the others.'
+    },
+    'r36-crit-labels': {
+      title: 'Per critical finding',
+      purpose: 'Which critical findings are reported quickly and which are not.',
+      valueMeaning: 'Each finding ticked critical, with the studies whose report affirms it, and their median times to the first result and the final report. A study with two critical findings counts under each.',
+      interpretation: 'A finding at the top with long times is a finding to discuss: either it is reported in the normal queue, or it is not a critical result and should be unticked.'
+    },
+    'r36-crit-month': {
+      title: 'Median time to report, month by month',
+      purpose: 'Whether critical studies are reported faster over time.',
+      valueMeaning: 'For each month of the study dates: the median time to the first result and to the final report of the critical studies, and to the final report of every other study (dashed).',
+      interpretation: 'The red line should stay below the grey one. A month with few critical studies moves a lot.'
+    },
+    'r36-crit-breakdown': {
+      title: 'Critical studies per modality / patient type',
+      purpose: 'Where critical studies are reported fast or slow.',
+      valueMeaning: 'Critical = number of critical studies; first result and final report = their median times; others: final = the median time to the final report of every other study of the same modality or patient type.',
+      interpretation: 'Compare each row with its own "others" figure: a modality where critical studies are no faster than the rest has no fast lane for them.'
+    },
     'r36-reading-by-rad': {
       title: 'Reading TAT by approving radiologist',
       purpose: 'Each radiologist\'s own reading time, from their first open after the wet read to their approval.',

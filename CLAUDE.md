@@ -85,7 +85,13 @@ routes/
                                    SITE_PPS.ASSIGNED_TO (std_site_pps_ext.assigned_to, resource key as
                                    text, via std_worklist_exam_done's pps_key), counted per name; the
                                    columns named ASSIGNRAD* / ASSIGNED_RADIOLOGIST are empty or dead
-                                   (scripts/sql/assigned_radiologist_oracle.sql)
+                                   (scripts/sql/assigned_radiologist_oracle.sql).
+                                   Tab "Critical results" (2026-12-13, utils/critical_tat.py):
+                                   studies whose ORU affirms a finding ticked critical
+                                   (hl7_oru_analysis.is_critical) vs every other reported study,
+                                   from RIS exam done (else PACS arrival) to the first result
+                                   (prelim or final) and the final report, in the Time bands tab's
+                                   bands; per finding, month, modality, patient type
   report_38.py                  — Report 38, the ER dashboard (until 2026-11-14 the page /er,
                                    routes/er_dashboard.py; /er redirects): TAT, target compliance,
                                    unread ER studies; migration 0150

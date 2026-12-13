@@ -548,7 +548,7 @@ def get_reporting_cadence(form_data):
 # the first time it is opened (/report/36/part/<name>, the same filters in the address); each
 # part is cached five minutes on its own, and the two parts that share data (the reading TAT;
 # residents' and radiologists' TAT) share one cache entry each.
-PARTS = ('radiologists', 'residents', 'bands', 'compare', 'modality', 'workload', 'unread')
+PARTS = ('radiologists', 'residents', 'bands', 'compare', 'modality', 'workload', 'unread', 'critical')
 
 
 def _cached(key, form_data, compute):
@@ -606,6 +606,21 @@ def _bands(form_data):
     return _cached('bands', form_data, compute)
 
 
+def _critical(form_data):
+    """Critical results: the turnaround of studies whose report holds a finding ticked critical,
+    next to every other reported study (utils/critical_tat.build, 2026-12-13)."""
+    def compute():
+        from utils import critical_tat
+        params, clause, start, end = _sidebar_filters(form_data)
+        try:
+            return critical_tat.build(start, end, params, clause)
+        except Exception:
+            logger.exception("Failed to compute the critical results turnaround")
+            db.session.rollback()
+            return None
+    return _cached('critical', form_data, compute)
+
+
 def _gold(form_data):
     """Report 25's dataset without ER studies (cached under report 25 by get_gold_standard_data
     itself; the exclude_er key keeps it apart from Report 25's own, which keeps ER)."""
@@ -656,6 +671,8 @@ def part_context(name, form_data):
                 db.session.rollback()
                 return None
         return {'unread': _cached('unread', {}, unread)}
+    if name == 'critical':
+        return {'crit': _critical(form_data)}
     raise KeyError(name)
 
 

@@ -1,0 +1,124 @@
+{# Report 36, tab "Critical results" (loaded alone, 2026-12-13): how fast studies whose report holds
+   a finding ticked critical (ORU page, Manage Keywords) are reported, next to every other reported
+   study (utils/critical_tat.build). The left panel's dates and filters apply; ER is on Report 38. #}
+{% from '_report_36_macros.html' import info, hours %}
+{% set c = crit %}
+            <p class="section-desc">
+                Studies whose report holds a finding ticked <b>critical</b> on the ORU page (Manage Keywords),
+                and how long they took to be reported, next to every other reported study. The clock starts at
+                RIS exam done (else when the images reached PACS); the <b>first result</b> is the preliminary
+                report (wet read) or the final one, whichever came first. ER studies are on Report 38.
+                The findings are read from the report text by the NLP: no one checked them report by report.
+            </p>
+            {% if not c %}
+            <div class="glass-card text-center py-10 text-zinc-500">This tab could not be worked out; try again in a few minutes.</div>
+            {% elif not c.critical_labels %}
+            <div class="glass-card text-center py-10 text-zinc-500">
+                <i class="bi bi-exclamation-diamond text-3xl block opacity-40 mb-2"></i>
+                No finding is ticked critical. Tick the critical findings on the ORU page (Manage Keywords → Critical findings).
+            </div>
+            {% elif not c.reported %}
+            <div class="glass-card text-center py-10 text-zinc-500">
+                <i class="bi bi-clock-history text-3xl block opacity-40 mb-2"></i>
+                No study with a report read by the NLP in these dates and filters.
+            </div>
+            {% else %}
+            {% set cr, ot = c.overall.critical, c.overall.other %}
+            <div class="glass-card mb-8">
+                <div class="grid grid-cols-4 gap-3 mb-6">
+                    <div class="r36-kpi"><div class="v" style="color:#f87171">{{ '{:,}'.format(c.critical) }}</div>
+                        <div class="l">Critical studies, {{ '%.1f' | format(100.0 * c.critical / c.reported) }} % of {{ '{:,}'.format(c.reported) }} reported{{ info('r36-crit-count') }}</div></div>
+                    <div class="r36-kpi"><div class="v">{{ hours(cr.first.median) }}</div>
+                        <div class="l">First result, median · others {{ hours(ot.first.median) if ot else '–' }}{{ info('r36-crit-first') }}</div></div>
+                    <div class="r36-kpi"><div class="v">{{ hours(cr.final.median) }}</div>
+                        <div class="l">Final report, median · others {{ hours(ot.final.median) if ot else '–' }}{{ info('r36-crit-final') }}</div></div>
+                    <div class="r36-kpi"><div class="v">{% if c.first_within.pct is none %}–{% else %}{{ c.first_within.pct }} %{% endif %}</div>
+                        <div class="l">Critical, first result within {{ '%g' | format(c.first_within.limit) }} h{{ info('r36-crit-within') }}</div></div>
+                </div>
+
+                <div class="chart-card-header" style="padding:0 0 12px 0;">
+                    <span class="chart-card-title" style="color:#f87171;">Time to report, in the hospital's time bands{{ info('r36-crit-bands', 'this table') }}</span>
+                </div>
+                <table class="r36-tbl mb-8">
+                    {% for stage, title in [('first', 'First result'), ('final', 'Final report')] %}
+                    <thead><tr>
+                        <th>{{ title }}</th><th>Measured</th><th>Median</th><th>90th pct</th>
+                        {% for l in c.band_labels[stage] %}<th>{{ l }}</th>{% endfor %}
+                    </tr></thead>
+                    <tbody>
+                    {% for name, label in [('critical', 'Critical'), ('other', 'Other studies')] %}
+                    {% set g = c.overall[name] %}
+                    <tr>
+                        <td class="font-bold" {% if name == 'critical' %}style="color:#f87171"{% endif %}>{{ label }}</td>
+                        <td>{{ g[stage].n }}</td><td>{{ hours(g[stage].median) }}</td><td>{{ hours(g[stage].p90) }}</td>
+                        {% for b in g[stage ~ '_bands'] %}<td title="{{ b.n }} studies">{{ b.pct }} % <span class="text-zinc-600">({{ b.n }})</span></td>{% endfor %}
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                    {% endfor %}
+                </table>
+
+                <div class="chart-card-header" style="padding:0 0 12px 0;">
+                    <span class="chart-card-title" style="color:#f87171;">Per critical finding{{ info('r36-crit-labels', 'this table') }}</span>
+                </div>
+                <table class="r36-tbl">
+                    <thead><tr><th>Finding</th><th>Studies</th><th>First result, median</th><th>Final report, median</th><th>Final report, 90th pct</th></tr></thead>
+                    <tbody>
+                    {% for r in c.by_label %}
+                    <tr><td class="font-bold">{{ r.label }}</td><td>{{ r.n }}</td><td>{{ hours(r.first.median) }}</td>
+                        <td>{{ hours(r.final.median) }}</td><td>{{ hours(r.final.p90) }}</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                <p class="text-xs text-zinc-500 italic mt-3">A study with two critical findings counts under each.</p>
+            </div>
+
+            <div class="glass-card mb-8">
+                <div class="chart-card-header" style="padding:0 0 12px 0;">
+                    <span class="chart-card-title" style="color:#f87171;">Median time to report, month by month{{ info('r36-crit-month', 'this chart') }}</span>
+                </div>
+                <div id="chart-r36-crit-month" style="min-height:300px;"></div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-6 mb-8">
+                {% for rows, title in [(c.by_modality, 'Modality'), (c.by_class, 'Patient type')] %}
+                <div class="glass-card">
+                    <div class="chart-card-header" style="padding:0 0 12px 0;">
+                        <span class="chart-card-title" style="color:#f87171;">Per {{ title | lower }}{{ info('r36-crit-breakdown', 'this table') }}</span>
+                    </div>
+                    <table class="r36-tbl">
+                        <thead><tr><th>{{ title }}</th><th>Critical</th><th>First result</th><th>Final report</th><th>Others: final</th></tr></thead>
+                        <tbody>
+                        {% for r in rows %}
+                        <tr><td class="font-bold">{{ r.key }}</td><td>{{ r.critical.n }}</td>
+                            <td>{{ hours(r.critical.first.median) }}</td><td>{{ hours(r.critical.final.median) }}</td>
+                            <td class="text-zinc-500">{{ hours(r.other.final.median) }}</td></tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endfor %}
+            </div>
+            <script>
+            (function () {
+                const M = {{ c.by_month | tojson }};
+                const el = document.getElementById('chart-r36-crit-month');
+                if (!el || !window.echarts || !M.length) return;
+                const med = (g, stage) => g && g[stage] ? g[stage].median : null;
+                const chart = echarts.init(el, null, {renderer: 'canvas'});
+                chart.setOption({
+                    tooltip: {trigger: 'axis', valueFormatter: v => v == null ? '–' : v + ' h'},
+                    legend: {top: 0, textStyle: {color: '#94a3b8'}},
+                    grid: {left: 48, right: 16, top: 36, bottom: 40},
+                    xAxis: {type: 'category', data: M.map(r => r.month), axisLabel: {color: '#94a3b8'}},
+                    yAxis: {type: 'value', name: 'h', axisLabel: {color: '#94a3b8'}, splitLine: {lineStyle: {color: 'rgba(255,255,255,0.06)'}}},
+                    series: [
+                        {name: 'Critical: first result', type: 'line', connectNulls: true, itemStyle: {color: '#f87171'}, data: M.map(r => med(r.critical, 'first'))},
+                        {name: 'Critical: final report', type: 'line', connectNulls: true, itemStyle: {color: '#f59e0b'}, data: M.map(r => med(r.critical, 'final'))},
+                        {name: 'Others: final report', type: 'line', connectNulls: true, lineStyle: {type: 'dashed'}, itemStyle: {color: '#64748b'}, data: M.map(r => med(r.other, 'final'))},
+                    ],
+                });
+                if (typeof registerChart === 'function') registerChart('chart-r36-crit-month', chart);
+            })();
+            </script>
+            {% endif %}
