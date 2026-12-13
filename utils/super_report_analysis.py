@@ -139,6 +139,7 @@ SECTION_STYLE = {
     "Devices": ("bi-speedometer2", "#22d3ee"),
     "Orders": ("bi-clipboard2-pulse", "#fb923c"),
     "Critical results": ("bi-exclamation-octagon", "#f87171"),
+    "Critical results turnaround": ("bi-alarm", "#f87171"),
     "Scheduling": ("bi-calendar-check", "#38bdf8"),
     "Storage": ("bi-hdd-stack", "#2dd4bf"),
     "Patients": ("bi-people", "#f472b6"),
@@ -401,6 +402,41 @@ class _Analysis:
                          "Admin > CRN > Report lists them.")
         self.add("Critical results", bullets)
 
+    # ── critical results turnaround (Report 36's "Critical results" tab, 2026-12-13) ──
+    def critical_turnaround(self):
+        ct, pct_ = self.c("critical_tat", default={}) or {}, self.c("critical_tat", prev=True, default={}) or {}
+        if not ct.get("reported") or not ct.get("critical_labels"):
+            return
+
+        def med(c, group, stage):
+            return (((c.get("overall") or {}).get(group) or {}).get(stage) or {}).get("median")
+
+        def hours(v):
+            return dur(num(v) * 60) if num(v) else "—"
+
+        crit, pcrit = ct.get("critical"), pct_.get("critical")
+        share = num(crit) / num(ct["reported"]) * 100 if num(ct.get("reported")) else 0
+        bullets = [f"{with_change(crit, pcrit, noun='studies')} with a finding ticked critical, "
+                   f"{share:.1f} % of the {count(ct.get('reported'))} reported studies."]
+        cf, of, pcf = med(ct, "critical", "first"), med(ct, "other", "first"), med(pct_, "critical", "first")
+        if cf is not None:
+            bullets.append(f"First result: median {hours(cf)} for critical studies"
+                           + (f" ({hours(pcf)} before)" if pcf is not None else "")
+                           + (f", {hours(of)} for the others." if of is not None else "."))
+        cl, ol = med(ct, "critical", "final"), med(ct, "other", "final")
+        if cl is not None:
+            bullets.append(f"Final report: median {hours(cl)} for critical studies"
+                           + (f", {hours(ol)} for the others." if ol is not None else "."))
+        w = ct.get("first_within") or {}
+        if w.get("pct") is not None:
+            pw = (pct_.get("first_within") or {}).get("pct")
+            bullets.append(f"First result within {num(w.get('limit')):g} h for {pts(w.get('pct'), pw)} of critical studies.")
+        if (num(crit) or 0) >= 10 and cf is not None and of is not None and cf >= of:
+            self.act(2, f"Critical studies are not reported faster than the others (first result, median "
+                        f"{hours(cf)} against {hours(of)}).",
+                     "Report 36 → Critical results shows which findings wait.")
+        self.add("Critical results turnaround", bullets)
+
     # ── scheduling ──
     def scheduling(self):
         lt, plt = self.c("lead_time", default={}) or {}, self.c("lead_time", prev=True, default={}) or {}
@@ -512,6 +548,8 @@ class _Analysis:
             self.orders()
         if self.on("crn"):
             self.crn()
+        if self.on("critical_tat"):
+            self.critical_turnaround()
         if self.on("lead_time"):
             self.scheduling()
         if self.on("storage"):

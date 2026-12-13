@@ -38,8 +38,8 @@ WITH studies AS MATERIALIZED (
            """ + _MODALITY + """ AS modality, """ + _CLASS + """ AS patient_class,
            to_char(s.study_date, 'YYYY-MM') AS month,
            COALESCE(a.is_critical, FALSE) AS is_critical, a.affirmed_labels
-    FROM etl_didb_studies s
-    """ + _MAP_JOIN + """
+    FROM {source} s
+    {joins}
     JOIN hl7_oru_reports o ON o.accession_number = s.accession_number
     JOIN hl7_oru_analysis a ON a.report_id = o.id
     WHERE s.study_date BETWEEN :start AND :end
@@ -132,11 +132,13 @@ def _medians(rows, limit_h=None):
     return out
 
 
-def build(start, end, params=None, filters='', within_h=None):
+def build(start, end, params=None, filters='', within_h=None, source='etl_didb_studies', joins=None):
     """The figures for studies dated start..end. params / filters: the report's filters on aliases
     s and m (Report 36: its left panel, utils.report_filters.sidebar_filters; Report 38: the ER
     rule and its modality dropdown). within_h: the target the first result is measured against
-    (Report 38's reporting target); by default the first limit of the wet read bands."""
+    (Report 38's reporting target); by default the first limit of the wet read bands.
+    source / joins: where the studies are read and the joins giving m (and p) beside them; the
+    Super Report passes its period's studies, read once (routes/super_report._studies_once)."""
     limits = tat_bands.load_bands()
     critical_labels = [r[0] for r in db.session.execute(text(_CRITICAL_LABELS_SQL))]
     ticked = set(critical_labels)
@@ -147,7 +149,8 @@ def build(start, end, params=None, filters='', within_h=None):
 
     bind = {**(params or {}), 'start': start, 'end': end}
     rows = []
-    for r in db.session.execute(text(_SQL.format(filters=filters or '')), bind).mappings():
+    sql = _SQL.format(filters=filters or '', source=source, joins=_MAP_JOIN if joins is None else joins)
+    for r in db.session.execute(text(sql), bind).mappings():
         rows.append({'critical': bool(r['is_critical']),
                      'labels': [l for l in (r['affirmed_labels'] or []) if l in ticked],
                      'month': r['month'], 'modality': r['modality'], 'patient_class': r['patient_class'],
@@ -187,4 +190,17 @@ def build(start, end, params=None, filters='', within_h=None):
             sorted(set(crit_by) | set(other_by), key=lambda k: (-len(crit_by.get(k, [])), k))
         out[target] = [{'key': k, 'critical': _medians(crit_by.get(k, [])), 'other': _medians(other_by.get(k, []))}
                        for k in keys]
+    return out
+
+
+def summary(c, top=8):
+    """The headline of build()'s figures and its largest findings, for the Super Report's card,
+    analysis and email (the page compares two periods; the month and modality rows stay on
+    Report 36)."""
+    if not c:
+        return None
+    out = {k: c.get(k) for k in ('reported', 'critical', 'critical_labels', 'first_within', 'limits')}
+    out['overall'] = {name: {k: g.get(k) for k in ('n', 'first', 'final')}
+                      for name, g in (c.get('overall') or {}).items()}
+    out['by_label'] = (c.get('by_label') or [])[:top]
     return out

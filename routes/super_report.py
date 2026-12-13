@@ -1010,6 +1010,8 @@ _STUDY_COLS = (
     "rep_study_last_composed_ts", "rep_study_last_composed_by", "rep_final_timestamp",
     "rep_final_signed_by", "insert_time", "signing_physician_first_name",
     "signing_physician_last_name", "procedure_code",
+    # the critical results turnaround (utils/critical_tat.py)
+    "accession_number", "rep_prelim_timestamp", "patient_location",
 )
 _STUDIES_ONCE = "sr_studies"
 
@@ -1597,9 +1599,14 @@ def _collect_data(start, end, filters, rh_site_id=None, include_rollups=True, se
         .mappings()
         .fetchall()
     )
+    # last before the studies are dropped: a failure rolls back, which takes them with it
+    critical_tat = (
+        _get_critical_tat(start, end, src, mj, pj, where, params) if want("critical_tat") else None
+    )
     _studies_done()
 
     return {
+        "critical_tat": critical_tat,
         "kpis": dict(kpis),
         "orders": dict(orders),
         "storage": {**dict(storage), "by_modality": [dict(r) for r in storage_by_mod]},
@@ -1788,6 +1795,24 @@ def _get_resident_wetreads(where, params, mj, pj):
     out["residents"] = sorted(by_res.values(), key=lambda r: (-r["total"], r["name"]))
     out["total"] = sum(mods.values())
     return out
+
+
+def _get_critical_tat(start, end, src, mj, pj, where, params):
+    """Critical results turnaround (2026-12-13, operator: add it to the Super Report): Report 36's
+    "Critical results" tab on the page's studies and filters, ER included (the Super Report is
+    the whole department), read from the period's studies read once. Studies whose report holds
+    a finding ticked critical on the ORU page, next to every other reported study:
+    utils/critical_tat.summary. None when it cannot be worked out (the rest still answers)."""
+    from utils import critical_tat
+
+    try:
+        return critical_tat.summary(
+            critical_tat.build(start, end, params, f"AND {where}", source=src, joins=f"{mj} {pj}")
+        )
+    except Exception:
+        logger.exception("critical results turnaround not computed")
+        db.session.rollback()
+        return None
 
 
 def _get_crn_summary(start, end):

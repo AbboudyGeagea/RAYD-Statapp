@@ -24,6 +24,7 @@ BLOCKS = (
     ('orders', 'Orders and fulfilment', ()),
     ('tat', 'Turnaround time', ('tat',)),
     ('crn', 'Critical findings', ('crn',)),
+    ('critical_tat', 'Critical results turnaround', ('critical_tat',)),   # Report 36's tab, 2026-12-13
     ('utilization', 'Device utilization', ('utilization',)),
     ('lead_time', 'Patient schedule lead time', ('lead_time',)),
     ('demographics', 'Patient demographics', ()),

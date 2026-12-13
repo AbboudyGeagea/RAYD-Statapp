@@ -66,7 +66,11 @@ routes/
                                    (2026-11-21): Report 40's build() (utils/schedule_lead_time.py)
                                    on the page's period, the comparison's headline beside it, a
                                    narrative section; only the Modality filter applies (the others
-                                   are PACS study filters); links to Report 40 when it may be opened
+                                   are PACS study filters); links to Report 40 when it may be opened.
+                                   Block critical_tat (2026-12-13): Report 36's "Critical results"
+                                   (utils/critical_tat.build + summary) on the studies read once,
+                                   page filters, ER included; card, analysis section + action,
+                                   email figures + sheet
   report_25.py                  — shift & device utilization (its four turnaround copies went to
                                    Report 36 on 2026-11-23, item 14c: a note links there)
   report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator

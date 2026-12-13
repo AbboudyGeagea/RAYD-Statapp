@@ -166,3 +166,30 @@ def test_crn_with_notifications_on_flags_what_is_late():
 def test_missing_sections_never_break_it():
     assert analyse({}, {}, {}, None) == [] or isinstance(analyse({}, {}, {}, None), list)
     analyse({"kpis": {"total_studies": 5}}, {}, {}, None)
+
+
+def _critical(n, first, other_first, final=5.0, other_final=20.0, within=60.0):
+    return {"reported": 400, "critical": n, "critical_labels": ["Pneumothorax"],
+            "first_within": {"limit": 3, "n": 0, "pct": within},
+            "overall": {"critical": {"n": n, "first": {"median": first}, "final": {"median": final}},
+                        "other": {"n": 400 - n, "first": {"median": other_first}, "final": {"median": other_final}}}}
+
+
+def test_the_critical_results_turnaround_and_its_action():
+    """2026-12-13: Report 36's "Critical results" tab in the analysis; an action when critical
+    studies are not reported faster than the others."""
+    cur, prev = deepcopy(CUR), deepcopy(PREV)
+    cur["critical_tat"], prev["critical_tat"] = _critical(40, 2.0, 6.0), _critical(30, 3.0, 6.0, within=50.0)
+    out = {s["title"]: s["bullets"] for s in analyse(cur, prev, blocks=["critical_tat"])}
+    b = out["Critical results turnaround"]
+    assert b[0] == "40 studies (+10, +33 %) with a finding ticked critical, 10.0 % of the 400 reported studies."
+    assert b[1] == "First result: median 2.0 h for critical studies (3.0 h before), 6.0 h for the others."
+    assert b[3] == "First result within 3 h for 60 % (50 % before) of critical studies."
+    assert "To act on this week" not in out                              # faster than the others
+
+    cur["critical_tat"] = _critical(40, 7.0, 6.0)
+    acts = {s["title"]: s["bullets"] for s in analyse(cur, prev, blocks=["critical_tat"])}["To act on this week"]
+    assert any(a.startswith("Critical studies are not reported faster than the others") for a in acts)
+
+    cur["critical_tat"] = dict(_critical(40, 2.0, 6.0), critical_labels=[])   # nothing ticked: nothing said
+    assert "Critical results turnaround" not in {s["title"] for s in analyse(cur, prev, blocks=["critical_tat"])}

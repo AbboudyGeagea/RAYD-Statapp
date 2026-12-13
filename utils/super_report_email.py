@@ -116,6 +116,13 @@ def key_figures(data):
     if 'crn' in data['blocks'] and 'critical_count' in (c.get('crn') or {}):
         rows.append(('Flagged critical', count(c['crn']['critical_count']), count((p.get('crn') or {}).get('critical_count')),
                      change(c['crn']['critical_count'], (p.get('crn') or {}).get('critical_count'))))
+    ct, pct_ = c.get('critical_tat') or {}, p.get('critical_tat') or {}
+    if 'critical_tat' in data['blocks'] and ct.get('reported'):
+        first = lambda x: ((((x.get('overall') or {}).get('critical') or {}).get('first') or {}).get('median'))
+        hours = lambda v: dur(num(v) * 60) if num(v) else '—'
+        rows += [('Critical studies', count(ct.get('critical')), count(pct_.get('critical')),
+                  change(ct.get('critical'), pct_.get('critical'))),
+                 ('Critical, first result median', hours(first(ct)), hours(first(pct_)), '')]
     return rows
 
 
@@ -257,6 +264,12 @@ def workbook(data):
         sheet('Lead time by modality', ['Modality', 'Appointments', 'Median days', 'Same day %', 'Cancelled %', 'After the exam'],
               [(r.get('value'), r.get('exams'), r.get('median_days'), r.get('same_day_pct'), r.get('cancelled_pct'), r.get('after'))
                for r in c['lead_time']['by_modality']])
+    if 'critical_tat' in blocks and (c.get('critical_tat') or {}).get('by_label'):
+        med = lambda r, stage: (r.get(stage) or {}).get('median')
+        sheet('Critical results', ['Critical finding', 'Studies', 'First result, median (h)',
+                                   'Final report, median (h)', 'Final report, 90th pct (h)'],
+              [(r['label'], r['n'], med(r, 'first'), med(r, 'final'), (r.get('final') or {}).get('p90'))
+               for r in c['critical_tat']['by_label']])
     if 'storage' in blocks:
         sheet('Storage', ['Modality', 'GB now', 'GB before'],
               _pairs((c.get('storage') or {}).get('by_modality'), (p.get('storage') or {}).get('by_modality'), 'modality', 'gb'))

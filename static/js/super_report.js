@@ -418,6 +418,53 @@ function render(d) {
     srWetReads(cur.resident_wetreads || {});
     // Patient schedule lead time (Report 40's figures)
     srLeadTime(cur.lead_time, prev.lead_time, d);
+    // Critical results turnaround (Report 36's "Critical results" tab)
+    srCriticalTat(cur.critical_tat, prev.critical_tat);
+}
+
+// ── Critical results turnaround (utils/critical_tat.summary, 2026-12-13) ──────────
+// Times in hours; a time is shown with the previous period's beside it, not as a % badge
+// (the badges colour a rise green, which for a turnaround is the wrong way round).
+function srCriticalTat(c, pc) {
+    const el = document.getElementById('super-critical-tat');
+    if (!el) return;
+    const h = v => (v === null || v === undefined) ? '—' : fmtD(v) + ' h';
+    const before = (v, p) => p === null || p === undefined ? h(v)
+        : `${h(v)} <span class="text-slate-500" style="font-size:10px">(${h(p)} before)</span>`;
+    const med = (g, stage) => g && g[stage] ? g[stage].median : null;
+    if (!c) { el.innerHTML = '<p class="text-slate-600 text-xs">Could not be worked out for this period.</p>'; return; }
+    if (!(c.critical_labels || []).length) {
+        el.innerHTML = '<p class="text-slate-600 text-xs">No finding is ticked critical: tick them on the ORU page (Manage Keywords → Critical findings).</p>';
+        return;
+    }
+    if (!c.reported) { el.innerHTML = '<p class="text-slate-600 text-xs">No study with a report read by the NLP in this period.</p>'; return; }
+    const o = c.overall || {}, po = (pc && pc.overall) || {};
+    const cr = o.critical || {}, ot = o.other || {}, pcr = po.critical, pot = po.other;
+    const w = c.first_within || {}, pw = pc && pc.first_within;
+    const share = c.reported ? fmtD(100 * c.critical / c.reported) + '%' : '—';
+    const left =
+        row('Critical studies', fmt(c.critical), pc ? pct(c.critical, pc.critical) : null) +
+        row('Share of reported studies', `${share} of ${fmt(c.reported)}`, null) +
+        row('First result, median', before(med(cr, 'first'), pcr ? med(pcr, 'first') : null), null) +
+        row('· other studies', before(med(ot, 'first'), pot ? med(pot, 'first') : null), null) +
+        row('Final report, median', before(med(cr, 'final'), pcr ? med(pcr, 'final') : null), null) +
+        row('· other studies', before(med(ot, 'final'), pot ? med(pot, 'final') : null), null) +
+        rowWarn(`First result within ${w.limit ?? '—'} h`,
+                (w.pct === null || w.pct === undefined ? '—' : fmtD(w.pct) + '%') +
+                (pw && pw.pct !== null && pw.pct !== undefined ? ` <span class="text-slate-500" style="font-size:10px">(${fmtD(pw.pct)}% before)</span>` : ''),
+                w.pct !== null && w.pct !== undefined && w.pct < 75);
+    const rows = (c.by_label || []).map(r =>
+        `<tr><td class="py-1 pr-3 font-bold">${escHtml(r.label)}</td><td class="py-1 pr-3 text-right">${fmt(r.n)}</td>
+             <td class="py-1 pr-3 text-right">${h(med(r, 'first'))}</td><td class="py-1 text-right">${h(med(r, 'final'))}</td></tr>`).join('');
+    const right = rows
+        ? `<table class="w-full text-xs"><thead><tr class="text-[9px] text-slate-500 uppercase tracking-widest">
+               <th class="text-left pb-1">Critical finding</th><th class="text-right pb-1">Studies</th>
+               <th class="text-right pb-1">First result</th><th class="text-right pb-1">Final report</th></tr></thead>
+           <tbody>${rows}</tbody></table>`
+        : '<p class="text-slate-600 text-xs">No critical study in this period.</p>';
+    el.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-6"><div>${left}</div><div>${right}</div></div>
+        <p class="text-[9px] text-slate-600 mt-3">From RIS exam done (else PACS arrival). Critical = a finding ticked critical on the ORU page,
+        read from the report text by the NLP (not checked by a person). ER included. Details: Report 36 → Critical results, Report 38 for the ER.</p>`;
 }
 
 // ── Patient schedule lead time (Report 40's definitions) ──────────

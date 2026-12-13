@@ -1004,6 +1004,12 @@ const ChartExplanations = {
       valueMeaning: 'Report time = last composed, else PACS final. Reported = studies with a report time. ER and non-ER are split by the patient class codes in the setting pc_emergency, not by the ER location Report 25 uses, so the two can differ. Slowest modalities = the 5 with the highest median.',
       interpretation: 'The median is the middle study, so a few very late reports do not move it. If ER median shows —, no study in the period carries one of the ER class codes.'
     },
+    'sr-critical-tat': {
+      title: 'Critical Results Turnaround',
+      purpose: 'How fast studies whose report holds a critical finding were reported, next to every other reported study and to the comparison period.',
+      valueMeaning: 'Studies of this page\'s period and filters, ER included, with a report the NLP has read. Critical = the report affirms a finding ticked critical on the ORU page (Manage Keywords → Critical findings). Times run from RIS exam done (else from when the images reached PACS) to the first result (the preliminary report or the final one, whichever came first) and to the final report; medians in hours, the comparison period\'s in brackets. "Within" = the share of critical studies whose first result came within the first wet read band of Report 36\'s "Time bands" tab. The table: the critical findings with the most studies.',
+      interpretation: 'Critical studies should be reported faster than the others. The figures follow the ticks: while every finding is ticked, "critical" means any finding. The findings are read by the NLP and not checked by a person. Report 36 → Critical results has the month, modality and patient type detail; Report 38 the ER.'
+    },
     'sr-crn': {
       title: 'Critical Findings (CRN)',
       purpose: 'Critical results found in the period and the critical result notifications sent for them.',

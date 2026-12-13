@@ -404,3 +404,56 @@ def test_a_layout_is_saved_for_me_and_for_everyone_by_the_settings_capability(cl
         with app.app_context():
             with db.engine.begin() as c:
                 c.execute(text("DELETE FROM super_report_layouts"))
+
+
+# ── critical results turnaround (Report 36's tab, 2026-12-13) ────────────────
+
+def critical_study(day, labels, critical, final_h, location='ICU'):
+    """A study at 08:00 whose report, composed final_h later, the NLP analysed."""
+    uid = next(_uid)
+    arrived = datetime.combine(day, datetime.min.time()) + timedelta(hours=8)
+    sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, accession_number, storing_ae, study_date,
+                                         study_modality, patient_class, patient_location, insert_time,
+                                         rep_study_last_composed_ts, study_has_report)
+           VALUES (:u, :u, :a, 'CTX1', :d, 'CT', 'I', :l, :t, :c, TRUE)""",
+        u=uid, a=f'SRC{uid}', d=day, l=location, t=arrived, c=arrived + timedelta(hours=final_h))
+    sql("INSERT INTO hl7_oru_reports (id, accession_number, report_text) VALUES (:u, :a, 'x')", u=uid, a=f'SRC{uid}')
+    sql("""INSERT INTO hl7_oru_analysis (report_id, affirmed_labels, is_critical, nlp_version)
+           VALUES (:u, :l, :c, 'medspacy-v6')""", u=uid, l=labels, c=critical)
+
+
+def test_the_critical_results_turnaround_for_both_periods(client, app):
+    """Report 36's "Critical results" tab on the page's studies, ER included (the Super Report is
+    the whole department), both periods, read from the studies read once; the analysis and the
+    email's figures follow; a hidden block is not computed."""
+    from routes.super_report import _collect_data
+    from utils import super_report_email
+    with app.app_context():
+        device('CTX1', 'CT', 'RH')
+        critical_study(D1, ['Pneumothorax'], True, 1)
+        critical_study(D1, ['Pneumothorax', 'Fracture'], True, 3)
+        critical_study(D1, ['Pneumothorax'], True, 0.5, location='ER')
+        critical_study(D1, [], False, 5)
+        critical_study(D1 - timedelta(days=7), ['Pneumothorax'], True, 4)        # the comparison week
+        with Statements() as s:
+            data = _collect_data(D1.isoformat(), D1.isoformat(), {}, site_id('RH'), sections={'critical_tat'})
+        assert sum('etl_didb_studies s ' in q for q in s.seen) == 1               # the studies read once
+        assert data['critical_tat']['critical'] == 3
+        assert _collect_data(D1.isoformat(), D1.isoformat(), {}, site_id('RH'), sections={'tat'})['critical_tat'] is None
+
+    q = '/viewer/super-report?start=2026-10-05&end=2026-10-11&cmp_start=2026-09-28&cmp_end=2026-10-04&blocks=critical_tat'
+    r = client.get(q, headers=ADMIN).get_json()
+    c, pc = r['current']['critical_tat'], r['previous']['critical_tat']
+    assert (c['reported'], c['critical'], pc['critical']) == (4, 3, 1)
+    assert c['overall']['critical']['first']['median'] == 1.0                 # 0.5, 1 and 3 h
+    assert c['overall']['other']['final']['median'] == 5.0
+    assert [(x['label'], x['n']) for x in c['by_label']] == [('Pneumothorax', 3), ('Fracture', 1)]
+    section = next(s for s in r['narrative'] if s['title'] == 'Critical results turnaround')['bullets']
+    assert section[0].startswith('3 studies (+2) with a finding ticked critical'), section
+    figures = super_report_email.key_figures({'cur': r['current'], 'prev': r['previous'], 'blocks': ['critical_tat']})
+    assert ('Critical studies', '3', '1', '+2') in figures
+    assert ('Critical, first result median', '60 min', '4.0 h', '') in figures
+
+    page = client.get('/viewer/super-report-page', headers=ADMIN).get_data(as_text=True)
+    assert 'data-block="critical_tat"' in page and 'data-explain="sr-critical-tat"' in page
+    assert 'srCriticalTat(cur.critical_tat, prev.critical_tat)' in _page_js()
