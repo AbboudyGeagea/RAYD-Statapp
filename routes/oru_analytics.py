@@ -1289,6 +1289,59 @@ def keyword_suggestions():
     return jsonify({'suggestions': suggestions})
 
 
+# ── Check the findings: a radiologist's sample check of the NLP (migration 0193) ──
+# Whoever may open this page may read its reports, and so may check them (utils/oru_checks.py).
+
+def _may_check():
+    from db import user_has_page
+    if not user_has_page(current_user, 'oru'):
+        abort(403)
+
+
+@oru_bp.route('/checks')
+@login_required
+def label_checks():
+    from utils import oru_checks
+    _may_check()
+    return jsonify(oru_checks.summary(_get_critical_labels()))
+
+
+@oru_bp.route('/checks/next')
+@login_required
+def label_check_next():
+    from utils import oru_checks
+    _may_check()
+    label = (request.args.get('label') or '').strip()
+    if not label:
+        return jsonify({'error': 'label is required'}), 400
+    skip = [s for s in (request.args.get('skip') or '').split(',') if s.strip().isdigit()][:200]
+    return jsonify({'report': oru_checks.next_report(label, skip)})
+
+
+@oru_bp.route('/checks', methods=['POST'])
+@login_required
+def label_check_record():
+    from utils import oru_checks
+    _may_check()
+    data = request.get_json(silent=True) or {}
+    label = (data.get('label') or '').strip()
+    try:
+        report_id = int(data.get('report_id'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'report_id is required'}), 400
+    if not label:
+        return jsonify({'error': 'label is required'}), 400
+    try:
+        oru_checks.record(report_id, label, data.get('verdict'), data.get('reason') or None, current_user.id)
+    except oru_checks.CheckError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 400
+    except LookupError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 404
+    return jsonify({'ok': True})
+
+
 # ── Diagnosis vocabulary management (admin) ─────────────────────────────────────
 # phrase -> canonical label mapping used by the word cloud / critical findings
 # log, DB-configurable since migration 0103 instead of a hardcoded constant.

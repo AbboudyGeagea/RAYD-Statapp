@@ -154,7 +154,12 @@ routes/
                                    = a vocabulary label ticked critical (oru_diagnosis_vocabulary.
                                    is_critical, migration 0191, Manage Keywords; a label is critical
                                    when all its phrases are ticked), or an admin's oru_crit: word;
-                                   the built-in CRITICAL words no longer list a report
+                                   the built-in CRITICAL words no longer list a report.
+                                   "Check the Findings" card (2026-12-13, migration 0193,
+                                   utils/oru_checks.py, static/js/oru_checks.js): a radiologist
+                                   marks random labelled reports right / wrong (why) / not sure
+                                   per finding, 50 each; NLP right = right / (right + wrong), its
+                                   precision only. oru_label_checks follows its report (site route)
   viewer_controller.py          — daily briefing, home dashboard
   mapping_controller.py         — AE/modality/procedure mapping config (lazy-loaded tabs)
   hl7_orders_route.py           — HL7 order analytics

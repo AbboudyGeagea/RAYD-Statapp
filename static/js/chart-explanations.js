@@ -1171,6 +1171,12 @@ const ChartExplanations = {
       valueMeaning: 'A report is listed when the language rules find an affirmed critical diagnosis, or, failing that, a critical keyword from the dictionary that is not negated. Modality comes from the report, else its PACS study; a modality guessed from the procedure name is marked as inferred.',
       interpretation: 'This is a screening list for review, not the CRN notification record; CRN has its own log under Administration.'
     },
+    'oru-checks': {
+      title: 'Check the Findings',
+      purpose: 'Whether the findings the NLP reads from the report text are right, checked by a radiologist on a random sample of reports.',
+      valueMeaning: 'Reports: the reports the NLP labelled with the finding. Checked: the verdicts given, against the 50 that measure it to about ±14 points. NLP right: right / (right + wrong); "not sure" is left out. Grey until 20 right-or-wrong checks. Why wrong: the reasons given (the report says it is absent, an old or treated finding, the words mean something else). A second check of the same report replaces the first.',
+      interpretation: 'Under about 90 %, the finding\'s counts on this page, in Report 36 and in the Super Report hold wrong reports: the reasons say what to fix in the vocabulary. This measures only the reports the NLP labelled, not those it missed. A check changes nothing in a report or in what the NLP found.'
+    },
     'oru-nlp-class': {
       title: 'NLP Classification',
       purpose: 'Reports classified by RAYD’s secondary text model as normal, borderline or critical.',

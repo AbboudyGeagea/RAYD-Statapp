@@ -182,6 +182,9 @@ TABLES = (
           skip=('id',), parent_col='source_id'),
     Table('hl7_oru_rule_cache', ('report_id',), _ORU_CHILD.format(col='report_id'), 'cascade',
           parent_col='report_id'),
+    # a radiologist's check of a report's finding (migration 0193)
+    Table('oru_label_checks', ('report_id', 'label'), _ORU_CHILD.format(col='report_id'), 'cascade',
+          skip=('id',), parent_col='report_id'),
     # the HIS's orders: SJH's go to SJH's database (the listener routes new ones once moved)
     Table('hl7_orders', ('message_id',), "t.id IN (SELECT id FROM _r_his)", skip=('id',)),
 )

@@ -545,6 +545,30 @@
           </div>
         </div>
 
+        <!-- ══ Check the findings: a radiologist's sample check of the NLP (migration 0193, static/js/oru_checks.js) ══ -->
+        <div class="card" id="checks-card" style="margin-top:20px;scroll-margin-top:110px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div class="section-label" style="margin-bottom:0;">
+              <i class="bi bi-clipboard2-check-fill" style="color:var(--success);" aria-hidden="true"></i>Check the Findings
+              <span style="font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0;">(is the NLP right?)</span><i class="bi bi-info-circle chart-info-icon" data-explain="oru-checks" role="button" tabindex="0" aria-label="About this table" title="About this table"></i>
+            </div>
+            <button id="checks-toggle" onclick="orcToggle()" class="export-btn" type="button" aria-expanded="false" aria-controls="checks-body">
+              <i class="bi bi-chevron-down" aria-hidden="true"></i> Open
+            </button>
+          </div>
+          <div id="checks-body" style="display:none;margin-top:14px;">
+            <p style="font-size:11px;color:var(--muted);margin:0 0 12px;line-height:1.5;">
+              Every finding on this page, in Report 36 and in the Super Report is read from the report text by the NLP, and no person has checked it.
+              Pick a finding, read the reports shown one at a time, and say whether each report does say it. About 50 reports per finding are enough;
+              start with the critical ones. Nothing here changes a report or what the NLP found.
+            </p>
+            <div id="checks-review" style="display:none;background:var(--well);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:16px;"></div>
+            <div id="checks-summary" style="overflow-x:auto;max-height:460px;overflow-y:auto;">
+              <div class="empty-state">Loading…</div>
+            </div>
+          </div>
+        </div>
+
         <!-- ══ NLP Results (collapsible, shown after processing) ═══════ -->
         <div id="nlp-section" style="display:none;margin-top:20px;">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
@@ -1759,5 +1783,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+<script src="{{ url_for('static', filename='js/oru_checks.js') }}" defer></script>
 </body>
 </html>

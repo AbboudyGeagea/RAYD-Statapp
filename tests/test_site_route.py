@@ -18,7 +18,7 @@ T = datetime(2026, 10, 5, 9, 0)
 RH, SJH = 1, 2
 
 # every table the job writes, children first, cleaned in both databases around each test
-DATA = ('hl7_oru_rule_cache', 'hl7_oru_analysis', 'ai_nlp_cache', 'crn_events', 'crn_recipients',
+DATA = ('oru_label_checks', 'hl7_oru_rule_cache', 'hl7_oru_analysis', 'ai_nlp_cache', 'crn_events', 'crn_recipients',
         'crn_notifications', 'hl7_oru_reports', 'std_site_pps_ext', 'std_pps_person_reference', 'std_pps',
         'std_patient_ids', 'std_patients_ris', 'std_visits', 'std_reports', 'worklist_status_history',
         'std_worklist_scheduled', 'std_worklist_arrivals', 'std_worklist_exam_done', 'std_worklist_cancellations',
@@ -173,13 +173,18 @@ def test_oru_children_find_their_report_by_accession(dbs):
     main, sjh = dbs
     two_hospitals(main)
     run(sjh, "INSERT INTO hl7_oru_reports (accession_number, report_text) VALUES ('X1', 'own row')")  # ids differ
+    run(main, """INSERT INTO oru_label_checks (report_id, label, verdict, checked_by)        -- migration 0193
+                 SELECT id, 'Fracture', CASE accession_number WHEN 'A201' THEN 'wrong' ELSE 'right' END, 7
+                 FROM hl7_oru_reports WHERE accession_number IN ('A101', 'A201')""")
 
     move(main, sjh)
 
     sjh_id = rows(sjh, "SELECT id FROM hl7_oru_reports WHERE accession_number = 'A201'")[0][0]
     assert rows(sjh, "SELECT report_id, is_critical FROM hl7_oru_analysis") == [(sjh_id, True)]
     assert rows(sjh, "SELECT source_id FROM ai_nlp_cache") == [(sjh_id,)]
+    assert rows(sjh, "SELECT report_id, label, verdict, checked_by FROM oru_label_checks") == [(sjh_id, 'Fracture', 'wrong', 7)]
     assert rows(main, "SELECT COUNT(*) FROM hl7_oru_analysis") == [(1,)]       # A101's stays
+    assert rows(main, "SELECT verdict FROM oru_label_checks") == [('right',)]
 
 
 def test_patients_and_visits_stay_on_rh_while_rh_still_uses_them(dbs):
