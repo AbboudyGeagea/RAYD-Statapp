@@ -147,6 +147,7 @@ LEFT JOIN LATERAL (
     SELECT t.user_name, t.date_created
     FROM etl_sticky_notes t
     WHERE t.study_db_uid = c.study_db_uid
+      AND COALESCE(t.attributes, '113000') = '113000'   -- sticky notes only, not critical messages (0195)
       AND t.delete_indication = 'N'
       AND t.data_len > 1
     ORDER BY t.date_created

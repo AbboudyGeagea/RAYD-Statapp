@@ -21,7 +21,10 @@
         tbody tr { border-top:1px solid #28332e; }
         .tab { padding:0.5rem 1rem; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.1em; color:#64748b; border-bottom:2px solid transparent; }
         .tab.active { color:#fff; border-color:var(--accent); }
-        .yes { color:#34d399; font-weight:800; } .no { color:#f87171; font-weight:800; }
+        .yes { color:#34d399; font-weight:800; } .no { color:#f87171; font-weight:800; } .grey { color:#94a3b8; font-weight:800; }
+        .tab-xl { background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.4rem 0.9rem; border-radius:0.75rem; font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:0.06em; white-space:nowrap; }
+        .tab-xl:hover { color:#e2e8f0; border-color:#60a5fa; }
+        body.light .tab-xl { background:#fff; border-color:#e2e8f0; color:#475569; }
         .xl-btn { width:100%; margin-top:0.5rem; background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.6rem 0; border-radius:0.9rem; font-weight:900; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; }
         .xl-btn:hover { color:#e2e8f0; border-color:#60a5fa; }
         body.light { background:#f0f4f8; color:#1a202c; }
@@ -40,22 +43,17 @@
 
 {% macro num(v, suffix='') %}{% if v is none %}–{% else %}{{ v }}{{ suffix }}{% endif %}{% endmacro %}
 {% macro dmy(s) %}{{ s[8:10] }}/{{ s[5:7] }}/{{ s[:4] }}{% endmacro %}
+{% macro state(kind, value) %}{% if kind == 'within' and value %} class="{{ 'yes' if value == 'YES' else ('no' if value == 'NO' else 'grey') }}"{% endif %}{% endmacro %}
+{% macro xl_button(key, label) %}<button type="button" class="tab-xl" onclick="rfpExport('{{ url_for('report_41.export_xlsx', category=key) }}')"><i class="bi bi-download" aria-hidden="true"></i> Download Excel: {{ label }}</button>{% endmacro %}
 
-{% set since_go_live %}{% if go_live %}
-<div>
-    <button type="button" class="xl-btn" style="margin-top:0" onclick="r41SinceGoLive('{{ go_live.isoformat() }}', '{{ today }}')"
-            title="Every exam from go-live to today: a large query, the page takes longer">
-        <i class="bi bi-clock-history" aria-hidden="true"></i> Since go-live ({{ go_live.strftime('%d/%m/%Y') }})
-    </button>
-</div>{% endif %}{% endset %}
 
 <div class="flex flex-1 overflow-hidden">
-    {% call filter_panel(start, end, filters, after_dates=since_go_live) %}
+    {% call filter_panel(start, end, filters) %}
     <div class="rfp-block" aria-label="Excel downloads">
-        <span class="rfp-label">Excel, one file per patient type</span>
+        <span class="rfp-label">Excel, one file per tab</span>
         {% for key, label in categories %}
         <button type="button" class="xl-btn" onclick="rfpExport('{{ url_for('report_41.export_xlsx', category=key) }}')">
-            <i class="bi bi-download" aria-hidden="true"></i> {{ label }} patients
+            <i class="bi bi-download" aria-hidden="true"></i> {{ label }}{% if key != 'critical' %} patients{% endif %}
         </button>
         {% endfor %}
     </div>
@@ -64,11 +62,11 @@
     <main class="flex-1 overflow-y-auto bg-[#181f1c] p-8">
         <div class="mb-6">
             <h1 class="text-2xl font-black text-white tracking-tight">Report turnaround by patient type</h1>
-            <p class="text-slate-400 text-sm">Each {{ site }} exam from exam done to the approved report, for Urgent, IN and OUT patients, exams dated {{ dmy(start) }} to {{ dmy(end) }}, against the hospital's limits.</p>
+            <p class="text-slate-400 text-sm">Each {{ site }} exam from exam done to the approved report, for Urgent, IN and OUT patients, exams dated {{ dmy(start) }} to {{ dmy(end) }}, against the hospital's limits; and the critical results of the period.</p>
         </div>
 
         {% if not run_report %}
-        <div class="card p-6 text-sm text-slate-400">Choose the dates on the left and press <strong class="text-white">Generate</strong>. Each patient type has its own Excel download under the button.</div>
+        <div class="card p-6 text-sm text-slate-400">Choose the dates on the left and press <strong class="text-white">Generate</strong>. Each tab (Urgent, IN, OUT, Critical results) has its own Excel download under the button.</div>
         {% elif failed or summary is none %}
         <div class="card p-6 text-sm text-slate-400">The report could not be loaded.</div>
         {% else %}
@@ -78,12 +76,16 @@
             <button type="button" class="tab{% if loop.first %} active{% endif %}" role="tab" data-tab="{{ c.key }}"
                     onclick="r41Tab('{{ c.key }}')">{{ c.label }} <span class="text-slate-500">({{ '{:,}'.format(c.exams) }})</span></button>
             {% endfor %}
+            {% set cr = summary.critical %}
+            <button type="button" class="tab" role="tab" data-tab="{{ cr.key }}"
+                    onclick="r41Tab('{{ cr.key }}')">{{ cr.label }} <span class="text-slate-500">({{ '{:,}'.format(cr.exams) }})</span></button>
         </div>
 
         {% for c in summary.categories %}
         <section id="r41-{{ c.key }}" class="r41-pane{% if not loop.first %} hidden{% endif %}" aria-label="{{ c.label }} patients">
-            <div class="card p-4 mb-6 text-xs text-slate-400 leading-relaxed">
+            <div class="card p-4 mb-6 text-xs text-slate-400 leading-relaxed flex items-start justify-between gap-4">
                 <p><i class="bi bi-info-circle mr-1" style="color:var(--accent);"></i><strong class="text-white">{{ c.label }} patients.</strong> {{ open_note }}{% if c.open_unknown %} {{ '{:,}'.format(c.open_unknown) }} of these exams are before it: they are not counted as measured for the measures that start or end at first open.{% endif %}</p>
+                {{ xl_button(c.key, c.label + ' patients') }}
             </div>
             <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                 <div class="kpi-card"><p class="kpi-label">{{ c.label }} exams</p><p class="kpi-value">{{ '{:,}'.format(c.exams) }}</p><p class="kpi-sub">in the period</p></div>
@@ -130,7 +132,7 @@
                     <thead><tr>{% for header, field, kind in c.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
                     <tbody>
                     {% for row in shown[c.key] %}
-                    <tr>{% for value in row %}{% set field = c.columns[loop.index0][1] %}<td{% if field.endswith('_within') and value %} class="{{ 'yes' if value == 'YES' else 'no' }}"{% endif %}>{{ value }}</td>{% endfor %}</tr>
+                    <tr>{% for value in row %}<td{{ state(c.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
                     {% endfor %}
                     </tbody>
                 </table>
@@ -141,6 +143,57 @@
             </div>
         </section>
         {% endfor %}
+
+        <section id="r41-{{ cr.key }}" class="r41-pane hidden" aria-label="Critical results">
+            <div class="card p-4 mb-6 text-xs text-slate-400 leading-relaxed flex items-start justify-between gap-4">
+                <p><i class="bi bi-info-circle mr-1" style="color:var(--accent);"></i><strong class="text-white">Critical results.</strong> Studies with a critical note created in the period (a note whose text holds CRITICAL and FOUND or REPORTED), or with the PACS critical flag and dated in the period, any patient type. The clock starts at the resident's first open, else the first open by anyone; within {{ cr.window }} min = the first critical note within {{ cr.window }} minutes of it. {{ critical_note }}{% if cr.open_unknown %} {{ '{:,}'.format(cr.open_unknown) }} of these exams are before it.{% endif %}</p>
+                {{ xl_button(cr.key, cr.label) }}
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+                <div class="kpi-card"><p class="kpi-label">Exams</p><p class="kpi-value">{{ '{:,}'.format(cr.exams) }}</p><p class="kpi-sub">{{ '{:,}'.format(cr.noted) }} with a critical note · {{ '{:,}'.format(cr.flagged) }} flagged</p></div>
+                <div class="kpi-card"><p class="kpi-label">Measured</p><p class="kpi-value">{{ '{:,}'.format(cr.measured) }}</p><p class="kpi-sub">a note and an open before it</p></div>
+                <div class="kpi-card"><p class="kpi-label">Within {{ cr.window }} min</p><p class="kpi-value">{{ num(cr.within_pct, '%') }}</p><p class="kpi-sub">{{ '{:,}'.format(cr.within) }} of {{ '{:,}'.format(cr.measured) }} measured</p></div>
+                <div class="kpi-card"><p class="kpi-label">Median to first note</p><p class="kpi-value">{{ num(cr.median, ' min') }}</p><p class="kpi-sub">from the clock start</p></div>
+                <div class="kpi-card"><p class="kpi-label">Not measured</p><p class="kpi-value">{{ '{:,}'.format(cr.no_open + cr.no_note) }}</p><p class="kpi-sub">{{ cr.no_open }} NO OPEN · {{ cr.no_note }} NO NOTE</p></div>
+            </div>
+
+            {% if cr.months %}
+            <div class="card p-5 mb-6 overflow-x-auto">
+                <p class="section-title">Per month</p>
+                <table class="w-full">
+                    <thead><tr><th>Month</th><th>Exams</th><th>Flagged</th><th>With a note</th><th>Measured</th><th>Within {{ cr.window }} min</th><th>Median to first note</th><th>NO OPEN</th><th>NO NOTE</th></tr></thead>
+                    <tbody>
+                    {% for mo in cr.months %}
+                    <tr><td>{{ mo.month[5:7] }}/{{ mo.month[:4] }}</td><td>{{ mo.exams }}</td><td>{{ mo.flagged }}</td><td>{{ mo.noted }}</td><td>{{ mo.measured }}</td>
+                        <td>{{ num(mo.within_pct, '%') }} <span class="text-slate-500">· {{ mo.within }}</span></td><td>{{ num(mo.median, ' min') }}</td><td>{{ mo.no_open }}</td><td>{{ mo.no_note }}</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+
+            <div class="card p-5 mb-6">
+                <p class="section-title">Exams</p>
+                <p class="text-xs text-slate-400 mb-3">{% if cr.exams > rows_on_page %}The first {{ rows_on_page }} of {{ '{:,}'.format(cr.exams) }} exams; the Excel file holds them all.{% else %}{{ '{:,}'.format(cr.exams) }} exams.{% endif %} Dates dd/mm/yyyy hh:mm; minutes from the clock start.</p>
+                {% if shown[cr.key] %}
+                <div class="overflow-x-auto">
+                <table class="w-full">
+                    <thead><tr>{% for header, field, kind in cr.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+                    <tbody>
+                    {% for row in shown[cr.key] %}
+                    <tr>{% for value in row %}<td{{ state(cr.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                </div>
+                {% else %}
+                <p class="text-sm text-slate-400">No critical result in this period.</p>
+                {% endif %}
+                <dl class="grid grid-cols-1 md:grid-cols-[14rem_1fr] gap-x-4 gap-y-1 mt-4 text-xs text-slate-400">
+                    {% for term, meaning in critical_definitions %}<dt class="font-bold text-white">{{ term }}</dt><dd>{{ meaning }}</dd>{% endfor %}
+                </dl>
+            </div>
+        </section>
 
         <div class="card p-5 mb-6 text-xs text-slate-400 leading-relaxed">
             <p class="section-title">What each column is</p>
@@ -154,13 +207,6 @@
 </div>
 
 <script>
-    function r41SinceGoLive(from, to) {
-        [['rfp-start', from], ['rfp-end', to]].forEach(function (pair) {
-            const el = document.getElementById(pair[0]);
-            if (el._flatpickr) el._flatpickr.setDate(pair[1], false); else el.value = pair[1];
-        });
-        document.getElementById('mainForm').submit();
-    }
     function r41Tab(key) {
         document.querySelectorAll('.r41-pane').forEach(p => p.classList.toggle('hidden', p.id !== 'r41-' + key));
         document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === key));

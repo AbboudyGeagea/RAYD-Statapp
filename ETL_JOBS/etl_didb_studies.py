@@ -106,6 +106,45 @@ def _save(conn, key, value):
                       "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"), {'k': key, 'v': str(value)})
 
 
+CRITICAL_FLAGS_KEY = 'critical_flags_filled'
+CRITICAL_FLAGS_SINCE = '2026-01-01'
+
+
+def fill_critical_flags(pg_engine, oracle_source):
+    """The PACS critical flag of the studies dated since CRITICAL_FLAGS_SINCE, once (migration
+    0195): the nightly copy reads it from then on, for the studies it reads. Only studies whose
+    flag is set come back (one at LAUMC from 1 Nov to 7 Dec 2026), through the STUDY_DATE range
+    the nightly copy also reads by. Returns the studies updated."""
+    with pg_engine.connect() as conn:
+        if _setting(conn, CRITICAL_FLAGS_KEY) == 'true':
+            return 0
+    ora = OracleConnector.get_connection(oracle_source)
+    cursor = ora.cursor()
+    try:
+        cursor.execute("SELECT s.STUDY_DB_UID, TO_CHAR(s.CRITICAL_RESULTS_STATUS), s.CRITICAL_RESULTS_UPDATE_DATE "
+                       "FROM medistore.didb_studies s "
+                       "WHERE s.STUDY_DATE >= TO_DATE(:since, 'YYYY-MM-DD') "
+                       "AND s.CRITICAL_RESULTS_STATUS IS NOT NULL",
+                       {'since': CRITICAL_FLAGS_SINCE})
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+        ora.close()
+    with pg_engine.begin() as conn:
+        updated = 0
+        if rows:
+            updated = conn.execute(text("""
+                UPDATE etl_didb_studies s
+                   SET critical_results_status = u.status, critical_results_update_date = u.at
+                FROM unnest(CAST(:uids AS bigint[]), CAST(:statuses AS text[]), CAST(:ats AS timestamp[]))
+                     AS u(uid, status, at)
+                WHERE s.study_db_uid = u.uid
+            """), {'uids': [int(r[0]) for r in rows], 'statuses': [r[1] for r in rows],
+                   'ats': [r[2] for r in rows]}).rowcount
+        _save(conn, CRITICAL_FLAGS_KEY, 'true')
+    return updated
+
+
 def fill_original_ae(pg_engine, oracle_source, chunk=_FILL_CHUNK, max_chunks=_FILL_MAX_CHUNKS):
     """Fill original_storing_ae on gateway studies already loaded (once). Returns rows filled."""
     with pg_engine.begin() as conn:
@@ -242,6 +281,9 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
             # (e.g. "abdallah.noufaily@ad") — resolving to a real name/role (radiologist vs resident) is
             # deferred, operator: "i will find a way, for now let's proceed with this change."
             'rep_study_last_composed_by', 'rep_study_last_composed_ts',
+            # The PACS critical flag (migration 0195: Report 41's critical results, as the
+            # hospital's query reads it); fill_critical_flags() reads 2026's once.
+            'critical_results_status', 'critical_results_update_date',
             # The latest lock on the study, for the JCI urgent read measure (migration 0143).
             'study_locked', 'study_lock_time', 'rep_last_accessed_by',
             # patient_location above is cut to 3 characters; this is the whole value (0144).
@@ -303,6 +345,7 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
                     SUBSTR(s.PATIENT_LOCATION, 1, 3),
                     TO_CHAR(s.SITE_ID),
                     s.REP_STUDY_LAST_COMPOSED_BY, s.REP_STUDY_LAST_COMPOSED_TS,
+                    TO_CHAR(s.CRITICAL_RESULTS_STATUS), s.CRITICAL_RESULTS_UPDATE_DATE,
                     s.STUDY_LOCKED, s.STUDY_LOCK_TIME, s.REP_LAST_ACCESSED_BY,
                     s.PATIENT_LOCATION,
                     UPPER(TRIM(s.ORIGINAL_STORING_AE))
@@ -335,6 +378,7 @@ def run_studies_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_
                     SUBSTR(s.PATIENT_LOCATION, 1, 3),
                     TO_CHAR(s.SITE_ID),
                     s.REP_STUDY_LAST_COMPOSED_BY, s.REP_STUDY_LAST_COMPOSED_TS,
+                    TO_CHAR(s.CRITICAL_RESULTS_STATUS), s.CRITICAL_RESULTS_UPDATE_DATE,
                     s.STUDY_LOCKED, s.STUDY_LOCK_TIME, s.REP_LAST_ACCESSED_BY,
                     s.PATIENT_LOCATION,
                     UPPER(TRIM(s.ORIGINAL_STORING_AE))

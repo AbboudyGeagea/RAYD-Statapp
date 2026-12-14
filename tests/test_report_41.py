@@ -5,7 +5,10 @@ utils/report_tat.py, migration 0194.
 Patient type in the order Urgent (Report 38's ER rule), IN, OUT; the columns from the RIS (exam
 done, signed 1, approved and who), PACS (arrival, sticky note) and the audit copy (first open,
 first open by a radiologist after signed 1); minutes and YES / NO against the hospital's limits;
-one Excel file per patient type, behind the report's access and the licence.
+one Excel file per patient type, behind the report's access and the licence. Since 2026-12-14
+(migration 0195): who opened first, who wrote the sticky note and who opened after signed 1;
+durations as hours:minutes in Excel; and a fourth tab, the critical results (the hospital's
+scripts/sql/critical_results_simple_oracle.sql on RAYD's copies).
 """
 import io
 from datetime import date, datetime, timedelta
@@ -39,7 +42,7 @@ def sql(app):
 
     def clean():
         for t in ('etl_pacs_audit_events', 'etl_sticky_notes', 'std_ordering_organizations',
-                  'pacs_user_role_override'):
+                  'pacs_user_role_override', 'physician_alias_map'):
             run(f"DELETE FROM {t}")
     clean()
     run("""INSERT INTO aetitle_modality_map (aetitle, modality, site_id)
@@ -59,14 +62,16 @@ def covered(sql, copied_from):
 
 
 def exam(sql, n, patient_class='I', location='W3', arrived=0, done=-10, signed=None, approved=None,
-         note=None, opens=(), site_label='0'):
+         note=None, opens=(), site_label='0', prelim_by=None, critical_flag=None):
     """One study n with its RIS order, exam done, report versions and audit events."""
     uid, acc = BASE + n, f'ACC{BASE + n}'
     sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, accession_number, storing_ae,
                study_date, patient_class, patient_location, pacs_site_id_raw, insert_time,
-               study_instance_uid, study_description, study_modality)
-           VALUES (:u, :u, :a, 'CT_41', :d, :c, :l, :s, :t, :x, 'CT CHEST PACS', 'CT')""",
-        u=uid, a=acc, d=DAY, c=patient_class, l=location, s=site_label, t=m(arrived), x=f'1.2.41.{uid}')
+               study_instance_uid, study_description, study_modality, rep_prelim_signed_by,
+               critical_results_status)
+           VALUES (:u, :u, :a, 'CT_41', :d, :c, :l, :s, :t, :x, 'CT CHEST PACS', 'CT', :p, :f)""",
+        u=uid, a=acc, d=DAY, c=patient_class, l=location, s=site_label, t=m(arrived), x=f'1.2.41.{uid}',
+        p=prelim_by, f=critical_flag)
     sql("INSERT INTO etl_patient_view (patient_db_uid, fallback_id) VALUES (:u, :f)", u=uid, f=f'MRN{n}')
     sql("""INSERT INTO std_ordering_organizations (ordering_organization_key, name)
            VALUES (:k, 'Ward 3') ON CONFLICT DO NOTHING""", k=BASE)
@@ -137,7 +142,7 @@ def test_the_hospitals_limits():
     assert 'Minutes exam done to approved' not in urgent
     assert 'Within 30 min' in urgent and 'Within 24 h' in urgent
     assert [h for h, _, _ in tat.columns('out')][-2:] == ['Minutes exam done to approved', 'Within 48 h']
-    assert [h for h, _, _ in tat.columns('in')][:13] == [h for h, _, _ in tat.BASE_COLUMNS]
+    assert [h for h, _, _ in tat.columns('in')][:16] == [h for h, _, _ in tat.BASE_COLUMNS]
 
 
 # ── the exams ─────────────────────────────────────────────────────────────────
@@ -249,7 +254,7 @@ def test_any_period_from_go_live_and_not_before(client, sql, go_live):
     assert client.post('/report/41/export.xlsx?category=in', data=before, headers=ADMIN).status_code == 400
     page = client.get('/report/41', query_string=since, headers=ADMIN)
     assert page.status_code == 200
-    assert "r41SinceGoLive('2019-01-01'" in page.get_data(as_text=True)
+    assert 'r41SinceGoLive' not in page.get_data(as_text=True)     # the button was removed (operator 2026-12-14)
     assert client.post('/report/41/export.xlsx?category=in', data=since, headers=ADMIN).status_code == 200
 
 
@@ -323,3 +328,213 @@ def test_the_migration_registers_the_report(app):
     with app.app_context():
         name = db.session.execute(text("SELECT report_name FROM report_template WHERE report_id = 41")).scalar()
     assert name == 'Report Turnaround by Patient Type'
+
+
+# ── who: the three name columns ───────────────────────────────────────────────
+
+def test_who_opened_wrote_the_note_and_opened_after_signed_1(app, sql):
+    sql("""INSERT INTO physician_alias_map (alias, canonical_name, dismissed)
+           VALUES ('rad.two@ad', 'Dr Rad Two', false)""")
+    exam(sql, 30, 'I', signed=200, approved=900, note=50,
+         opens=[(20, 'res.one@ad', 'open'), (450, 'rad.two@ad', 'open')])
+    rows, _ = build(app)
+    r = rows['in'][0]
+    assert r['open_by'] == 'Res One'                    # the login as First Last
+    assert r['note_by'] == 'Res One'
+    assert r['open_after_signed_by'] == 'Dr Rad Two'    # the curated name
+    headers = [h for h, _, _ in tat.columns('in')]
+    for when, who in (('First open', 'First open by'), ('Sticky note', 'Sticky note by'),
+                      ('First open after signed 1', 'First open after signed 1 by')):
+        assert headers.index(who) == headers.index(when) + 1
+
+
+def test_someone_who_left_reads_former_staff():
+    assert tat._name('res.one@ad', 'Dr Res One', True) == 'Former staff'
+    assert tat._name('res.one@ad', None, False) == 'Res One'
+    assert tat._name(None, None, True) is None
+
+
+def test_names_are_blank_with_first_open_before_the_oldest_data(app, sql):
+    covered(sql, date(2026, 10, 6))
+    exam(sql, 31, 'I', signed=200, approved=900, opens=[(20, 'res.one@ad', 'open'), (450, 'rad.two@ad', 'open')])
+    rows, _ = build(app)
+    r = rows['in'][0]
+    assert r['open_by'] is None and r['open_after_signed_by'] is None
+
+
+# ── the critical results tab ──────────────────────────────────────────────────
+
+_NOTE = 0
+
+
+def crit(sql, n, minutes, found=True, reported=False, attributes='120000', author='rad.two@ad',
+         deleted='N', when=None):
+    """A note on study n as the nightly copy stores it: the classification is the booleans."""
+    global _NOTE
+    _NOTE += 1
+    sql("""INSERT INTO etl_sticky_notes (data_db_uid, study_db_uid, user_name, date_created,
+               delete_indication, data_len, attributes, critical_found, critical_reported)
+           VALUES (:d, :u, :a, :t, :x, 40, :at, :f, :r)""",
+        d=BASE * 10 + _NOTE, u=BASE + n, a=author, t=when or m(minutes), x=deleted, at=attributes,
+        f=found, r=reported)
+
+
+def critical_rows(app):
+    rows, summary = build(app)
+    return {r['accession']: r for r in rows['critical']}, summary
+
+
+def test_a_critical_note_is_what_the_copy_classified(app, sql):
+    """Critical = the stored booleans (CRITICAL and FOUND / REPORTED, decided in Oracle); a note
+    the copy did not classify critical, a deleted one, one outside the period are not."""
+    picked = exam(sql, 40, 'I', opens=[(5, 'res.one@ad', 'open')])
+    crit(sql, 40, 20, found=True)
+    crit(sql, 40, 60, found=False, reported=True, attributes='113000', author='res.one@ad')
+    not_critical = exam(sql, 41, 'I', note=30)                               # a plain sticky note
+    crit(sql, 41, 40, found=False, reported=False)
+    crit(sql, 41, 45, found=None, reported=None)                             # before 2026: unknown
+    deleted = exam(sql, 42, 'I')
+    crit(sql, 42, 40, deleted='Y')
+    later = exam(sql, 43, 'I')
+    crit(sql, 43, 0, when=datetime(2026, 11, 2, 9, 0))                      # outside the period
+    got, summary = critical_rows(app)
+    assert list(got) == [picked]
+    r = got[picked]
+    assert r['found_at'] == m(20) and r['reported_at'] == m(60) and r['critical_notes'] == 2
+    assert r['note_by'] == 'Rad Two' and r['first_note_at'] == m(20)
+    assert r['patient_type'] == 'IN' and r['flagged'] == 'N'
+    assert r['to_found'] == 15 and r['to_reported'] == 55 and r['within_30'] == 'YES'
+    assert summary['critical']['exams'] == 1 and summary['critical']['within_pct'] == 100.0
+    # Report 41's own Sticky note column reads sticky notes only (113000), as before
+    assert [x['note_at'] for x in build(app)[0]['in'] if x['accession'] == not_critical] == [m(30)]
+    assert {not_critical, deleted, later}.isdisjoint(got)
+
+
+def test_the_clock_starts_at_the_residents_first_open_inside_the_window(app, sql):
+    # no resident: the first open by anyone, inside [study date or arrival - 1 h, first note]
+    anyone = exam(sql, 50, 'O', opens=[(-570, 'tech.one@ad', 'open'),     # 22:30 the day before: out
+                                         (20, 'tech.two@ad', 'open'),
+                                         (25, 'tech.two@ad', 'lock'),      # a lock is not an open
+                                         (45, 'res.one@ad', 'open')])      # after the note: out
+    crit(sql, 50, 30)
+    # the PACS prelim signer is the resident when no wet read is in the audit copy
+    prelim = exam(sql, 51, 'I', prelim_by='RES.ONE@AD ',
+                  opens=[(5, 'tech.one@ad', 'open'), (50, 'res.one@ad', 'open')])
+    crit(sql, 51, 70)
+    # the first wet read's login wins over the prelim signer
+    wet = exam(sql, 52, 'I', prelim_by='res.one@ad',
+               opens=[(5, 'res.one@ad', 'open'), (30, 'rad.two@ad', 'wetread'), (40, 'rad.two@ad', 'open')])
+    crit(sql, 52, 80)
+    got, _ = critical_rows(app)
+    a = got[anyone]
+    assert a['open_at'] == m(20) and a['open_by'] == 'Tech Two' and a['open_resident_at'] is None
+    assert a['clock_from'] == 'First open by anyone' and a['to_found'] == 10 and a['within_30'] == 'YES'
+    p = got[prelim]
+    assert p['resident'] == 'Res One' and p['open_resident_at'] == m(50) and p['open_at'] == m(5)
+    assert p['clock_from'] == 'Resident' and p['to_found'] == 20 and p['within_30'] == 'YES'
+    w = got[wet]
+    assert w['resident'] == 'Rad Two' and w['open_resident_at'] == m(40)
+    assert w['to_found'] == 40 and w['within_30'] == 'NO'
+
+
+def test_within_30_states(app, sql):
+    flag_only = exam(sql, 60, 'I', location='ER', critical_flag='Y', opens=[(5, 'res.one@ad', 'open')])
+    no_open = exam(sql, 61, 'S')
+    crit(sql, 61, 30)
+    got, summary = critical_rows(app)
+    assert got[flag_only]['within_30'] == 'NO NOTE' and got[flag_only]['flagged'] == 'Y'
+    assert got[flag_only]['patient_type'] == 'Urgent' and got[flag_only]['critical_flag'] == 'Y'
+    assert got[no_open]['within_30'] == 'NO OPEN' and got[no_open]['patient_type'] == 'Other'
+    c = summary['critical']
+    assert (c['exams'], c['measured'], c['no_open'], c['no_note'], c['flagged']) == (2, 0, 1, 1, 1)
+    assert c['within_pct'] is None
+
+
+def test_within_30_is_blank_before_first_opens_are_known():
+    row = {'arrived_at': datetime(2025, 12, 31, 8), 'study_date': date(2025, 12, 31),
+           'first_note_at': datetime(2025, 12, 31, 9), 'found_at': datetime(2025, 12, 31, 9),
+           'open_at': datetime(2025, 12, 31, 8, 50)}
+    r = tat.shape_critical(row, datetime(2026, 1, 1))
+    assert r['within_30'] is None and r['open_at'] is None and r['to_found'] is None
+    at_limit = dict(row, arrived_at=datetime(2026, 1, 2, 8), study_date=date(2026, 1, 2),
+                    open_at=datetime(2026, 1, 2, 8, 30), first_note_at=datetime(2026, 1, 2, 9),
+                    found_at=datetime(2026, 1, 2, 9))
+    assert tat.shape_critical(at_limit, datetime(2026, 1, 1))['within_30'] == 'YES'     # 30 min
+    over = dict(at_limit, first_note_at=datetime(2026, 1, 2, 9, 0, 30))
+    assert tat.shape_critical(over, datetime(2026, 1, 1))['within_30'] == 'NO'
+
+
+# ── the Excel files: readable ─────────────────────────────────────────────────
+
+def _load(r):
+    from openpyxl import load_workbook
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return load_workbook(io.BytesIO(r.data))
+
+
+def test_the_critical_workbook(client, sql):
+    acc = exam(sql, 70, 'I', opens=[(5, 'res.one@ad', 'open')])
+    crit(sql, 70, 20)
+    crit(sql, 70, 95, found=False, reported=True)
+    r = client.post('/report/41/export.xlsx?category=critical', data=PERIOD, headers=ADMIN)
+    assert r.headers['Content-Disposition'] == 'attachment; filename="critical_results_2026-10-01_2026-10-31.xlsx"'
+    wb = _load(r)
+    assert wb.sheetnames == ['Critical results', 'Summary', 'Definitions']
+    ws = wb['Critical results']
+    assert 'Critical results' in ws['A1'].value and '01/10/2026 to 31/10/2026' in ws['A2'].value
+    assert 'oldest data is' in ws['A3'].value
+    headers = [c.value for c in ws[4]]
+    assert headers == ['Patient MRN', 'Accession number', 'Type of exam', 'Unit', 'Patient type',
+                       'Images arrival', 'Flagged critical', 'PACS critical flag', 'Resident', 'Radiologist',
+                       'First open by the resident', 'First open', 'First open by', 'Found at', 'Reported at',
+                       'Critical notes', 'Note by', 'Clock from', 'Time to found (h:mm)',
+                       'Time to reported (h:mm)', 'Within 30 min']
+    row = {h: ws.cell(row=5, column=i + 1) for i, h in enumerate(headers)}
+    assert row['Accession number'].value == acc
+    assert row['Time to found (h:mm)'].number_format == '[h]:mm'
+    assert row['Time to found (h:mm)'].value == timedelta(minutes=15)      # a real duration, 0:15
+    assert row['Time to reported (h:mm)'].value == timedelta(minutes=90)
+    assert row['Found at'].number_format == 'dd/mm/yyyy hh:mm'
+    assert row['Within 30 min'].value == 'YES' and row['Within 30 min'].fill.fgColor.rgb.endswith('C6EFCE')
+    assert ws.freeze_panes == 'C5' and ws.auto_filter.ref.startswith('A4')
+    assert ws.print_title_rows in ('$4:$4', '4:4')
+    assert ws.page_setup.orientation == 'landscape' and ws.sheet_properties.pageSetUpPr.fitToPage
+    sm = wb['Summary']
+    assert [c.value for c in sm[3]][:3] == ['Month', 'Exams', 'Flagged']
+    assert sm.cell(row=4, column=7).number_format == '0.0%' and sm.cell(row=4, column=7).value == 1.0
+    assert sm.cell(row=4, column=10).number_format == '[h]:mm'
+    terms = [c.value for c in wb['Definitions']['A']]
+    assert 'Within 30 min' in terms and 'Time to found (h:mm)' in terms
+
+
+def test_the_patient_type_workbook_reads_hours_and_minutes(client, sql):
+    exam(sql, 71, 'I', signed=200, approved=900, note=50,
+         opens=[(20, 'res.one@ad', 'open'), (450, 'rad.two@ad', 'open')])
+    wb = _load(client.post('/report/41/export.xlsx?category=in', data=PERIOD, headers=ADMIN))
+    ws = wb['IN']
+    headers = [c.value for c in ws[4]]
+    for who in ('First open by', 'Sticky note by', 'First open after signed 1 by'):
+        assert who in headers
+    assert 'Exam done to approved (h:mm)' in headers and not any(h.startswith('Minutes') for h in headers)
+    row = {h: ws.cell(row=5, column=i + 1) for i, h in enumerate(headers)}
+    assert row['Signed 1 to approved (h:mm)'].number_format == '[h]:mm'
+    assert row['Signed 1 to approved (h:mm)'].value == timedelta(minutes=700)        # 11:40
+    assert row['First open after signed 1 by'].value == 'Rad Two'
+    assert row['Within 24 h'].value == 'YES'
+    assert row['Images arrival'].number_format == 'dd/mm/yyyy hh:mm'
+    assert ws.freeze_panes == 'C5'
+    pct = wb['Summary'].cell(row=4, column=8)
+    assert pct.number_format == '0.0%'
+    assert wb['Summary'].cell(row=4, column=6).number_format == '[h]:mm'
+
+
+def test_each_tab_has_its_own_download_and_the_critical_tab(client, sql):
+    acc = exam(sql, 72, 'I', opens=[(5, 'res.one@ad', 'open')])
+    crit(sql, 72, 20)
+    page = client.get('/report/41', headers=ADMIN, query_string=PERIOD).get_data(as_text=True)
+    assert 'data-tab="critical"' in page and 'id="r41-critical"' in page
+    for key in ('urgent', 'in', 'out', 'critical'):
+        assert page.count(f"/report/41/export.xlsx?category={key}") == 2     # left panel + the tab
+    assert page.count('Download Excel') == 4
+    pane = page[page.index('id="r41-critical"'):]
+    assert acc in pane and 'class="yes"' in pane

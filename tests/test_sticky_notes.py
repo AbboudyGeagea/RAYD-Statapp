@@ -225,6 +225,23 @@ def test_time_to_note_uses_the_first_real_note(client, sql):
     assert case['note_author'] == 'res.one@ad'
 
 
+def test_only_sticky_notes_count_not_critical_results_messages(client, sql):
+    """Migration 0195 copies PACS critical results messages (another ATTRIBUTES) into the same
+    table for Report 41; Report 37 still counts only sticky notes (113000)."""
+    study(sql, 1)
+    sql("""INSERT INTO etl_sticky_notes (data_db_uid, study_db_uid, user_name, date_created,
+               delete_indication, data_len, attributes, critical_found, critical_reported)
+           VALUES (15, 1, 'rad.two@ad', :t, 'N', 40, '120000', TRUE, FALSE)""", t=m(10))
+    sql("""INSERT INTO etl_sticky_notes (data_db_uid, study_db_uid, user_name, date_created,
+               delete_indication, data_len, attributes, critical_found, critical_reported)
+           VALUES (16, 1, 'res.one@ad', :t, 'N', 40, '113000', TRUE, FALSE)""", t=m(30))
+
+    case = load(client)['cases'][0]
+
+    assert case['minutes_to_note'] == 30
+    assert case['note_author'] == 'res.one@ad'
+
+
 def test_a_note_before_a_late_arrival_time_is_not_a_negative_wait(client, sql):
     study(sql, 1)
     note(sql, 1, -10)

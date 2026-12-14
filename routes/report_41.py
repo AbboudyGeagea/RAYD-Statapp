@@ -11,7 +11,7 @@ the shared left panel.
 
     /report/41                              the page, for the filters in the address (any period
                                             from go-live to today; opens on the current year)
-    /report/41/export.xlsx?category=<key>   POST, one patient type's workbook (urgent, in, out)
+    /report/41/export.xlsx?category=<key>   POST, one tab's workbook (urgent, in, out, critical)
 """
 import logging
 from datetime import date
@@ -108,7 +108,7 @@ def report_41():
             failed = True
     shown = {}
     if rows is not None:
-        for c in summary['categories']:
+        for c in summary['categories'] + [summary['critical']]:
             shown[c['key']] = [[tat.cell(r, field, kind) for _, field, kind in c['columns']]
                                for r in rows[c['key']][:tat.ROWS_ON_PAGE]]
     return render_template('report_41.html', start=start.isoformat(), end=end.isoformat(),
@@ -116,7 +116,10 @@ def report_41():
                            filters=_panel_filters(summary), rows_on_page=tat.ROWS_ON_PAGE,
                            definitions=tat.definitions(summary['open_known_from'] if summary else None),
                            open_note=tat.open_note(summary['open_known_from']) if summary else None,
-                           categories=tat.CATEGORIES, go_live=_go_live(), today=date.today().isoformat(),
+                           critical_note=tat.critical_note(summary['open_known_from']) if summary else None,
+                           critical_definitions=(tat.definitions(summary['open_known_from'], tat.CRITICAL)[:4]
+                                                 if summary else []),
+                           categories=tat.EXPORTS,
                            site=_site_label())
 
 
@@ -129,7 +132,7 @@ def export_xlsx():
     if not ok:
         return jsonify({'error': msg}), 403
     category = request.values.get('category', '')
-    if category not in tat.CATEGORY_LABEL:
+    if category not in tat.EXPORT_LABEL:
         abort(400, 'Unknown patient type')
     start, end, chosen = _read_filters()
     try:
@@ -142,7 +145,8 @@ def export_xlsx():
     log_event('report_export', category='report', resource_type='report_41',
               detail={'from': start.isoformat(), 'to': end.isoformat(), 'patient_type': category,
                       'rows': count})
-    name = f'report_turnaround_{tat.CATEGORY_LABEL[category]}_{start}_{end}.xlsx'
+    name = (f'critical_results_{start}_{end}.xlsx' if category == tat.CRITICAL
+            else f'report_turnaround_{tat.CATEGORY_LABEL[category]}_{start}_{end}.xlsx')
     return Response(data, mimetype=XLSX, headers={'Content-Disposition': attachment(name)})
 
 

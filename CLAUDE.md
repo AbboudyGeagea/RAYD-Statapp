@@ -126,12 +126,32 @@ routes/
                                    earliest over versions), first open by a radiologist after Signed 1;
                                    minutes + YES/NO against utils/report_tat.LIMITS; one .xlsx per
                                    patient type. Any period go-live..today (400 outside; opens on the
-                                   current year; "Since go-live" button). First opens only from the
+                                   current year; the "Since go-live" button was removed). First opens only from the
                                    audit copy, never before 01-Jan-2026 (OPEN_DATA_FLOOR; the copy is
                                    NOT extended back, operator 2026-12-14: volume): earlier exams
                                    blank there and not measured. Sources read once, set-based (no
                                    per-study LATERAL), streamed (server-side cursor; xlsx in
-                                   constant_memory), page keeps 500 rows a type
+                                   constant_memory), page keeps 500 rows a type. Round 2
+                                   (2026-12-14, migration 0195): "First open by", "Sticky note by",
+                                   "First open after signed 1 by" (alias map, else login as a name,
+                                   Former staff masked in code); Excel durations are real [h]:mm
+                                   (page keeps minutes), title/period/notice rows, frozen header +
+                                   2 columns, filters, banding, A4 landscape 1 page wide, Summary %
+                                   and h:mm, Definitions one line per column; a Download Excel button
+                                   on each tab too. Fourth tab "Critical results" = the hospital's
+                                   scripts/sql/critical_results_simple_oracle.sql on RAYD's copies:
+                                   a note in etl_sticky_notes with critical_found / _reported (CRITICAL
+                                   + FOUND / REPORTED, classified IN ORACLE by etl_sticky_notes.py,
+                                   text never fetched, from 2026-01-01; attributes = DIDB_STUDY_DATA.
+                                   ATTRIBUTES, other-than-113000 rows copied only when critical), or
+                                   etl_didb_studies.critical_results_status on a study of the period;
+                                   clock = first 'open' by the resident (first wetread login, else
+                                   rep_prelim_signed_by), else by anyone, in [LEAST(study date,
+                                   arrival) - 1 h, first note]; YES / NO / NO OPEN / NO NOTE.
+                                   Sticky-note readers (Report 37, Report 41's column) keep
+                                   attributes 113000 only. One-time catch-ups: settings
+                                   critical_notes_classified, critical_flags_filled.
+                                   Check against PACS: scripts/sql/critical_notes_check_oracle.sql
   report_ai.py                  — Report AI (/report/ai, stays a standalone page: operator 2026-11-18):
                                    storage, volume, device and referrer tabs. Forecasts from
                                    utils/forecasting.py (Prophet + a sequential correction on its

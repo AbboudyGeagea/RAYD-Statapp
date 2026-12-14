@@ -42,6 +42,10 @@ class FakeOracle:
         batch, self.pending = self.pending[:size], self.pending[size:]
         return batch
 
+    def fetchall(self):
+        batch, self.pending = self.pending, []
+        return batch
+
 
 @pytest.fixture
 def engine(app):
@@ -65,8 +69,11 @@ def study(engine, uid, study_date=TODAY, locked=None, lock_time=None, login=None
         """), {'u': uid, 'd': study_date, 'l': locked, 't': lock_time, 'b': login, 'a': access, 'c': composed})
 
 
-def note_row(data_uid, study_uid, created=NIGHT, author='res.one@ad', deleted='N', data_len=40):
-    return (data_uid, study_uid, author, created, author, created, deleted, data_len)
+def note_row(data_uid, study_uid, created=NIGHT, author='res.one@ad', deleted='N', data_len=40,
+             attributes='113000', found=0, reported=0):
+    """In the order of the note query's SELECT: the critical flags are Oracle's 1 / 0 / NULL."""
+    return (data_uid, study_uid, author, created, author, created, deleted, data_len, attributes,
+            found, reported)
 
 
 def run_notes(engine, monkeypatch, rows):
@@ -91,7 +98,7 @@ def test_first_run_takes_every_note_since_go_live(engine, monkeypatch):
 
     assert total == 2
     assert [tuple(r) for r in notes(engine)] == [(1, 100, 'res.one@ad', 'N'), (2, 100, 'res.two@ad', 'N')]
-    assert pacs.params == {'cutoff': '2018-01-01'}
+    assert pacs.params == {'cutoff': '2018-01-01', 'critical_since': '2026-01-01'}
 
 
 def test_later_runs_only_read_recent_notes(engine, monkeypatch):
@@ -111,6 +118,61 @@ def test_note_text_and_display_name_are_never_read(engine, monkeypatch):
     columns = pacs.sql.upper().split('FROM')[0]
     assert not re.search(r'\bD\.DATA\b', columns)
     assert 'DISPLAY_NAME' not in columns
+
+
+def test_critical_notes_are_classified_in_oracle_and_stored_as_flags(engine, monkeypatch):
+    """Migration 0195: CRITICAL and FOUND / REPORTED in the note's text, decided in Oracle (the
+    text is never fetched); a PACS critical results message (another ATTRIBUTES) is copied too."""
+    study(engine, 100)
+    pacs, _total = run_notes(engine, monkeypatch, [
+        note_row(1, 100),                                               # a sticky note
+        note_row(2, 100, attributes=120000, found=1, reported=0),       # a critical message
+        note_row(3, 100, found=0, reported=1),                          # a critical sticky note
+        note_row(4, 100, created=datetime(2025, 12, 1), found=None, reported=None)])
+    assert "INSTR(UPPER(UTL_RAW.CAST_TO_VARCHAR2(DBMS_LOB.SUBSTR(d.DATA, 2000, 1))), 'CRITICAL')" in pacs.sql
+    assert "x.ATTRIBUTES = '113000'" in pacs.sql
+    with engine.connect() as conn:
+        got = conn.execute(text('SELECT data_db_uid, attributes, critical_found, critical_reported '
+                                'FROM etl_sticky_notes ORDER BY data_db_uid')).fetchall()
+        classified = conn.execute(text("SELECT value FROM settings WHERE key = 'critical_notes_classified'")).scalar()
+    assert [tuple(r) for r in got] == [(1, '113000', False, False), (2, '120000', True, False),
+                                       (3, '113000', False, True), (4, '113000', None, None)]
+    assert classified == 'true'
+
+
+def test_notes_copied_before_0195_are_read_again_once_from_2026(engine, monkeypatch):
+    study(engine, 100)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM settings WHERE key = 'critical_notes_classified'"))
+        conn.execute(text("""INSERT INTO etl_sticky_notes (data_db_uid, study_db_uid, user_name, date_created,
+                                 delete_indication, data_len) VALUES (1, 100, 'res.one@ad', :t, 'N', 40)"""),
+                     {'t': NIGHT})
+    pacs, _total = run_notes(engine, monkeypatch, [note_row(1, 100, found=1)])
+    assert pacs.params == {'cutoff': '2026-01-01', 'critical_since': '2026-01-01'}   # no lookback
+    pacs, _total = run_notes(engine, monkeypatch, [])
+    assert 'lookback' in pacs.params                                                 # then nightly
+
+
+def test_the_pacs_critical_flag_of_2026_studies_is_filled_once(engine, monkeypatch):
+    """Migration 0195: the studies already copied get their PACS critical flag once; the nightly
+    copy reads it from then on."""
+    study(engine, 100)
+    study(engine, 101)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM settings WHERE key = 'critical_flags_filled'"))
+    pacs = FakeOracle([(100, 'Y', NIGHT)])
+    monkeypatch.setattr(etl_didb_studies, 'OracleConnector', SimpleNamespace(get_connection=lambda source: pacs))
+    assert etl_didb_studies.fill_critical_flags(engine, 'PROD_ORACLE') == 1
+    assert pacs.params == {'since': '2026-01-01'} and pacs.sql.lstrip().upper().startswith('SELECT')
+    with engine.connect() as conn:
+        got = conn.execute(text('SELECT study_db_uid, critical_results_status, critical_results_update_date '
+                                'FROM etl_didb_studies WHERE study_db_uid IN (100, 101) ORDER BY 1')).fetchall()
+    assert [tuple(r) for r in got] == [(100, 'Y', NIGHT), (101, None, None)]
+    monkeypatch.setattr(etl_didb_studies, 'OracleConnector',
+                        SimpleNamespace(get_connection=lambda source: pytest.fail('read PACS twice')))
+    assert etl_didb_studies.fill_critical_flags(engine, 'PROD_ORACLE') == 0
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM etl_didb_studies WHERE study_db_uid IN (100, 101)"))
 
 
 def test_a_later_deletion_in_pacs_reaches_the_row_already_copied(engine, monkeypatch):

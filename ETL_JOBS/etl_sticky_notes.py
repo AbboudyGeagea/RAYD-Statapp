@@ -5,11 +5,23 @@ Two steps, both once a night after the studies load. See migration 0143.
 
 run_sticky_notes_etl    PACS DIDB_STUDY_DATA -> etl_sticky_notes: who wrote each sticky note
                         and when. One query on a table of about 52,000 rows. The note text
-                        (DATA) and the author's display name are never read.
+                        (DATA) never leaves Oracle: Oracle only says whether it is a critical
+                        result (below); the author's display name is never read.
 record_access_history   Postgres only: copies each recent study's lock and access values
                         from etl_didb_studies, which Phase 1 has just refreshed, into
                         study_access_history. PACS overwrites them, and so does Phase 1 the
                         next night.
+
+CRITICAL RESULTS (migration 0195, operator 2026-12-14: Report 41's "Critical results" tab
+replaces scripts/sql/critical_results_simple_oracle.sql). The same query also decides, in Oracle,
+whether a note's text holds CRITICAL and FOUND (critical_found) or CRITICAL and REPORTED
+(critical_reported), upper-cased, in its first 2000 bytes, exactly as that script does: the text
+itself is never fetched. Notes of another ATTRIBUTES (the critical-result messages, 114000 /
+114002) are copied too, only when critical; attributes says which is which, and readers of sticky
+notes keep attributes = '113000'. Classified from CRITICAL_SINCE (1 January 2026, operator): an
+older note's two flags stay NULL. Once, the first night after the migration, every TYPE 1 note
+created since CRITICAL_SINCE is read again so the notes already copied get their flags (settings
+critical_notes_classified); then the nightly lookback carries on.
 
 Real notes are the rows with delete_indication = 'N' AND data_len > 1. Blank and deleted
 ones are kept here so a later deletion in PACS reaches the row already copied.
@@ -29,27 +41,54 @@ from db import OracleConnector
 _LOOKBACK_DAYS = 10     # same as the studies ETL, whose window this history follows
 _FETCH_BATCH = 1000
 
+# The note's text, upper-cased, read inside Oracle only (never selected): what the hospital's
+# critical-results query looks at.
+_TEXT = "UPPER(UTL_RAW.CAST_TO_VARCHAR2(DBMS_LOB.SUBSTR(d.DATA, 2000, 1)))"
+CRITICAL_SINCE = '2026-01-01'
+CLASSIFIED_KEY = 'critical_notes_classified'
+STICKY = '113000'
+
 _NOTES_QUERY = """
-    SELECT d.DATA_DB_UID, d.STUDY_DB_UID, d.USER_NAME, d.DATE_CREATED,
-           d.LAST_UPDATED_BY, d.LAST_UPDATE_TIME, d.DELETE_INDICATION, d.DATA_LEN
-    FROM medistore.didb_study_data d
-    WHERE d.TYPE = 1
-      AND d.ATTRIBUTES = '113000'
-      AND d.DATE_CREATED >= TO_DATE(:cutoff, 'YYYY-MM-DD')
+    SELECT x.DATA_DB_UID, x.STUDY_DB_UID, x.USER_NAME, x.DATE_CREATED,
+           x.LAST_UPDATED_BY, x.LAST_UPDATE_TIME, x.DELETE_INDICATION, x.DATA_LEN, x.ATTRIBUTES,
+           CASE WHEN x.DATE_CREATED < TO_DATE(:critical_since, 'YYYY-MM-DD') THEN NULL
+                WHEN x.has_critical = 1 AND x.has_found = 1 THEN 1 ELSE 0 END,
+           CASE WHEN x.DATE_CREATED < TO_DATE(:critical_since, 'YYYY-MM-DD') THEN NULL
+                WHEN x.has_critical = 1 AND x.has_reported = 1 THEN 1 ELSE 0 END
+    FROM (
+        SELECT d.DATA_DB_UID, d.STUDY_DB_UID, d.USER_NAME, d.DATE_CREATED,
+               d.LAST_UPDATED_BY, d.LAST_UPDATE_TIME, d.DELETE_INDICATION, d.DATA_LEN,
+               TO_CHAR(d.ATTRIBUTES) AS ATTRIBUTES,
+               CASE WHEN d.DATE_CREATED >= TO_DATE(:critical_since, 'YYYY-MM-DD')
+                     AND INSTR(""" + _TEXT + """, 'CRITICAL') > 0 THEN 1 ELSE 0 END AS has_critical,
+               CASE WHEN d.DATE_CREATED >= TO_DATE(:critical_since, 'YYYY-MM-DD')
+                     AND INSTR(""" + _TEXT + """, 'FOUND') > 0 THEN 1 ELSE 0 END AS has_found,
+               CASE WHEN d.DATE_CREATED >= TO_DATE(:critical_since, 'YYYY-MM-DD')
+                     AND INSTR(""" + _TEXT + """, 'REPORTED') > 0 THEN 1 ELSE 0 END AS has_reported
+        FROM medistore.didb_study_data d
+        WHERE d.TYPE = 1
+          AND d.DATE_CREATED >= TO_DATE(:cutoff, 'YYYY-MM-DD')
+          {recent}
+    ) x
+    WHERE x.ATTRIBUTES = '113000'
+       OR (x.DATE_CREATED >= TO_DATE(:critical_since, 'YYYY-MM-DD')
+           AND x.has_critical = 1 AND (x.has_found = 1 OR x.has_reported = 1))
 """
 
 _RECENT_ONLY = """
-      AND (d.DATE_CREATED >= TO_DATE(:lookback, 'YYYY-MM-DD')
-           OR d.LAST_UPDATE_TIME >= TO_DATE(:lookback, 'YYYY-MM-DD'))
+          AND (d.DATE_CREATED >= TO_DATE(:lookback, 'YYYY-MM-DD')
+               OR d.LAST_UPDATE_TIME >= TO_DATE(:lookback, 'YYYY-MM-DD'))
 """
 
 _UPSERT_SQL = text("""
     INSERT INTO etl_sticky_notes (
         data_db_uid, study_db_uid, user_name, date_created,
-        last_updated_by, last_update_time, delete_indication, data_len, last_update
+        last_updated_by, last_update_time, delete_indication, data_len, last_update,
+        attributes, critical_found, critical_reported
     ) VALUES (
         :data_db_uid, :study_db_uid, :user_name, :date_created,
-        :last_updated_by, :last_update_time, :delete_indication, :data_len, :last_update
+        :last_updated_by, :last_update_time, :delete_indication, :data_len, :last_update,
+        :attributes, :critical_found, :critical_reported
     )
     ON CONFLICT (data_db_uid) DO UPDATE SET
         study_db_uid      = EXCLUDED.study_db_uid,
@@ -59,7 +98,10 @@ _UPSERT_SQL = text("""
         last_update_time  = EXCLUDED.last_update_time,
         delete_indication = EXCLUDED.delete_indication,
         data_len          = EXCLUDED.data_len,
-        last_update       = EXCLUDED.last_update
+        last_update       = EXCLUDED.last_update,
+        attributes        = EXCLUDED.attributes,
+        critical_found    = EXCLUDED.critical_found,
+        critical_reported = EXCLUDED.critical_reported
 """)
 
 _REMOVE_OUT_OF_SCOPE_SQL = text("""
@@ -85,6 +127,11 @@ _HISTORY_SQL = text("""
 """)
 
 
+def _flag(value):
+    """Oracle's 1 / 0 / NULL as True / False / None."""
+    return None if value is None else bool(int(value))
+
+
 def run_sticky_notes_etl(pg_engine, oracle_source, go_live_date):
     job_name = "STICKY_NOTES_ETL"
     start_time = datetime.now()
@@ -106,13 +153,20 @@ def run_sticky_notes_etl(pg_engine, oracle_source, go_live_date):
 
     with pg_engine.connect() as conn:
         is_fresh_load = conn.execute(text("SELECT COUNT(*) FROM etl_sticky_notes")).scalar() == 0
+        classified = conn.execute(text("SELECT value FROM settings WHERE key = :k"),
+                                  {"k": CLASSIFIED_KEY}).scalar() == 'true'
 
     cutoff = go_live_date.strftime('%Y-%m-%d') if hasattr(go_live_date, 'strftime') else str(go_live_date)
-    params = {"cutoff": cutoff}
-    query = _NOTES_QUERY
-    if not is_fresh_load:
-        query += _RECENT_ONLY
+    params = {"cutoff": cutoff, "critical_since": CRITICAL_SINCE}
+    recent = ''
+    if not is_fresh_load and not classified:
+        # Once (migration 0195): every note since CRITICAL_SINCE again, so those already copied
+        # get their critical flags. About 52,000 rows in all: one light read.
+        params["cutoff"] = max(cutoff, CRITICAL_SINCE)
+    elif not is_fresh_load:
+        recent = _RECENT_ONLY
         params["lookback"] = (datetime.now() - timedelta(days=_LOOKBACK_DAYS)).strftime('%Y-%m-%d')
+    query = _NOTES_QUERY.format(recent=recent)
 
     ora_conn = OracleConnector.get_connection(oracle_source)
     cursor = ora_conn.cursor()
@@ -129,13 +183,20 @@ def run_sticky_notes_etl(pg_engine, oracle_source, go_live_date):
                 "user_name": user_name, "date_created": created,
                 "last_updated_by": updated_by, "last_update_time": updated_at,
                 "delete_indication": deleted, "data_len": data_len, "last_update": now,
-            } for data_uid, study_uid, user_name, created, updated_by, updated_at, deleted, data_len in batch]
+                "attributes": None if attributes is None else str(attributes).strip(),
+                "critical_found": _flag(found), "critical_reported": _flag(reported),
+            } for (data_uid, study_uid, user_name, created, updated_by, updated_at, deleted, data_len,
+                   attributes, found, reported) in batch]
             with pg_engine.begin() as conn:
                 conn.execute(_UPSERT_SQL, rows)
             total += len(rows)
 
         with pg_engine.begin() as conn:
             conn.execute(_REMOVE_OUT_OF_SCOPE_SQL)
+            if not classified:
+                conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true') "
+                                  "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
+                             {"k": CLASSIFIED_KEY})
         status = "SUCCESS"
         logging.info(f"Sticky Notes ETL complete: {total:,} rows")
 

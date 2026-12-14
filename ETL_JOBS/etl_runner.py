@@ -107,7 +107,7 @@ except ImportError:
 
 # Worker imports
 from etl_didb_studies      import (run_studies_etl, fill_original_ae, purge_cardiology, GATEWAY_STUDY_SQL,
-                                   apply_gateway_devices)
+                                   apply_gateway_devices, fill_critical_flags)
 from etl_series            import run_series_etl
 from etl_didb_raw_images   import run_raw_images_etl
 from etl_image_locations   import run_images_etl
@@ -436,6 +436,15 @@ def _perform_migration(engine):
             except Exception as _e:
                 _phase_failures.append("Original storing AE")
                 logger.error(f"🛑 Original storing AE not filled — continuing: {_e}", exc_info=True)
+            # Migration 0195: the PACS critical flag of 2026's studies, once (Report 41's critical
+            # results); the nightly copy reads it for the studies it reads.
+            try:
+                flagged = fill_critical_flags(engine, src)
+                if flagged:
+                    logger.info(f"✅ PACS critical flag filled on {flagged:,} studies")
+            except Exception as _e:
+                _phase_failures.append("Critical flags")
+                logger.error(f"🛑 PACS critical flags not filled — continuing: {_e}", exc_info=True)
             # Item 13, migration 0164: a gateway study whose scanner is a mapped device gets it as
             # its storing_ae. The copy does it for the studies it reads; this catches the ones
             # the fill just completed and those of a scanner mapped since.
