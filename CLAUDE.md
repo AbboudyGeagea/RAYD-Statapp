@@ -154,6 +154,11 @@ routes/
                                    attributes 113000 only. One-time catch-ups: settings
                                    critical_notes_classified, critical_flags_filled.
                                    Check against PACS: scripts/sql/critical_notes_check_oracle.sql
+                                   Speed (2026-12-14, a year 13.7 s -> 3.2 s, same rows): JIT off
+                                   per query (SET LOCAL, it compiled 4.4 s); first opens through
+                                   the (study_instance_uid, event_at) index, LIMIT 1 a study, the
+                                   readers as an array; exports read all types in one pass (one
+                                   type in SQL misled the planner: 210 s for OUT)
   report_ai.py                  — Report AI (/report/ai, stays a standalone page: operator 2026-11-18):
                                    storage, volume, device and referrer tabs. Forecasts from
                                    utils/forecasting.py (Prophet + a sequential correction on its

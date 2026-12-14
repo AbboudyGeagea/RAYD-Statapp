@@ -330,8 +330,7 @@ _RIS_NAME = """COALESCE(NULLIF(BTRIM(CONCAT({r}.first_name, ' ', {r}.last_name))
                 NULLIF(BTRIM({r}.common_name), ''))"""
 
 _SQL = """
-WITH {roles},
-studies AS MATERIALIZED (
+WITH studies AS MATERIALIZED (
     SELECT """ + _STUDY_COLS + """
     FROM etl_didb_studies s
     """ + _MODALITY_JOIN + """
@@ -340,7 +339,6 @@ studies AS MATERIALIZED (
       AND """ + _NOT_STUDIES + """
       AND UPPER(TRIM(COALESCE(s.storing_ae, ''))) <> ALL(CAST(:no_image_aes AS text[]))
       AND NULLIF(BTRIM(s.accession_number), '') IS NOT NULL
-      AND {only}
 ),""" + _ORD_CTE + """,
 notes AS MATERIALIZED (
     SELECT t.study_db_uid, MIN(t.date_created) AS note_at,
@@ -351,35 +349,13 @@ notes AS MATERIALIZED (
       AND t.delete_indication = 'N'
       AND t.data_len > 1
     GROUP BY t.study_db_uid
-),
-opens AS MATERIALIZED (
-    SELECT e.study_instance_uid AS uid, e.event_at, e.log_dbid, e.user_name, rl.role
-    FROM etl_pacs_audit_events e
-    JOIN role_lookup rl ON rl.login_id = UPPER(SPLIT_PART(e.user_name, '@', 1))
-    WHERE e.kind IN ('open', 'lock')
-      AND e.event_at >= :events_from
-      AND e.study_instance_uid IN (SELECT uid FROM studies)
-),
-first_open AS MATERIALIZED (
-    SELECT st.study_db_uid,
-           MIN(op.event_at) AS open_at,
-           (ARRAY_AGG(op.user_name ORDER BY op.event_at, op.log_dbid))[1] AS open_by,
-           MIN(op.event_at) FILTER (WHERE op.role = 'radiologists' AND op.event_at >= sg.signed_at)
-               AS open_after_signed_at,
-           (ARRAY_AGG(op.user_name ORDER BY op.event_at, op.log_dbid)
-                FILTER (WHERE op.role = 'radiologists' AND op.event_at >= sg.signed_at))[1]
-               AS open_after_signed_by
-    FROM studies st
-    JOIN opens op ON op.uid = st.uid
-    LEFT JOIN sig sg ON sg.acc = st.acc
-    GROUP BY st.study_db_uid
 )
 SELECT st.study_db_uid, st.acc AS accession, st.study_date, st.modality, st.is_er, st.patient_class,
        st.arrived_at, p.fallback_id AS mrn,
        COALESCE(od.proc_text, st.study_description) AS exam_type,
        COALESCE(od.org_name, st.pacs_unit, :unknown) AS unit,
        od.exam_done_at, fo.open_at, fo.open_by, n.note_at, n.note_by, sg.signed_at,
-       fo.open_after_signed_at, fo.open_after_signed_by, sg.approved_at,
+       fa.open_after_signed_at, fa.open_after_signed_by, sg.approved_at,
        {open_by}, {note_by}, {after_by},
        """ + _RIS_NAME.format(r='rs') + """ AS resident,
        """ + _RIS_NAME.format(r='ra') + """ AS radiologist
@@ -388,7 +364,32 @@ LEFT JOIN etl_patient_view p ON p.patient_db_uid = st.patient_db_uid
 LEFT JOIN ord od ON od.study_db_uid = st.study_db_uid
 LEFT JOIN sig sg ON sg.acc = st.acc
 LEFT JOIN notes n ON n.study_db_uid = st.study_db_uid
-LEFT JOIN first_open fo ON fo.study_db_uid = st.study_db_uid
+-- Each study's first open by a resident or radiologist, and its first open by a radiologist at
+-- or after Signed 1: read through the (study_instance_uid, event_at) index, stopping at the first
+-- match. Reading the period's 1.2 M opens and sorting them took 11 of 14 s on a year (bench of
+-- 2026-12-14); this reads a few rows a study. Who reads is a list read once (_readers): checked
+-- against a subquery, each event re-read the list (2.4 of the 3.1 s left).
+LEFT JOIN LATERAL (
+    SELECT e.event_at AS open_at, e.user_name AS open_by
+    FROM etl_pacs_audit_events e
+    WHERE e.study_instance_uid = st.uid
+      AND e.event_at >= :events_from
+      AND e.kind IN ('open', 'lock')
+      AND UPPER(SPLIT_PART(e.user_name, '@', 1)) = ANY(CAST(:readers AS text[]))
+    ORDER BY e.event_at, e.log_dbid
+    LIMIT 1
+) fo ON TRUE
+LEFT JOIN LATERAL (
+    SELECT e.event_at AS open_after_signed_at, e.user_name AS open_after_signed_by
+    FROM etl_pacs_audit_events e
+    WHERE sg.signed_at IS NOT NULL
+      AND e.study_instance_uid = st.uid
+      AND e.event_at >= GREATEST(sg.signed_at, :events_from)
+      AND e.kind IN ('open', 'lock')
+      AND UPPER(SPLIT_PART(e.user_name, '@', 1)) = ANY(CAST(:radiologists AS text[]))
+    ORDER BY e.event_at, e.log_dbid
+    LIMIT 1
+) fa ON TRUE
 LEFT JOIN std_resources_ris rs ON rs.resource_id_key = sg.signed_by_key
 LEFT JOIN std_resources_ris ra ON ra.resource_id_key = sg.approved_by_key
 ORDER BY st.study_date, st.arrived_at, st.study_db_uid
@@ -484,32 +485,38 @@ def _site_scope():
     return (study_site_sql('site'), {'site': site}) if site is not None else ('TRUE', {})
 
 
-def _only(category):
-    """The studies CTE's condition for one patient type (an export reads only its own)."""
-    er = er_study_sql('s.')
-    cls = "UPPER(BTRIM(COALESCE(s.patient_class, '')))"
-    return {None: 'TRUE', 'urgent': er,
-            'in': f"NOT {er} AND {cls} = 'I'", 'out': f"NOT {er} AND {cls} = 'O'"}[category]
-
-
 def _run(sql, params):
+    # JIT off for this query only (SET LOCAL: until the end of the transaction; a setting, not
+    # DDL). Postgres compiled Report 41's query for 4.4 of its 9.4 s over a year, more than the
+    # compiled code saved (bench of 2026-12-14, 66,000 studies, 2.2 M audit events).
+    db.session.execute(text("SET LOCAL jit = off"))
     result = db.session.execute(text(sql).execution_options(stream_results=True, yield_per=2000), params)
     for row in result.mappings():
         yield dict(row)
 
 
-def _stream(start, end, category=None):
-    """The period's exams, row by row through a server-side cursor: a whole history is several
-    hundred thousand rows, never held in memory at once."""
+def _readers():
+    """(resident and radiologist logins, radiologist logins): utils.pacs_roles' role lookup, read
+    once per query, logins upper case without @domain as the lookup keeps them."""
+    rows = db.session.execute(text(f"WITH {role_lookup_cte('role_lookup')} SELECT login_id, role FROM role_lookup")).all()
+    return [r[0] for r in rows], [r[0] for r in rows if r[1] == 'radiologists']
+
+
+def _stream(start, end):
+    """The period's exams of every patient type, row by row through a server-side cursor: a whole
+    history is several hundred thousand rows, never held in memory at once. An export keeps its own
+    type in Python: asked for one type in SQL, Postgres took the studies left for one row and read
+    the orders and reports once per study (210 s for a year's OUT file, bench of 2026-12-14)."""
     site_clause, site_params = _site_scope()
-    sql = _SQL.format(roles=role_lookup_cte('role_lookup'), site=site_clause, er=er_study_sql('s.'),
-                      only=_only(category),
+    readers, radiologists = _readers()
+    sql = _SQL.format(site=site_clause, er=er_study_sql('s.'),
                       open_by=_person_sql('fo.open_by', 'open_by'),
                       note_by=_person_sql('n.note_by', 'note_by'),
-                      after_by=_person_sql('fo.open_after_signed_by', 'open_after_signed_by'))
+                      after_by=_person_sql('fa.open_after_signed_by', 'open_after_signed_by'))
     params = {'start': start, 'end': end, 'unknown': UNKNOWN_UNIT, 'sticky': STICKY,
               'events_from': datetime.combine(start - timedelta(days=2), datetime.min.time()),
-              'no_image_aes': list(REPORTS_WITHOUT_IMAGES_AES), **site_params}
+              'no_image_aes': list(REPORTS_WITHOUT_IMAGES_AES), 'readers': readers,
+              'radiologists': radiologists, **site_params}
     return _run(sql, params)
 
 
@@ -1071,7 +1078,7 @@ def workbook(category, start, end, chosen, site_label):
         tally = Tally(category)
 
         def rows():
-            for row in _stream(start, end, category):
+            for row in _stream(start, end):
                 r = shape(row, known_from)
                 if r is None or r['category'] != category or not _kept(r, chosen):
                     continue
