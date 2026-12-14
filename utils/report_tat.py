@@ -81,11 +81,13 @@ sheet (% as percentages) and a Definitions sheet, one line per column.
 
 Speed: a year of RH studies is about 150,000, the history since 2019 several hundred thousand
 per patient type. Every source is read once, set-based, into materialized CTEs joined to the
-period's studies (the Super Report's method), never a lookup per study, and the rows stream
-through a server-side cursor: the page keeps the minutes (for the figures) and the first 500
-rows of each type; the Excel file writes each row as it comes (xlsxwriter constant_memory).
+period's studies (the Super Report's method), never a lookup per study. The query fills a
+temporary table and the rows stream from it through a server-side cursor (_run): the page keeps
+the minutes (for the figures) and the first 500 rows of each type; the Excel file writes each
+row as it comes (xlsxwriter constant_memory).
 """
 import io
+import itertools
 import statistics
 from datetime import date, datetime, timedelta
 
@@ -485,14 +487,31 @@ def _site_scope():
     return (study_site_sql('site'), {'site': site}) if site is not None else ('TRUE', {})
 
 
+_ROWS_TABLES = itertools.count(1)
+
+
 def _run(sql, params):
-    # JIT off for this query only (SET LOCAL: until the end of the transaction; a setting, not
-    # DDL). Postgres compiled Report 41's query for 4.4 of its 9.4 s over a year, more than the
-    # compiled code saved (bench of 2026-12-14, 66,000 studies, 2.2 M audit events).
+    """The query's rows, in its order, without holding them all in memory.
+
+    Not the query itself behind a server-side cursor: Postgres plans a cursor's query without
+    parallel workers, and on production that plan took 288 s for a year where the same query run
+    whole took 5.8 s (2026-12-14). The query fills a temporary table (it may run in parallel; the
+    table lives in the transaction, ON COMMIT DROP, as the Super Report's), then the cursor reads
+    that table, which is only a scan, in the query's order (rn)."""
+    # JIT off for this query only (SET LOCAL: until the end of the transaction). Postgres compiled
+    # Report 41's query for 4.4 of its 9.4 s over a year, more than the compiled code saved.
     db.session.execute(text("SET LOCAL jit = off"))
-    result = db.session.execute(text(sql).execution_options(stream_results=True, yield_per=2000), params)
+    table = f"pg_temp.r41_rows_{next(_ROWS_TABLES)}"
+    db.session.execute(text(f"DROP TABLE IF EXISTS {table}"))
+    db.session.execute(text(f"CREATE TEMP TABLE {table.split('.')[1]} ON COMMIT DROP AS "
+                            f"SELECT ROW_NUMBER() OVER () AS r41_rn, q.* FROM ({sql}) q"), params)
+    result = db.session.execute(text(f"SELECT * FROM {table} ORDER BY r41_rn")
+                                .execution_options(stream_results=True, yield_per=2000))
     for row in result.mappings():
-        yield dict(row)
+        row = dict(row)
+        del row['r41_rn']
+        yield row
+    db.session.execute(text(f"DROP TABLE IF EXISTS {table}"))
 
 
 def _readers():

@@ -158,7 +158,10 @@ routes/
                                    per query (SET LOCAL, it compiled 4.4 s); first opens through
                                    the (study_instance_uid, event_at) index, LIMIT 1 a study, the
                                    readers as an array; exports read all types in one pass (one
-                                   type in SQL misled the planner: 210 s for OUT)
+                                   type in SQL misled the planner: 210 s for OUT). The query fills
+                                   a temp table (ON COMMIT DROP) and the cursor reads that: a
+                                   server-side cursor's query gets no parallel workers, 288 s on
+                                   production vs 5.8 s whole (2026-12-14)
   report_ai.py                  — Report AI (/report/ai, stays a standalone page: operator 2026-11-18):
                                    storage, volume, device and referrer tabs. Forecasts from
                                    utils/forecasting.py (Prophet + a sequential correction on its
