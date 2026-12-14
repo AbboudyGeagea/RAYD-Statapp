@@ -437,6 +437,28 @@ def test_the_clock_starts_at_the_residents_first_open_inside_the_window(app, sql
     assert w['to_found'] == 40 and w['within_30'] == 'NO'
 
 
+def test_the_residents_open_is_the_same_login_exactly(app, sql):
+    """Operator 2026-12-14: as the hospital's query, LOWER(TRIM(login)) = LOWER(TRIM(signer));
+    the same name under another @domain is not the resident's open."""
+    other = exam(sql, 53, 'I', prelim_by='res.one@ad',
+                 opens=[(5, 'res.one@sj', 'open'), (20, 'RES.ONE@AD ', 'open')])
+    crit(sql, 53, 40)
+    r = critical_rows(app)[0][other]
+    assert r['open_at'] == m(5) and r['open_resident_at'] == m(20) and r['to_found'] == 20
+
+
+def test_ot_and_bmd_are_not_critical_results(app, sql):
+    """Operator 2026-12-14: the critical tab leaves out OT and BMD, as the other tabs do."""
+    kept = exam(sql, 54, 'I')
+    crit(sql, 54, 10)
+    for n, modality in ((55, 'OT'), (56, 'BMD')):
+        exam(sql, n, 'I')
+        sql("UPDATE etl_didb_studies SET storing_ae = 'NOT_MAPPED_41', study_modality = :m "
+            "WHERE study_db_uid = :u", m=modality, u=BASE + n)
+        crit(sql, n, 10)
+    assert list(critical_rows(app)[0]) == [kept]
+
+
 def test_within_30_states(app, sql):
     flag_only = exam(sql, 60, 'I', location='ER', critical_flag='Y', opens=[(5, 'res.one@ad', 'open')])
     no_open = exam(sql, 61, 'S')

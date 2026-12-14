@@ -427,7 +427,7 @@ studies AS MATERIALIZED (
     JOIN etl_didb_studies s ON s.study_db_uid = k.study_db_uid
     """ + _MODALITY_JOIN + """
     WHERE {site}
-      AND COALESCE(m.modality, s.study_modality, '') <> 'SR'
+      AND """ + _NOT_STUDIES + """
 ),""" + _ORD_CTE + """,
 wet AS MATERIALIZED (
     SELECT DISTINCT ON (e.study_instance_uid) e.study_instance_uid AS uid, e.user_name
@@ -517,8 +517,10 @@ def _stream_critical(start, end):
     """The period's critical results, the hospital's query's rows (a few hundred a year)."""
     site_clause, site_params = _site_scope()
     sql = _CRITICAL_SQL.format(site=site_clause, er=er_study_sql('s.'),
-                               open_login=staff_status.login_sql('e.user_name'),
-                               resident_login=staff_status.login_sql('cl.resident_login'),
+                               # the same login exactly, as the hospital's query compares them
+                               # (operator 2026-12-14), not staff_status's login without @domain
+                               open_login='LOWER(BTRIM(e.user_name))',
+                               resident_login='cl.resident_login',
                                resident_by=_person_sql('cl.resident_login', 'resident'),
                                open_by=_person_sql('op.open_by', 'open_by'),
                                note_by=_person_sql('c.note_by', 'note_by'))
@@ -837,7 +839,8 @@ def definitions(known_from=None, category=None):
     """[(term, meaning)] for the workbook's Definitions sheet and the page."""
     if category == CRITICAL:
         return [
-            ('Exams', 'RH studies with a critical note created in the period, or with the PACS critical flag and dated in the period; any patient type.'),
+            ('Exams', 'RH studies with a critical note created in the period, or with the PACS critical flag and dated in the period; any patient type; structured reports, OT and BMD left out.'),
+            ('Resident\'s first open', 'The first open by the very login that signed the wet read (the same login exactly, as in the hospital\'s query).'),
             ('Critical note', 'A sticky note or critical results message, not deleted, whose text holds CRITICAL and FOUND or REPORTED: decided in PACS by the nightly copy, the text is never copied. Known from 01-Jan-2026.'),
             ('First open: oldest data', critical_note(known_from)),
             ('Clocks', 'First opens are the reading station\'s clock, the notes the PACS server\'s.'),

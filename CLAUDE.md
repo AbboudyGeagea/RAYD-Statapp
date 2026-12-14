@@ -146,8 +146,10 @@ routes/
                                    ATTRIBUTES, other-than-113000 rows copied only when critical), or
                                    etl_didb_studies.critical_results_status on a study of the period;
                                    clock = first 'open' by the resident (first wetread login, else
-                                   rep_prelim_signed_by), else by anyone, in [LEAST(study date,
-                                   arrival) - 1 h, first note]; YES / NO / NO OPEN / NO NOTE.
+                                   rep_prelim_signed_by; the SAME login exactly, @domain included,
+                                   operator 2026-12-14), else by anyone, in [LEAST(study date,
+                                   arrival) - 1 h, first note]; YES / NO / NO OPEN / NO NOTE. SR, OT
+                                   and BMD left out, as on the other tabs.
                                    Sticky-note readers (Report 37, Report 41's column) keep
                                    attributes 113000 only. One-time catch-ups: settings
                                    critical_notes_classified, critical_flags_filled.
