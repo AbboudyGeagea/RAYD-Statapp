@@ -300,6 +300,8 @@ def app(database_url):
     flask_app.register_blueprint(report_39_bp)
     from routes.report_40 import report_40_bp
     flask_app.register_blueprint(report_40_bp)
+    from routes.report_41 import report_41_bp
+    flask_app.register_blueprint(report_41_bp)
     from routes.report_27 import report_27_bp
     flask_app.register_blueprint(report_27_bp)
     # HL7 Orders: reads the main database, keeps the header's hospital (2026-11-19)

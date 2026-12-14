@@ -119,6 +119,19 @@ routes/
                                    order creation on the RIS (etl_orders.order_created_at) to the
                                    appointment, by every rpt.exams dimension + ordering department;
                                    cancelled, scheduled more than once; utils/schedule_lead_time.py
+  report_41.py                  — Report 41, report turnaround by patient type (2026-12-14, migration
+                                   0194): RH exams Urgent (Report 38's ER rule) / IN (class I) / OUT
+                                   (class O), exam done, arrival, first open (audit), sticky note,
+                                   Signed 1 + resident and Approved + radiologist (RIS std_reports,
+                                   earliest over versions), first open by a radiologist after Signed 1;
+                                   minutes + YES/NO against utils/report_tat.LIMITS; one .xlsx per
+                                   patient type. Any period go-live..today (400 outside; opens on the
+                                   current year; "Since go-live" button). First opens only from the
+                                   audit copy, never before 01-Jan-2026 (OPEN_DATA_FLOOR; the copy is
+                                   NOT extended back, operator 2026-12-14: volume): earlier exams
+                                   blank there and not measured. Sources read once, set-based (no
+                                   per-study LATERAL), streamed (server-side cursor; xlsx in
+                                   constant_memory), page keeps 500 rows a type
   report_ai.py                  — Report AI (/report/ai, stays a standalone page: operator 2026-11-18):
                                    storage, volume, device and referrer tabs. Forecasts from
                                    utils/forecasting.py (Prophet + a sequential correction on its

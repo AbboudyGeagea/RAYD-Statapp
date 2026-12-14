@@ -1,0 +1,170 @@
+{% from '_report_filter_panel.html' import filter_panel_head, filter_panel %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>RAYD | Report turnaround by patient type</title>
+    <script src="{{ url_for('static', filename='js/tailwind.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap-icons.css') }}">
+    {{ filter_panel_head() }}
+    <style>
+        :root { --accent:#60a5fa; }
+        body  { font-family:'Inter',sans-serif; background:#181f1c; color:#e2e8f0; }
+        .card { background:#232b28; border:1px solid #28332e; border-radius:1.25rem; }
+        .kpi-card { background:#232b28; border:1px solid #28332e; border-radius:1rem; padding:1rem 1.25rem; }
+        .kpi-label { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.1em; color:#64748b; margin-bottom:0.25rem; }
+        .kpi-value { font-size:1.5rem; font-weight:900; color:#fff; line-height:1.2; }
+        .kpi-sub   { font-size:10px; color:#64748b; margin-top:0.25rem; }
+        .section-title { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.15em; color:var(--accent); margin-bottom:0.75rem; }
+        th { white-space:nowrap; font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; padding:0.45rem 0.55rem; text-align:left; }
+        td { padding:0.4rem 0.55rem; font-size:12px; vertical-align:top; white-space:nowrap; }
+        tbody tr { border-top:1px solid #28332e; }
+        .tab { padding:0.5rem 1rem; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.1em; color:#64748b; border-bottom:2px solid transparent; }
+        .tab.active { color:#fff; border-color:var(--accent); }
+        .yes { color:#34d399; font-weight:800; } .no { color:#f87171; font-weight:800; }
+        .xl-btn { width:100%; margin-top:0.5rem; background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.6rem 0; border-radius:0.9rem; font-weight:900; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; }
+        .xl-btn:hover { color:#e2e8f0; border-color:#60a5fa; }
+        body.light { background:#f0f4f8; color:#1a202c; }
+        body.light main { background:#f0f4f8!important; }
+        body.light .card, body.light .kpi-card { background:#ffffff; border-color:#e2e8f0; }
+        body.light .kpi-value, body.light .text-white { color:#1a202c!important; }
+        body.light .text-slate-400 { color:#4a5568!important; }
+        body.light tbody tr { border-color:#e2e8f0; }
+        body.light .tab.active { color:#1a202c; }
+        body.light .xl-btn { background:#fff; border-color:#e2e8f0; color:#475569; }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden">
+
+{% include '_header.html' %}
+
+{% macro num(v, suffix='') %}{% if v is none %}–{% else %}{{ v }}{{ suffix }}{% endif %}{% endmacro %}
+{% macro dmy(s) %}{{ s[8:10] }}/{{ s[5:7] }}/{{ s[:4] }}{% endmacro %}
+
+{% set since_go_live %}{% if go_live %}
+<div>
+    <button type="button" class="xl-btn" style="margin-top:0" onclick="r41SinceGoLive('{{ go_live.isoformat() }}', '{{ today }}')"
+            title="Every exam from go-live to today: a large query, the page takes longer">
+        <i class="bi bi-clock-history" aria-hidden="true"></i> Since go-live ({{ go_live.strftime('%d/%m/%Y') }})
+    </button>
+</div>{% endif %}{% endset %}
+
+<div class="flex flex-1 overflow-hidden">
+    {% call filter_panel(start, end, filters, after_dates=since_go_live) %}
+    <div class="rfp-block" aria-label="Excel downloads">
+        <span class="rfp-label">Excel, one file per patient type</span>
+        {% for key, label in categories %}
+        <button type="button" class="xl-btn" onclick="rfpExport('{{ url_for('report_41.export_xlsx', category=key) }}')">
+            <i class="bi bi-download" aria-hidden="true"></i> {{ label }} patients
+        </button>
+        {% endfor %}
+    </div>
+    {% endcall %}
+
+    <main class="flex-1 overflow-y-auto bg-[#181f1c] p-8">
+        <div class="mb-6">
+            <h1 class="text-2xl font-black text-white tracking-tight">Report turnaround by patient type</h1>
+            <p class="text-slate-400 text-sm">Each {{ site }} exam from exam done to the approved report, for Urgent, IN and OUT patients, exams dated {{ dmy(start) }} to {{ dmy(end) }}, against the hospital's limits.</p>
+        </div>
+
+        {% if not run_report %}
+        <div class="card p-6 text-sm text-slate-400">Choose the dates on the left and press <strong class="text-white">Generate</strong>. Each patient type has its own Excel download under the button.</div>
+        {% elif failed or summary is none %}
+        <div class="card p-6 text-sm text-slate-400">The report could not be loaded.</div>
+        {% else %}
+
+        <div class="flex gap-2 border-b border-[#28332e] mb-6" role="tablist">
+            {% for c in summary.categories %}
+            <button type="button" class="tab{% if loop.first %} active{% endif %}" role="tab" data-tab="{{ c.key }}"
+                    onclick="r41Tab('{{ c.key }}')">{{ c.label }} <span class="text-slate-500">({{ '{:,}'.format(c.exams) }})</span></button>
+            {% endfor %}
+        </div>
+
+        {% for c in summary.categories %}
+        <section id="r41-{{ c.key }}" class="r41-pane{% if not loop.first %} hidden{% endif %}" aria-label="{{ c.label }} patients">
+            <div class="card p-4 mb-6 text-xs text-slate-400 leading-relaxed">
+                <p><i class="bi bi-info-circle mr-1" style="color:var(--accent);"></i><strong class="text-white">{{ c.label }} patients.</strong> {{ open_note }}{% if c.open_unknown %} {{ '{:,}'.format(c.open_unknown) }} of these exams are before it: they are not counted as measured for the measures that start or end at first open.{% endif %}</p>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+                <div class="kpi-card"><p class="kpi-label">{{ c.label }} exams</p><p class="kpi-value">{{ '{:,}'.format(c.exams) }}</p><p class="kpi-sub">in the period</p></div>
+                {% for mz in c.measures %}
+                <div class="kpi-card">
+                    <p class="kpi-label">{{ mz.label }}</p>
+                    {% if mz.limit is not none %}
+                    <p class="kpi-value">{{ num(mz.within_pct, '%') }}</p>
+                    <p class="kpi-sub">within {{ mz.limit_label }} · median {{ num(mz.median, ' min') }} · {{ '{:,}'.format(mz.measured) }} measured</p>
+                    {% else %}
+                    <p class="kpi-value">{{ num(mz.median, ' min') }}</p>
+                    <p class="kpi-sub">median, no limit · {{ '{:,}'.format(mz.measured) }} measured</p>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+
+            {% if c.months %}
+            <div class="card p-5 mb-6 overflow-x-auto">
+                <p class="section-title">Per month</p>
+                <table class="w-full">
+                    <thead><tr><th>Month</th><th>Exams</th>
+                        {% for mz in c.measures %}<th>{{ mz.label }}{% if mz.limit is not none %} (≤ {{ mz.limit_label }}){% endif %}</th>{% endfor %}
+                    </tr></thead>
+                    <tbody>
+                    {% for mo in c.months %}
+                    <tr><td>{{ mo.month[5:7] }}/{{ mo.month[:4] }}</td><td>{{ '{:,}'.format(mo.exams) }}</td>
+                        {% for mz in mo.measures %}
+                        <td>{% if mz.limit is not none %}{{ num(mz.within_pct, '%') }} <span class="text-slate-500">· median {{ num(mz.median) }} min · {{ mz.measured }}</span>{% else %}median {{ num(mz.median) }} min <span class="text-slate-500">· {{ mz.measured }}</span>{% endif %}</td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+
+            <div class="card p-5 mb-6">
+                <p class="section-title">Exams</p>
+                <p class="text-xs text-slate-400 mb-3">{% if c.exams > rows_on_page %}The first {{ rows_on_page }} of {{ '{:,}'.format(c.exams) }} exams; the Excel file holds them all.{% else %}{{ '{:,}'.format(c.exams) }} exams.{% endif %} Dates dd/mm/yyyy hh:mm; minutes blank when a time is missing or out of order.</p>
+                {% if shown[c.key] %}
+                <div class="overflow-x-auto">
+                <table class="w-full">
+                    <thead><tr>{% for header, field, kind in c.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+                    <tbody>
+                    {% for row in shown[c.key] %}
+                    <tr>{% for value in row %}{% set field = c.columns[loop.index0][1] %}<td{% if field.endswith('_within') and value %} class="{{ 'yes' if value == 'YES' else 'no' }}"{% endif %}>{{ value }}</td>{% endfor %}</tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                </div>
+                {% else %}
+                <p class="text-sm text-slate-400">No {{ c.label }} exam in this period.</p>
+                {% endif %}
+            </div>
+        </section>
+        {% endfor %}
+
+        <div class="card p-5 mb-6 text-xs text-slate-400 leading-relaxed">
+            <p class="section-title">What each column is</p>
+            {% if summary.unclassified %}<p class="mb-2">{{ '{:,}'.format(summary.unclassified) }} exams of the period are none of the three (another patient class, or none) and are not counted.</p>{% endif %}
+            <dl class="grid grid-cols-1 md:grid-cols-[14rem_1fr] gap-x-4 gap-y-1">
+                {% for term, meaning in definitions %}<dt class="font-bold text-white">{{ term }}</dt><dd>{{ meaning }}</dd>{% endfor %}
+            </dl>
+        </div>
+        {% endif %}
+    </main>
+</div>
+
+<script>
+    function r41SinceGoLive(from, to) {
+        [['rfp-start', from], ['rfp-end', to]].forEach(function (pair) {
+            const el = document.getElementById(pair[0]);
+            if (el._flatpickr) el._flatpickr.setDate(pair[1], false); else el.value = pair[1];
+        });
+        document.getElementById('mainForm').submit();
+    }
+    function r41Tab(key) {
+        document.querySelectorAll('.r41-pane').forEach(p => p.classList.toggle('hidden', p.id !== 'r41-' + key));
+        document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === key));
+    }
+</script>
+</body>
+</html>
