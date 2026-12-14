@@ -1,17 +1,49 @@
-import json
 import io
 import csv
+import logging
 import pandas as pd
 from datetime import date
-from flask import Blueprint, render_template, request, Response, stream_with_context
+from flask import Blueprint, abort, render_template, request, Response, stream_with_context
 from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
 from utils.site_db import current_engine
 from utils.report_filters import REPORTS_WITHOUT_IMAGES_AES, study_site_sql
 from utils.site_db import default_site_id, served_site_id   # item 13a
+from utils.safe_export import attachment, csv_row
+
+logger = logging.getLogger(__name__)
 
 report_23_bp = Blueprint('report_23', __name__)
+
+
+def _iso_date(value, default):
+    """A yyyy-mm-dd date from the form (default when absent); anything else is a 400."""
+    if value in (None, ""):
+        return default
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat()
+    except ValueError:
+        abort(400, description="Dates are yyyy-mm-dd.")
+
+
+def _age(value):
+    """An age in years from the form, or a 400: float() on the raw value raised a 500."""
+    try:
+        age = float(value)
+    except (TypeError, ValueError):
+        abort(400, description="Age is a number of years.")
+    if not 0 <= age <= 150:
+        abort(400, description="Age is between 0 and 150.")
+    return age
+
+
+def _export_allowed():
+    """The licence's export switch, before any query runs: None, or the 403 response."""
+    from flask import current_app, jsonify
+    from routes.registry import check_license_limit
+    ok, msg = check_license_limit(current_app, 'export')
+    return None if ok else (jsonify({"error": msg}), 403)
 
 # Procedure codes are internal RIS/PACS identifiers and mean nothing to a reader —
 # every report shows the procedure DESCRIPTION instead, falling back to the raw code
@@ -170,13 +202,22 @@ def get_report_config(form):
                 " AND UPPER(COALESCE(m.room_name, '')) NOT LIKE '%SJH%'"
                 " AND UPPER(COALESCE(m.display_aetitle, '')) NOT LIKE '%SJH%'"
             ) if rh_site_id == default_site_id() else ""
+            site_filter = f" AND {study_site_sql('rh_site_id')}"
             base_sql = base_sql.replace(
                 "WHERE 1=1 AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')",
                 "WHERE 1=1 AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')"
-                f" AND {study_site_sql('rh_site_id')}"
-                f" AND UPPER(TRIM(COALESCE(s.storing_ae, ''))) NOT IN ({no_image_aes})"
+                + site_filter
+                + f" AND UPPER(TRIM(COALESCE(s.storing_ae, ''))) NOT IN ({no_image_aes})"
                 + sjh_guards
             )
+            # The patches above are text replacements on the stored query: if its text ever
+            # changes, a replacement silently does nothing. Most of them would only cost
+            # accuracy; a missing site filter would show another hospital's patients. So the
+            # report fails closed: no query, an error in the log (security review, 2026-12-14).
+            if site_filter not in base_sql:
+                logger.error("Report 23: the stored query (report_template 23) no longer has the "
+                             "text the site filter attaches to; the report is off until it is fixed.")
+                base_sql = None
     else:
         rh_site_id = served_site_id()
 
@@ -186,8 +227,8 @@ def get_report_config(form):
     default_start = db_gl.strftime('%Y-%m-%d') if db_gl else "2024-01-01"
     default_end = date.today().strftime('%Y-%m-%d')
 
-    start = form.get("start_date", default_start)
-    end   = form.get("end_date",   default_end)
+    start = _iso_date(form.get("start_date"), default_start)
+    end   = _iso_date(form.get("end_date"),   default_end)
 
     # Build extra WHERE clauses
     extra = []
@@ -212,11 +253,11 @@ def get_report_config(form):
 
     if form.get("f_age_min"):
         extra.append("age_at_exam >= :age_min")
-        params["age_min"] = float(form.get("f_age_min"))
+        params["age_min"] = _age(form.get("f_age_min"))
 
     if form.get("f_age_max"):
         extra.append("age_at_exam <= :age_max")
-        params["age_max"] = float(form.get("f_age_max"))
+        params["age_max"] = _age(form.get("f_age_max"))
 
     extra_where = (" AND " + " AND ".join(extra)) if extra else ""
 
@@ -262,9 +303,9 @@ def report_23():
                   AND s.study_date BETWEEN :s AND :e
             """), {"aes": list(REPORTS_WITHOUT_IMAGES_AES),
                    "s": start_date, "e": end_date}).scalar() or 0)
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            print(f"Error counting reports without images: {e}")
+            logger.exception("Report 23: counting reports without images failed")
 
         agg_sql = text(f"""
             {cte_base}
@@ -441,8 +482,9 @@ def report_23():
                         "mod_class_heatmap": mod_class_heatmap,
                         "age_mod": age_mod,
                     }
-        except Exception as e:
-            print(f"Error executing report: {e}")
+        except Exception:
+            db.session.rollback()
+            logger.exception("Report 23 failed")
 
     return render_template(
         "report_23.html",
@@ -461,15 +503,17 @@ def report_23():
 @report_23_bp.route('/report/23/export', methods=['POST'])
 @login_required
 def export_report_23():
-    from flask import current_app, jsonify
-    from routes.registry import check_license_limit
-    ok, msg = check_license_limit(current_app, 'export')
-    if not ok:
-        return jsonify({"error": msg}), 403
+    denied = _export_allowed()
+    if denied:
+        return denied
     base_sql, start_date, end_date, params, extra_where = get_report_config(request.form)
 
     if not base_sql:
         return Response("No query configured.", status=500)
+
+    from utils.audit import log_event
+    log_event('report_export', category='report', resource_type='report_23',
+              detail={'from': start_date, 'to': end_date})
 
     sql = text(f"""
         WITH base_data AS ({base_sql}), {_PROC_NAMES_CTE}
@@ -504,7 +548,7 @@ def export_report_23():
                 sql, params
             )
             for row in result:
-                writer.writerow(row)
+                writer.writerow(csv_row(row))
                 yield output.getvalue()
                 output.seek(0); output.truncate(0)
 
@@ -512,7 +556,7 @@ def export_report_23():
     return Response(
         stream_with_context(generate()),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": attachment(filename)}
     )
 
 
@@ -544,15 +588,23 @@ def conflict_count():
 
         from flask import jsonify
         return jsonify({'count': int(count), 'error': None})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
+        logger.exception("Patient ID conflict count failed")
         from flask import jsonify
-        return jsonify({'count': 0, 'error': str(e)})
+        return jsonify({'count': 0, 'error': 'The count could not be read.'})
 
 
 @report_23_bp.route('/patients/conflicts/export')
 @login_required
 def conflict_export():
+    # The rows carry patient IDs and birth dates: Report 23's own access (the blueprint's
+    # gate, routes/report_registry.py) and the licence's export switch.
+    denied = _export_allowed()
+    if denied:
+        return denied
+    from utils.audit import log_event
+    log_event('report_export', category='report', resource_type='patient_id_conflicts')
     # Fetch all rows and close the DB transaction before streaming the CSV.
     with current_engine().connect() as conn:
         rows = conn.execute(text(_CONFLICT_SQL)).mappings().fetchall()
@@ -565,8 +617,8 @@ def conflict_export():
                          'birth_date', 'sex', 'studies', 'last_update'])
         buf.seek(0); yield buf.getvalue(); buf.seek(0); buf.truncate(0)
         for r in rows:
-            writer.writerow([r['patient_db_uid'], r['patient_id'], r['fallback_id'],
-                             r['birth_date'], r['sex'], r['studies'], r['last_update']])
+            writer.writerow(csv_row([r['patient_db_uid'], r['patient_id'], r['fallback_id'],
+                                     r['birth_date'], r['sex'], r['studies'], r['last_update']]))
             buf.seek(0); yield buf.getvalue(); buf.seek(0); buf.truncate(0)
 
     return Response(
@@ -577,4 +629,7 @@ def conflict_export():
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report
-register_report(23, report_23_bp, report_23, export_report_23)
+# The conflict COUNT is a number the Super Report's card shows too, open to its readers;
+# the list behind it (conflict_export) needs Report 23.
+register_report(23, report_23_bp, report_23, export_report_23,
+                open_endpoints=('report_23.conflict_count',))

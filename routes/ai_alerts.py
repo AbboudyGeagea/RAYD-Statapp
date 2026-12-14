@@ -106,8 +106,8 @@ def alerts():
                     "msg": f"{ae}: {cnt} studies this week vs avg {avg:.0f} (z = {z:.1f}σ above normal)",
                 })
 
-    except Exception as e:
-        logger.error(f"[ai_alerts] error: {e}")
-        return jsonify({"alerts": [], "error": str(e)})
+    except Exception:
+        logger.exception("[ai_alerts] failed")
+        return jsonify({"alerts": [], "error": "The alerts could not be worked out."})
 
     return jsonify({"alerts": findings, "count": len(findings), "clean": len(findings) == 0})

@@ -513,6 +513,20 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
    it inside `use_site(default_site_id())` (freshness banner, Report 27, Report 37 monthly, the
    ETL Control Room), 2026-11-24.
 
+11. **Security is written in, not reviewed in** (operator, 2026-12-14, after a review of Reports
+   22/23/25; tests/test_report_security.py). Every route of a numbered report needs that report:
+   `register_report()` gates the whole blueprint (`open_endpoints=` for a route another page uses,
+   which then checks its own rule); a route that writes settings asks `can(user, 'settings')`.
+   An export checks the licence (`check_license_limit(app, 'export')`) BEFORE its query, writes
+   CSV cells through `utils/safe_export.csv_row`, opens xlsxwriter with `XLSX_TEXT_SAFE`, names
+   its file with `safe_export.attachment()` and calls `log_event('report_export', ...)`. Dates
+   and numbers from a request are parsed strictly (a 400, never a 500); errors go to
+   `logger.exception`, the browser gets a plain sentence, never `str(e)`. No DDL in request code.
+   SQL patched by text replacement fails closed when the text it attaches to is gone. Every
+   password set anywhere goes through `utils/passwords.password_problem` (10 characters, not the
+   username, not a common one); setting one for an account ends its sessions. Nothing sends real
+   patient data to an address typed into a form (tests/test_admin_security.py).
+
 ## Dev Workflow
 
 Local stack on a laptop (two databases, the PACS pointed at `oracle-disabled.invalid`, test

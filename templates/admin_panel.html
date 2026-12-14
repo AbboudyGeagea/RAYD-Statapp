@@ -408,7 +408,9 @@
                 method:'POST', headers:{'Content-Type':'application/json'},
                 body: JSON.stringify(_demoPayload(next))
             });
-            if ((await res.json()).status === 'ok') {
+            const out = await res.json();
+            if (out.status !== 'ok') { alert('Error: ' + (out.message || 'unknown')); return; }
+            {
                 btn.dataset.enabled = next ? 'true' : 'false';
                 btn.className = 'w-10 h-6 rounded-full border transition-all relative flex-shrink-0 ' +
                     (next ? 'bg-[#f59e0b] border-[#f59e0b]' : 'bg-transparent border-[#334155]');

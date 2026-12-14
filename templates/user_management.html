@@ -326,8 +326,8 @@
                 <label class="block"><span class="section-label text-[10px] font-black uppercase tracking-widest text-slate-500">Email</span>
                     <input name="email" type="email" class="text-input mt-1" maxlength="200" autocomplete="off"></label>
                 <label class="block"><span class="section-label text-[10px] font-black uppercase tracking-widest text-slate-500">Temporary password</span>
-                    <input name="password" type="text" class="text-input mt-1" required minlength="6" autocomplete="new-password">
-                    <span class="help">At least 6 characters. They change it the first time they sign in.</span></label>
+                    <input name="password" type="text" class="text-input mt-1" required minlength="10" autocomplete="new-password">
+                    <span class="help">At least 10 characters. They change it the first time they sign in.</span></label>
                 <label class="block"><span class="section-label text-[10px] font-black uppercase tracking-widest text-slate-500">Role</span>
                     <select name="role" class="role-select select-arrow mt-1" onchange="document.getElementById('create-role-help').textContent = ROLE_HELP[this.value] || ''">
                         {% for r in roles if r.key in assignable %}
@@ -700,7 +700,7 @@
     async function drawerSetPassword() {
         const uid = window._drawerUserId;
         const u = USERS[uid];
-        const pw = prompt(`Set new password for "${u.username}" (min 6 chars):`);
+        const pw = prompt(`Set new password for "${u.username}" (at least 10 characters):`);
         if (!pw) return;
         const data = await api('{{ url_for("admin.set_user_password") }}', {user_id: uid, password: pw});
         if (data.status === 'ok') toast('Password updated');

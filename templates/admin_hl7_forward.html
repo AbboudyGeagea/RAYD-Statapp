@@ -85,26 +85,16 @@
                     </div>
                 </form>
 
-                {% if sample_preview %}
                 <div class="card">
                     <div class="flex items-center justify-between mb-3">
-                        <h3 class="text-white text-sm font-black uppercase tracking-widest">Sample Message</h3>
-                        <span class="text-[10px] text-slate-500 font-bold uppercase tracking-widest">
-                            Last received: {{ sample_preview.received_at.strftime('%Y-%m-%d %H:%M') if sample_preview.received_at else '—' }}
-                        </span>
+                        <h3 class="text-white text-sm font-black uppercase tracking-widest">Test Message</h3>
                     </div>
                     <p class="text-[10px] text-slate-500 mb-3">
-                        The most recent raw HL7 message stored in the database.
-                        This is what "Send Test" will forward.
+                        What "Send Test" sends: a made-up order with no patient in it, so a test
+                        never sends a real patient's data to the address typed above.
                     </p>
-                    <pre>{{ sample_preview.raw_message }}</pre>
+                    <pre>{{ test_message }}</pre>
                 </div>
-                {% else %}
-                <div class="card text-center py-10">
-                    <i class="bi bi-inbox text-3xl text-slate-600"></i>
-                    <p class="text-slate-500 mt-3 text-sm">No HL7 messages received yet — sample not available.</p>
-                </div>
-                {% endif %}
 
             </div>
         </main>

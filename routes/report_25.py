@@ -77,13 +77,30 @@ def _load_shift_config():
         rows = db.session.execute(text(
             "SELECT key, value FROM settings WHERE key LIKE 'shift_%'"
         )).fetchall()
-        for key, val in rows:
-            k = key.replace('shift_', '')
-            if k in defaults:
-                defaults[k] = int(val)
     except Exception:
-        pass
+        db.session.rollback()
+        logger.exception("Report 25: shift settings could not be read; default hours used")
+        return defaults
+    for key, val in rows:
+        k = key.replace('shift_', '', 1)
+        if k not in defaults:
+            continue
+        hour = _shift_hour(val)
+        if hour is None:
+            logger.warning("Report 25: settings %s = %r is not an hour 0-23; default %s used",
+                           key, val, defaults[k])
+        else:
+            defaults[k] = hour
     return defaults
+
+
+def _shift_hour(value):
+    """An hour 0-23, or None."""
+    try:
+        hour = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return hour if 0 <= hour <= 23 else None
 
 
 # _sidebar_filters (date/class/modality/AE/location + RH site scope) now lives in
@@ -1264,8 +1281,14 @@ def export_report_25():
         return jsonify({"error": msg}), 403
     data, _, _ = get_gold_standard_data(request.values)
     if not data: return "Error", 400
+    from utils.audit import log_event
+    log_event('report_export', category='report', resource_type='report_25',
+              detail={'from': request.values.get('start_date'), 'to': request.values.get('end_date'),
+                      'rows': len(data['raw_df'])})
     output = io.BytesIO()
-    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+    # Text stays text: a device label or description from the PACS never runs as a formula.
+    from utils.safe_export import XLSX_TEXT_SAFE
+    with pd.ExcelWriter(output, engine='xlsxwriter', engine_kwargs={'options': XLSX_TEXT_SAFE}) as writer:
         data['raw_df'].drop(columns=['study_date_dt'], errors='ignore').to_excel(writer, index=False, sheet_name='RawData')
     output.seek(0)
     return send_file(output, as_attachment=True, download_name=f"RAYD_PRO_Export_{date.today()}.xlsx")
@@ -1273,25 +1296,40 @@ def export_report_25():
 @report_25_bp.route("/report/25/save-shifts", methods=["POST"])
 @login_required
 def save_shifts_25():
+    # The hours are the hospital's settings, read by every reader of Reports 25 and 36: the
+    # settings capability (utils.roles), as every other settings page (security review,
+    # 2026-12-14: any signed-in account could write them, unchecked).
     from flask import redirect
+    from utils.roles import can
+    if not can(current_user, 'settings'):
+        abort(403)
     keys = ['morning_start', 'morning_end', 'afternoon_start', 'afternoon_end', 'night_start', 'night_end']
+    hours = {}
     for k in keys:
-        val = request.form.get(k)
-        if val is not None:
-            existing = db.session.execute(
-                text("SELECT id FROM settings WHERE key = :k"), {"k": f"shift_{k}"}
-            ).fetchone()
-            if existing:
-                db.session.execute(
-                    text("UPDATE settings SET value = :v WHERE key = :k"),
-                    {"k": f"shift_{k}", "v": val}
-                )
-            else:
-                db.session.execute(
-                    text("INSERT INTO settings (key, value) VALUES (:k, :v)"),
-                    {"k": f"shift_{k}", "v": val}
-                )
+        raw = request.form.get(k)
+        if raw is None or raw == '':
+            continue
+        hour = _shift_hour(raw)
+        if hour is None:
+            abort(400, description=f"{k.replace('_', ' ')} is an hour from 0 to 23.")
+        hours[k] = str(hour)
+    for k, val in hours.items():
+        existing = db.session.execute(
+            text("SELECT id FROM settings WHERE key = :k"), {"k": f"shift_{k}"}
+        ).fetchone()
+        if existing:
+            db.session.execute(
+                text("UPDATE settings SET value = :v WHERE key = :k"),
+                {"k": f"shift_{k}", "v": val}
+            )
+        else:
+            db.session.execute(
+                text("INSERT INTO settings (key, value) VALUES (:k, :v)"),
+                {"k": f"shift_{k}", "v": val}
+            )
     db.session.commit()
+    from utils.audit import log_event
+    log_event('settings_change', category='settings', resource_type='report_25_shifts', detail=hours)
     return redirect(url_for('report_25.report_25'))
 
 @report_25_bp.route("/report/25/patient-journey")
@@ -1764,9 +1802,10 @@ def patient_journey_api():
             )
         return _json(resp)
 
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return _json({'studies': [], 'error': str(e)}), 500
+        logger.exception("Report 25: patient journey failed")
+        return _json({'studies': [], 'error': 'The patient journey could not be loaded.'}), 500
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report

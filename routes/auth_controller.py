@@ -1,16 +1,25 @@
 import uuid
 from datetime import datetime, timezone
 
+import logging
+
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash, current_app
 from flask_login import login_user, logout_user, current_user, login_required
 from werkzeug.security import check_password_hash, generate_password_hash
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 from db import User, UserPagePermission, UserAuditLog, active_sessions, db
+from utils.passwords import password_problem
 from utils.rate_limit import limiter
 from utils.roles import USER, can, is_superuser
 
+logger = logging.getLogger(__name__)
+
 auth_bp = Blueprint('auth', __name__)
+
+# Checked when the username is unknown, so a wrong username takes as long as a wrong password
+# and the answer's timing does not tell which usernames exist (security review, 2026-12-14).
+_NO_SUCH_USER_HASH = generate_password_hash('no such user', method='pbkdf2:sha256')
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -41,7 +50,7 @@ def _audit(action, target_user_id, detail=None, actor_id=None):
             ip_address=request.remote_addr,
         ))
     except Exception:
-        pass
+        logger.exception("auth: audit entry %s not written", action)
 
 
 def _open_session(user):
@@ -73,6 +82,8 @@ def _close_session():
 # ── register ─────────────────────────────────────────────────────────────────
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
+# Each registration is an account an administrator must review: a few per hour per client IP.
+@limiter.limit("5 per hour", methods=["POST"])
 def register():
     demo_mode, _ = _get_demo_settings()
     if demo_mode:
@@ -94,11 +105,17 @@ def register():
             flash('Passwords do not match.', 'danger')
             return render_template('register.html')
 
-        if len(password) < 6:
-            flash('Password must be at least 6 characters.', 'danger')
+        if len(username) > 80:
+            flash('The username is at most 80 characters.', 'danger')
             return render_template('register.html')
 
-        if User.query.filter_by(username=username).first():
+        problem = password_problem(password, username)
+        if problem:
+            flash(problem, 'danger')
+            return render_template('register.html')
+
+        # The same rule as an account an administrator creates: "Ana" and "ana" are one name.
+        if User.query.filter(func.lower(User.username) == username.lower()).first():
             flash('Username already taken.', 'danger')
             return render_template('register.html')
 
@@ -120,9 +137,9 @@ def register():
             flash('Registration submitted. An administrator will review your account shortly.', 'success')
             return redirect(url_for('auth.login'))
 
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            current_app.logger.error(f"REGISTRATION ERROR: {e}")
+            logger.exception("auth: registration failed")
             flash('A database error occurred. Please try again.', 'danger')
 
     return render_template('register.html')
@@ -146,7 +163,8 @@ def login():
 
         user = User.query.filter_by(username=username).first()
 
-        if not (user and check_password_hash(user.password_hash, password)):
+        password_ok = check_password_hash(user.password_hash if user else _NO_SUCH_USER_HASH, password)
+        if not (user and password_ok):
             flash('Invalid username or password.', 'danger')
             return render_template('login.html')
 
@@ -238,6 +256,8 @@ def logout():
 
 @auth_bp.route('/profile/password', methods=['GET', 'POST'])
 @login_required
+# The current password is asked for here: a borrowed session must not be able to guess it.
+@limiter.limit("5 per minute", methods=["POST"])
 def profile_password():
     if request.method == 'POST':
         current_pw  = request.form.get('current_password', '')
@@ -252,14 +272,18 @@ def profile_password():
             flash('New passwords do not match.', 'danger')
             return render_template('profile_password.html')
 
-        if len(new_pw) < 6:
-            flash('Password must be at least 6 characters.', 'danger')
+        problem = password_problem(new_pw, current_user.username, current_user.password_hash)
+        if problem:
+            flash(problem, 'danger')
             return render_template('profile_password.html')
 
         current_user.password_hash = generate_password_hash(new_pw, method='pbkdf2:sha256')
         current_user.must_change_password = False
         _audit('password_changed', current_user.id)
-        _close_session()
+        session.pop('sid', None)
+        # Every session of the account ends, not only this one: a new password signs out
+        # whoever was using the old one.
+        active_sessions.query.filter_by(user_id=current_user.id).delete()
         db.session.commit()
         logout_user()
         session.clear()

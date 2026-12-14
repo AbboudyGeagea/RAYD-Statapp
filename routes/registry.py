@@ -7,7 +7,6 @@ from .admin_controller   import admin_bp
 from .viewer_controller  import viewer_bp
 from .mapping_controller import mapping_bp
 from .saved_reports      import saved_reports_bp
-from .report_controller  import report_bp
 # Report modules self-register on import — just import them to trigger registration
 import routes.report_22   # noqa: F401
 import routes.report_23   # noqa: F401
@@ -266,7 +265,6 @@ def register_blueprints(app):
     app.register_blueprint(admin_bp,         url_prefix='/admin')
     app.register_blueprint(viewer_bp,        url_prefix='/viewer')
     app.register_blueprint(mapping_bp)
-    app.register_blueprint(report_bp)
     app.register_blueprint(preferences_bp)
     app.register_blueprint(docs_bp)
     app.register_blueprint(etl_gear_bp)

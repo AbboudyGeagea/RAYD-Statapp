@@ -342,7 +342,7 @@ def test_an_administrator_cannot_touch_a_cht_or_super_user_account(client, peopl
     admin = people('adm3', 'administrator')
     for victim in (people('v_cht', 'cht'), people('v_su', 'superuser')):
         assert client.post('/admin/users/disable', json={'user_id': victim}, headers=hdr(admin)).status_code == 400
-        assert client.post('/admin/users/set-password', json={'user_id': victim, 'password': 'abcdef'},
+        assert client.post('/admin/users/set-password', json={'user_id': victim, 'password': 'temp password 2'},
                            headers=hdr(admin)).status_code == 400
 
 
@@ -407,7 +407,7 @@ def test_tick_all_and_untick_all(client, app, people, sites):
 
 def test_an_administrator_adds_an_account_directly(client, app, people, sites):
     admin = people('adm7', 'administrator')
-    body = {'username': 'rt_new1', 'full_name': 'New One', 'password': 'temp123',
+    body = {'username': 'rt_new1', 'full_name': 'New One', 'password': 'temp password 1',
             'role': 'user', 'site_ids': [sites['RH']]}
     r = client.post('/admin/users/create', json=body, headers=hdr(admin))
     assert r.status_code == 200, r.get_json()
@@ -430,7 +430,7 @@ def test_an_administrator_adds_an_account_directly(client, app, people, sites):
 ])
 def test_a_direct_account_is_refused_when_wrong(client, people, sites, change, message):
     admin = people('adm8', 'administrator')
-    body = {'username': 'rt_new2', 'password': 'temp123', 'role': 'user', 'site_ids': [sites['RH']], **change}
+    body = {'username': 'rt_new2', 'password': 'temp password 1', 'role': 'user', 'site_ids': [sites['RH']], **change}
     if change.get('site_ids') == ['SJH']:
         body['site_ids'] = [sites['SJH']]
     r = client.post('/admin/users/create', json=body, headers=hdr(admin))
@@ -441,7 +441,7 @@ def test_an_account_that_made_others_can_still_be_deleted(client, app, people, s
     """created_by and user_sites.granted_by point at the account that made or granted;
     deleting it keeps what it made (migration 0152 set granted_by ON DELETE SET NULL)."""
     maker, boss = people('maker', 'superuser', ()), people('boss5', 'superuser', ())
-    r = client.post('/admin/users/create', json={'username': 'rt_new3', 'password': 'temp123', 'role': 'user',
+    r = client.post('/admin/users/create', json={'username': 'rt_new3', 'password': 'temp password 1', 'role': 'user',
                                                  'site_ids': [sites['RH']]}, headers=hdr(maker))
     made = r.get_json()['user_id']
     assert client.post('/admin/users/delete', json={'user_id': maker}, headers=hdr(boss)).status_code == 200
