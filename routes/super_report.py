@@ -32,7 +32,8 @@ from db import db
 from routes.insights_engine import run_dept_insights
 from routes.report_cache import cache_get, cache_put
 from utils.stats import _pct, _fmt
-from utils.radiologist_sql import ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE
+from utils.radiologist_sql import (ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE,
+                                   REPORT_ONCE, report_mod_join)
 from utils.tat_first_open import READERS_CTE, FIRST_OPEN_JOIN, TAT_MIN, audit_params
 from utils.imported_studies import imported_sql, local_sql
 
@@ -769,8 +770,8 @@ def _request_filters(args=None):
     return filters
 
 
-def _joins():
-    """The AE map (m) and patient (p) joins every study query here uses. Why the map join
+def _joins(alias="m"):
+    """The AE map (m, or alias) and patient (p) joins every study query here uses. Why the map join
     is LATERAL ... LIMIT 1: see _collect_data. station_name is the AE's "Display As" name.
     etl_patient_view.patient_db_uid is the PK, so p is 1:1.
     """
@@ -779,7 +780,7 @@ def _joins():
         f"SELECT m0.modality, {_ae_label('m0')} AS station_name "
         "FROM aetitle_modality_map m0 "
         "WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.original_storing_ae)) "
-        "ORDER BY m0.id LIMIT 1) m ON TRUE"
+        f"ORDER BY m0.id LIMIT 1) {alias} ON TRUE"
     )
     pj = "LEFT JOIN etl_patient_view p ON p.patient_db_uid = s.patient_db_uid"
     return mj, pj
@@ -1266,14 +1267,18 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # study-date bound of the page's WHERE is swapped for the final-date one; every other
     # filter applies as on the rest of the page.
     rad_where = where_any.replace("s.study_date BETWEEN :start AND :end", FINAL_IN_RANGE, 1)
+    # A report on a scanned-document study (OT) counts under its real modality, and not at all
+    # when its accession is already counted on a study with images, as on Report 36.
+    rad_where += " AND " + REPORT_ONCE
+    rad_mj = report_mod_join(_joins("m0")[0], "station_name")
     # Its studies (both kinds, by final date) differ from the page's: read once on their own,
     # and only when the matrix is shown (otherwise each query is cut short by :rad_on).
     rad_on = want("rad_matrix")
     if rad_on:
         rad_src, rad_mj, rad_pj, rad_where = _studies_once(
-            "sr_rad_studies", rad_where, params, mj_view, pj_view)
+            "sr_rad_studies", rad_where, params, rad_mj, pj_view)
     else:
-        rad_src, rad_mj, rad_pj = "etl_didb_studies", mj_view, pj_view
+        rad_src, rad_pj = "etl_didb_studies", pj_view
     _PAM_SR = ALIAS_JOIN
     _RAD = RAD_NAME
     _RAD_OK = "TRUE " + RAD_OK

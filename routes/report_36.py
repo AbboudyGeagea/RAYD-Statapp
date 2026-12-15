@@ -5,7 +5,7 @@ Report 36 — Radiology Reporting Analytics.
 
 Split out of Report 25's "Radiologists" tab (CHN). Same panels, same numbers:
 statistical insights, TAT heatmap (radiologist x modality), peer ranking,
-reports per radiologist (by modality / AE / month / procedure), and reporting
+reports per radiologist (by modality / month / procedure), and reporting
 cadence (signing density + daily log). Plus the current unread backlog grouped
 by the PACS "assign to radiologist" value (DIDB_STUDIES.ASSIGN_TO_DOCTOR).
 
@@ -35,7 +35,8 @@ from sqlalchemy import text
 from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
 from routes.insights_engine import run_rad_insights
-from utils.radiologist_sql import MOD_JOIN, ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE, NOT_SR
+from utils.radiologist_sql import (MOD_JOIN, ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE, NOT_SR,
+                                   REPORT_MOD_JOIN, REPORT_ONCE)
 from utils.tat_first_open import (READERS_CTE, FIRST_OPEN_JOIN, IN_AUDIT, TAT_MIN,
                                   audit_params, audit_window)
 
@@ -58,9 +59,6 @@ def _filters(form_data):
     if form_data.get("mod_enabled") == "on" and form_data.getlist("modality"):
         params["modalities"] = tuple(form_data.getlist("modality"))
         sec += " AND UPPER(TRIM(m.modality)) IN :modalities"
-    if form_data.get("ae_enabled") == "on" and form_data.getlist("aetitle"):
-        params["aetitles"] = tuple(form_data.getlist("aetitle"))
-        sec += " AND s.original_storing_ae IN :aetitles"
     if form_data.get("loc_enabled") == "on" and form_data.getlist("patient_location"):
         params["locations"] = tuple(form_data.getlist("patient_location"))
         sec += " AND s.patient_location IN :locations"
@@ -92,10 +90,10 @@ def _rad_cards(params, sec):
             {TAT_MIN} AS total_tat_min,
             COALESCE(pm.duration_minutes, 0) AS proc_duration,
             COALESCE(pm.clinical_rvu, 1.0) AS clinical_rvu
-        FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
+        FROM etl_didb_studies s {REPORT_MOD_JOIN} {ALIAS_JOIN}
         LEFT JOIN procedure_duration_map pm ON UPPER(TRIM(s.procedure_code)) = UPPER(TRIM(pm.procedure_code))
         {FIRST_OPEN_JOIN}
-        WHERE {FINAL_IN_RANGE}
+        WHERE {FINAL_IN_RANGE} AND {REPORT_ONCE}
           AND {NOT_SR}
           AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
           {sec} {RAD_OK}
@@ -148,7 +146,7 @@ def _rad_cards(params, sec):
 
 
 def _volume_matrix(params, sec):
-    """Reports per radiologist × modality / AE title / month / top procedures."""
+    """Reports per radiologist × modality / month / top procedures."""
     def q(sql):
         return [dict(r) for r in db.session.execute(text(sql), params).mappings().fetchall()]
 
@@ -157,20 +155,10 @@ def _volume_matrix(params, sec):
             SELECT {RAD_NAME} AS radiologist,
                    COALESCE(UPPER(m.modality), UPPER(s.study_modality), 'Unknown') AS dim,
                    COUNT(DISTINCT s.study_db_uid) AS cnt
-            FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
-            WHERE {FINAL_IN_RANGE}
+            FROM etl_didb_studies s {REPORT_MOD_JOIN} {ALIAS_JOIN}
+            WHERE {FINAL_IN_RANGE} AND {REPORT_ONCE}
               AND {NOT_SR}
               AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
-              {sec} {RAD_OK}
-            GROUP BY 1, 2 ORDER BY 1, 3 DESC
-        """),
-        "by_aetitle": q(f"""
-            SELECT {RAD_NAME} AS radiologist,
-                   COALESCE(s.original_storing_ae, 'Unknown') AS dim,
-                   COUNT(DISTINCT s.study_db_uid) AS cnt
-            FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
-            WHERE {FINAL_IN_RANGE}
-              AND {NOT_SR}
               {sec} {RAD_OK}
             GROUP BY 1, 2 ORDER BY 1, 3 DESC
         """),
@@ -192,9 +180,9 @@ def _volume_matrix(params, sec):
                        UPPER(TRIM(s.procedure_code)) AS code,
                        pd.descr,
                        s.study_db_uid
-                FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
+                FROM etl_didb_studies s {REPORT_MOD_JOIN} {ALIAS_JOIN}
                 LEFT JOIN proc_desc pd ON pd.code = UPPER(TRIM(s.procedure_code))
-                WHERE {FINAL_IN_RANGE}
+                WHERE {FINAL_IN_RANGE} AND {REPORT_ONCE}
                   AND {NOT_SR}
                   AND NULLIF(TRIM(s.procedure_code), '') IS NOT NULL
                   {sec} {RAD_OK}
@@ -212,8 +200,8 @@ def _volume_matrix(params, sec):
             SELECT {RAD_NAME} AS radiologist,
                    TO_CHAR(DATE(s.rep_final_timestamp), 'YYYY-MM') AS dim,
                    COUNT(DISTINCT s.study_db_uid) AS cnt
-            FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
-            WHERE {FINAL_IN_RANGE}
+            FROM etl_didb_studies s {REPORT_MOD_JOIN} {ALIAS_JOIN}
+            WHERE {FINAL_IN_RANGE} AND {REPORT_ONCE}
               AND {NOT_SR}
               AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
               {sec} {RAD_OK}
@@ -233,8 +221,8 @@ def _shift_patterns(params, sec):
         SELECT {RAD_NAME} AS radiologist,
                s.rep_final_timestamp,
                s.accession_number
-        FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
-        WHERE {FINAL_IN_RANGE}
+        FROM etl_didb_studies s {REPORT_MOD_JOIN} {ALIAS_JOIN}
+        WHERE {FINAL_IN_RANGE} AND {REPORT_ONCE}
           AND {NOT_SR}
           {sec} {RAD_OK}
         ORDER BY 1, 2
@@ -403,11 +391,11 @@ def get_radiology_data(form_data):
         logger.exception("Failed to build radiologist performance cards")
         db.session.rollback()
 
-    rad_volume_matrix = {"by_modality": [], "by_aetitle": [], "by_procedure": [], "by_month": []}
+    rad_volume_matrix = {"by_modality": [], "by_procedure": [], "by_month": []}
     try:
         rad_volume_matrix = _volume_matrix(params, sec)
     except Exception:
-        logger.exception("Failed to build radiologist × modality/AE/procedure volume matrix")
+        logger.exception("Failed to build radiologist × modality/procedure volume matrix")
         db.session.rollback()
 
     shift_patterns, ts_rows = {}, []
@@ -486,8 +474,8 @@ def cadence_cell():
         SELECT s.accession_number,
                s.rep_final_timestamp,
                COALESCE(UPPER(m.modality), UPPER(s.study_modality), 'Unknown') AS modality
-        FROM etl_didb_studies s {MOD_JOIN} {ALIAS_JOIN}
-        WHERE {FINAL_IN_RANGE}
+        FROM etl_didb_studies s {REPORT_MOD_JOIN} {ALIAS_JOIN}
+        WHERE {FINAL_IN_RANGE} AND {REPORT_ONCE}
           AND {NOT_SR}
           AND {RAD_NAME} = :rad
           AND EXTRACT(ISODOW FROM s.rep_final_timestamp) = :isodow

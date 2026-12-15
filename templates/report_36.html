@@ -86,18 +86,6 @@
             </div>
 
             <div>
-                <label class="sidebar-label">AE Title</label>
-                <select name="aetitle" multiple class="select2-js w-full"
-                        data-filter-key="aetitles"
-                        data-selected="{{ request.args.getlist('aetitle') | join('||') }}">
-                </select>
-                <label class="inline-flex items-center mt-2 cursor-pointer">
-                    <input type="checkbox" name="ae_enabled" checked class="w-4 h-4 bg-black border-zinc-800 rounded text-blue-600">
-                    <span class="ml-2 text-[10px] font-black text-zinc-500 uppercase">Apply Filter</span>
-                </label>
-            </div>
-
-            <div>
                 <label class="sidebar-label">Patient Location</label>
                 <select name="patient_location" multiple class="select2-js w-full"
                         data-filter-key="locations"
@@ -370,12 +358,10 @@
                             <div style="display:inline-flex;border:1px solid #3f3f46;border-radius:6px;overflow:hidden;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;">
                                 <button id="r25-rad-toggle-mod" onclick="r25RadToggle('mod')"
                                     style="padding:4px 12px;background:rgba(96,165,250,0.15);color:#60a5fa;border:none;cursor:pointer;">By Modality</button>
-                                <button id="r25-rad-toggle-ae" onclick="r25RadToggle('ae')"
-                                    style="padding:4px 12px;background:transparent;color:#71717a;border:none;cursor:pointer;">By AE Title</button>
                                 <button id="r25-rad-toggle-month" onclick="r25RadToggle('month')"
                                     style="padding:4px 12px;background:transparent;color:#71717a;border:none;cursor:pointer;">By Month</button>
                             </div>
-                            <button onclick="r25ExportCsv()" title="Export modality/AE table as CSV"
+                            <button onclick="r25ExportCsv()" title="Export the modality and month tables as CSV"
                                 style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;background:transparent;border:1px solid #3f3f46;border-radius:6px;color:#71717a;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;"
                                 onmouseover="this.style.borderColor='#60a5fa';this.style.color='#60a5fa';"
                                 onmouseout="this.style.borderColor='#3f3f46';this.style.color='#71717a';">
@@ -501,15 +487,12 @@
                     window.r25RadToggle = function(mode) {
                         _r25Mode = mode;
                         const btnMod   = document.getElementById('r25-rad-toggle-mod');
-                        const btnAe    = document.getElementById('r25-rad-toggle-ae');
                         const btnMonth = document.getElementById('r25-rad-toggle-month');
                         const act   = 'background:rgba(96,165,250,0.15);color:#60a5fa;padding:4px 12px;border:none;cursor:pointer;';
                         const inact = 'background:transparent;color:#71717a;padding:4px 12px;border:none;cursor:pointer;';
                         btnMod.style.cssText   = (mode==='mod'   ? act : inact);
-                        btnAe.style.cssText    = (mode==='ae'    ? act : inact);
                         if (btnMonth) btnMonth.style.cssText = (mode==='month' ? act : inact);
                         const rows = mode==='mod' ? (RAD_VOL.by_modality||[])
-                                   : mode==='ae'  ? (RAD_VOL.by_aetitle||[])
                                    :                (RAD_VOL.by_month||[]);
                         r25DrawCrossTab(rows, mode==='month');
                     };
@@ -616,8 +599,6 @@
                     window.r25ExportCsv = function() {
                         const sections = [
                             ['=== By Modality ===', ..._r25CsvSection(RAD_VOL.by_modality||[], 'Modality', false)],
-                            [],
-                            ['=== By AE Title ===', ..._r25CsvSection(RAD_VOL.by_aetitle||[], 'AE Title', false)],
                             [],
                             ['=== By Month ===',    ..._r25CsvSection(RAD_VOL.by_month||[],    'Month',    true)],
                         ];

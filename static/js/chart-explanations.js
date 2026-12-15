@@ -317,7 +317,7 @@ const ChartExplanations = {
     'sr-rad-matrix': {
       title: 'Reports per Radiologist',
       purpose: 'Final reports per radiologist, by modality, origin or month, with a procedure breakdown.',
-      valueMeaning: 'A report counts on the day it was finalized, not the study day, as on Report 36. Radiologist = the PACS signing physician’s name, else the final signer, merged through the physician aliases. Cell = distinct studies. By Origin counts each report once: External = imported study (accession starts with Import-), ER = emergency patient class, Local = all the rest. The procedure table covers the 60 most frequent procedures.',
+      valueMeaning: 'A report counts on the day it was finalized, not the study day, as on Report 36. Radiologist = the PACS signing physician’s name, else the final signer, merged through the physician aliases. Cell = distinct studies. A report on a study that holds only a scanned document (OT in PACS) counts under the modality its procedure usually has, and once only when the same accession also has a signed report on a study with images. OT is left for procedures with no known modality. By Origin counts each report once: External = imported study (accession starts with Import-), ER = emergency patient class, Local = all the rest. The procedure table covers the 60 most frequent procedures.',
       interpretation: 'Reports with no radiologist name are left out, so totals can be below the study count. Reports on imported studies are counted here, unlike in the study volumes. An imported study later matched to a local order counts as Local.'
     },
     'sr-volume': {
@@ -575,8 +575,8 @@ const ChartExplanations = {
     },
     'r36-volume': {
       title: 'Reports per Radiologist',
-      purpose: 'How many final reports each radiologist signed in the period, split by modality, AE or month.',
-      valueMeaning: 'Rows = the chosen split, columns = radiologists, cells = final reports signed in the period (counted on the day they were finalized). By Month uses the month of the final signature. At CHN the AE is the modality group, so By AE Title mirrors By Modality. Shading is relative to each radiologist’s own busiest row, so it shows where each person’s work goes, not who did more. TOTAL row and column add up the table. CSV exports all three splits; PDF prints what is on screen.',
+      purpose: 'How many final reports each radiologist signed in the period, split by modality or month.',
+      valueMeaning: 'Rows = the chosen split, columns = radiologists, cells = final reports signed in the period (counted on the day they were finalized). A report on a study that holds only a scanned document (OT in PACS) counts under the modality its procedure usually has, and once only when the same accession also has a signed report on a study with images. OT is left for procedures with no known modality. By Month uses the month of the final signature. Shading is relative to each radiologist’s own busiest row, so it shows where each person’s work goes, not who did more. TOTAL row and column add up the table. CSV exports both splits; PDF prints what is on screen.',
       interpretation: 'Shows who carries which part of the workload. Use By Month to spot absences, holidays or a shift of work between radiologists. The grand total equals the Final Reports counter at the top of the page.'
     },
     'r36-procedures': {

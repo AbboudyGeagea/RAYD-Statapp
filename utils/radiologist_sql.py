@@ -8,6 +8,14 @@ is aliased `s`; NOT_SR also needs MOD_JOIN (alias `m`) in the same query.
 Rule: a report is counted on the day it was FINALIZED, not the study day.
   Study 01/01, final 03/01 -> not counted on 01/01; counted once on 03/01.
 Every radiologist table must use these same fragments so their counts agree.
+
+OT (customer, 2026-12-15): an OT study is one PACS holds only a scanned document for
+(ETL Phase 2b). Report 36 and the Super Report's radiologist tables read it through
+report_mod_join / REPORT_ONCE:
+  - its modality is the one its procedure code usually has on studies with images
+    (stays OT when the code has none);
+  - it is left out when the same accession also has a final report on a study with
+    images: that is one report, counted there.
 """
 
 MOD_JOIN = ("LEFT JOIN aetitle_modality_map m "
@@ -32,6 +40,44 @@ RAD_OK = (f"AND {RAD_NAME} NOT IN ('','Unknown')"
 # Same as DATE(s.rep_final_timestamp) BETWEEN :start AND :end, but index-friendly
 FINAL_IN_RANGE = ("s.rep_final_timestamp >= CAST(:start AS date) "
                   "AND s.rep_final_timestamp < CAST(:end AS date) + 1")
+
+_IS_OT = "UPPER(TRIM(s.original_storing_ae)) = 'OT'"
+
+
+def report_mod_join(map_join, *columns):
+    """The alias `m` of a radiologist table, its modality being the report's real one (OT: see
+    above). map_join: the AE-map join under the alias `m0`; columns: its other columns to keep."""
+    keep = "".join(f", m0.{c}" for c in columns)
+    return f"""{map_join}
+        LEFT JOIN (
+            SELECT DISTINCT ON (code) code, modality
+            FROM (SELECT UPPER(TRIM(procedure_code)) AS code, study_modality AS modality, COUNT(*) AS n
+                  FROM etl_didb_studies
+                  WHERE study_modality NOT IN ('', 'OT', 'SR') AND procedure_code <> ''
+                  GROUP BY 1, 2) by_code
+            ORDER BY code, n DESC, modality
+        ) usual ON {_IS_OT} AND usual.code = UPPER(TRIM(s.procedure_code))
+        CROSS JOIN LATERAL (
+            SELECT CASE WHEN {_IS_OT} THEN COALESCE(usual.modality, 'OT')
+                        ELSE COALESCE(m0.modality, s.study_modality) END AS modality{keep}
+        ) m"""
+
+
+# MOD_JOIN for the queries that count final reports
+REPORT_MOD_JOIN = report_mod_join(
+    "LEFT JOIN aetitle_modality_map m0 "
+    "ON UPPER(TRIM(s.original_storing_ae)) = UPPER(TRIM(m0.aetitle))", "exclude_from_stats")
+
+# False for an OT study whose accession is already counted on a study with images. That study
+# must be one a radiologist table counts (final, signer known), so no report is lost.
+REPORT_ONCE = f"""NOT ({_IS_OT} AND NULLIF(TRIM(s.accession_number), '') IS NOT NULL AND EXISTS (
+            SELECT 1 FROM etl_didb_studies d
+            WHERE d.accession_number = s.accession_number
+              AND d.study_db_uid <> s.study_db_uid
+              AND d.study_modality NOT IN ('', 'OT', 'SR')
+              AND d.rep_final_timestamp IS NOT NULL
+              AND COALESCE(NULLIF(TRIM(CONCAT(d.signing_physician_first_name,' ',
+                  d.signing_physician_last_name)),''), NULLIF(d.rep_final_signed_by,'')) IS NOT NULL))"""
 
 # SR = PACS-generated structured report, not a real study (needs MOD_JOIN)
 NOT_SR = "COALESCE(m.modality, s.study_modality, '') != 'SR'"
