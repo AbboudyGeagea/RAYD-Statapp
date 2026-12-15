@@ -316,9 +316,9 @@ const ChartExplanations = {
     },
     'sr-rad-matrix': {
       title: 'Reports per Radiologist',
-      purpose: 'Final reports per radiologist, by modality, AE title or month, with a procedure breakdown.',
-      valueMeaning: 'A report counts on the day it was finalized, not the study day, as on Report 36. Radiologist = the PACS signing physician’s name, else the final signer, merged through the physician aliases. Cell = distinct studies. The procedure table covers the 60 most frequent procedures.',
-      interpretation: 'Reports with no radiologist name are left out, so totals can be below the study count.'
+      purpose: 'Final reports per radiologist, by modality, origin or month, with a procedure breakdown.',
+      valueMeaning: 'A report counts on the day it was finalized, not the study day, as on Report 36. Radiologist = the PACS signing physician’s name, else the final signer, merged through the physician aliases. Cell = distinct studies. By Origin counts each report once: External = imported study (accession starts with Import-), ER = emergency patient class, Local = all the rest. The procedure table covers the 60 most frequent procedures.',
+      interpretation: 'Reports with no radiologist name are left out, so totals can be below the study count. Reports on imported studies are counted here, unlike in the study volumes. An imported study later matched to a local order counts as Local.'
     },
     'sr-volume': {
       title: 'Volume & Trends',

@@ -368,9 +368,8 @@ function srRadMatrixInit(radData) {
     _srRadData = radData;
     const card = document.getElementById('super-rad-matrix-card');
     const hasMod  = (radData.by_modality  || []).length > 0;
-    const hasAe   = (radData.by_aetitle   || []).length > 0;
     const hasProc = (radData.by_procedure || []).length > 0;
-    if (!hasMod && !hasAe && !hasProc) { card.style.display = 'none'; return; }
+    if (!hasMod && !hasProc) { card.style.display = 'none'; return; }
     card.style.display = '';
     srRadToggle('mod');
     srBuildProcTable();
@@ -379,15 +378,15 @@ function srRadMatrixInit(radData) {
 window.srRadToggle = function(mode) {
     _srRadMode = mode;
     const btnMod   = document.getElementById('sr-rad-toggle-mod');
-    const btnAe    = document.getElementById('sr-rad-toggle-ae');
+    const btnOrig  = document.getElementById('sr-rad-toggle-origin');
     const btnMonth = document.getElementById('sr-rad-toggle-month');
     const active   = 'background:rgba(96,165,250,0.15);color:#60a5fa;';
     const inactive = 'background:transparent;color:#64748b;';
     btnMod.style.cssText   = (mode === 'mod'   ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
-    btnAe.style.cssText    = (mode === 'ae'    ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
+    btnOrig.style.cssText  = (mode === 'origin' ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
     if (btnMonth) btnMonth.style.cssText = (mode === 'month' ? active : inactive) + 'padding:4px 12px;border:none;cursor:pointer;';
     const rows = mode === 'mod'   ? (_srRadData.by_modality || [])
-               : mode === 'ae'    ? (_srRadData.by_aetitle  || [])
+               : mode === 'origin' ? (_srRadData.by_origin || [])
                :                    (_srRadData.by_month     || []);
     srDrawCrossTab(rows, mode === 'month');
 };
@@ -624,7 +623,7 @@ window.srExportCsv = function() {
     const sections = [
         ['=== By Modality ===', ..._srCsvSection(_srRadData.by_modality||[], 'Modality', false)],
         [],
-        ['=== By AE Title ===', ..._srCsvSection(_srRadData.by_aetitle||[],  'AE Title', false)],
+        ['=== By Origin ===',   ..._srCsvSection(_srRadData.by_origin||[],   'Origin',   false)],
         [],
         ['=== By Month ===',    ..._srCsvSection(_srRadData.by_month||[],     'Month',    true)],
     ];

@@ -794,6 +794,7 @@ _STUDY_COLS = (
     "referring_physician_last_name", "patient_class", "age_at_exam", "insert_time",
     "rep_final_timestamp", "rep_final_signed_by", "study_instance_uid",
     "signing_physician_first_name", "signing_physician_last_name", "procedure_code",
+    "accession_number",
 )
 # The joins of a query reading a temporary table: m and p are its own columns.
 _ONCE_MJ = ("CROSS JOIN LATERAL (SELECT s.m_modality AS modality, "
@@ -1260,7 +1261,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .fetchall()
     )
 
-    # ── Radiologist matrix: reports × modality / AE title / procedure ─
+    # ── Radiologist matrix: reports × modality / origin / procedure / month ─
     # CHN rule (utils/radiologist_sql.py): a report counts on the day it was FINALIZED, so the
     # study-date bound of the page's WHERE is swapped for the final-date one; every other
     # filter applies as on the rest of the page.
@@ -1295,19 +1296,25 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .fetchall()
     )
 
-    rad_ae_rows = (
+    # Where the exam came from, each report once: External = imported (the accession rule of
+    # utils/imported_studies.py; an import matched to a CHN order since has a local accession,
+    # so it is Local), then ER by patient class, then Local. No split by AE title: CHN has no
+    # device identity (CLAUDE.md convention 3), it only repeated the modality.
+    rad_origin_rows = (
         db.session.execute(
             text(
                 f"""
         SELECT {_RAD} AS radiologist,
-               COALESCE(m.station_name, s.original_storing_ae, 'Unknown') AS dim,
+               CASE WHEN {imported_sql("s")} THEN 'External'
+                    WHEN {er_filter} THEN 'ER'
+                    ELSE 'Local' END AS dim,
                COUNT(DISTINCT s.study_db_uid) AS cnt
         FROM {rad_src} s {rad_mj} {rad_pj} {_PAM_SR}
         WHERE {rad_where} AND {_RAD_OK} AND :rad_on
         GROUP BY 1, 2 ORDER BY 1, 3 DESC
     """
             ),
-            {**params, "rad_on": want("rad_matrix")},
+            {**params, **pc_params, "rad_on": want("rad_matrix")},
         )
         .mappings()
         .fetchall()
@@ -1408,7 +1415,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         "modality_series": [dict(r) for r in modality_series],
         "rad_matrix": {
             "by_modality": [dict(r) for r in rad_mod_rows],
-            "by_aetitle": [dict(r) for r in rad_ae_rows],
+            "by_origin": [dict(r) for r in rad_origin_rows],
             "by_procedure": [dict(r) for r in rad_proc_rows],
             "by_month": [dict(r) for r in rad_month_rows],
         },

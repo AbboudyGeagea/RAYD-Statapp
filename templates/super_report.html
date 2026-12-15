@@ -422,17 +422,17 @@
                         <h4 class="text-[#60a5fa] text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
                             <i class="bi bi-person-check"></i> Reports per Radiologist<i class="bi bi-info-circle chart-info-icon" data-explain="sr-rad-matrix" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i>
                         </h4>
-                        <!-- Modality / AE Title toggle + export -->
+                        <!-- Modality / Origin / Month toggle + export -->
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                             <div style="display:inline-flex;border:1px solid #28332e;border-radius:6px;overflow:hidden;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;">
                                 <button id="sr-rad-toggle-mod" onclick="srRadToggle('mod')"
                                     style="padding:4px 12px;background:rgba(96,165,250,0.15);color:#60a5fa;border:none;cursor:pointer;">By Modality</button>
-                                <button id="sr-rad-toggle-ae" onclick="srRadToggle('ae')"
-                                    style="padding:4px 12px;background:transparent;color:#64748b;border:none;cursor:pointer;">By AE Title</button>
+                                <button id="sr-rad-toggle-origin" onclick="srRadToggle('origin')"
+                                    style="padding:4px 12px;background:transparent;color:#64748b;border:none;cursor:pointer;">By Origin</button>
                                 <button id="sr-rad-toggle-month" onclick="srRadToggle('month')"
                                     style="padding:4px 12px;background:transparent;color:#64748b;border:none;cursor:pointer;">By Month</button>
                             </div>
-                            <button onclick="srExportCsv()" title="Export modality/AE table as CSV"
+                            <button onclick="srExportCsv()" title="Export the modality, origin and month tables as CSV"
                                 class="sr-export-btn">
                                 <i class="bi bi-download"></i> CSV
                             </button>
@@ -442,7 +442,7 @@
                             </button>
                         </div>
                     </div>
-                    <!-- Modality / AE cross-tab -->
+                    <!-- Modality / origin / month cross-tab -->
                     <div id="sr-rad-xtab"></div>
 
                     <!-- Procedure cross-tab -->
