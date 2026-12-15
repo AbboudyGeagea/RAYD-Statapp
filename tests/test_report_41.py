@@ -1,6 +1,6 @@
 """
 tests/test_report_41.py — Report 41, report turnaround by patient type (Urgent / IN / OUT),
-utils/report_tat.py, migration 0194.
+utils/report_41.py, migration 0194.
 
 Patient type in the order Urgent (Report 38's ER rule), IN, OUT; the columns from the RIS (exam
 done, signed 1, approved and who), PACS (arrival, sticky note) and the audit copy (first open,
@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 
 from conftest import grant_report
-from utils import report_tat as tat
+from utils import report_41 as tat
 
 ADMIN = {'X-Test-Role': 'administrator'}
 DAY = date(2026, 10, 5)
@@ -102,9 +102,22 @@ def exam(sql, n, patient_class='I', location='W3', arrived=0, done=-10, signed=N
 
 
 def build(app):
+    """Every tab, each its own tat.build() as the page asks for them, gathered as
+    ({tab: rows}, {'categories': [three types' figures], 'critical': ..., 'unclassified', ...})."""
     from utils.rh_scope import rh_scope
+    rows, tabs = {}, {}
     with app.app_context(), rh_scope():
-        return tat.build(date(2026, 10, 1), date(2026, 10, 31))
+        for key, _ in tat.EXPORTS:
+            rows[key], tabs[key] = tat.build(date(2026, 10, 1), date(2026, 10, 31), key)
+    first = tabs[tat.CATEGORIES[0][0]]
+    for key, _ in tat.CATEGORIES:
+        assert tabs[key]['counts'] == first['counts'] and tabs[key]['unclassified'] == first['unclassified']
+    for key, _ in tat.CATEGORIES:            # unfiltered: a type's count is its tab's exams
+        assert first['counts'][key] == tabs[key]['tab']['exams']
+    summary = {'categories': [tabs[k]['tab'] for k, _ in tat.CATEGORIES],
+               'critical': tabs[tat.CRITICAL]['tab'], 'unclassified': first['unclassified'],
+               'open_known_from': first['open_known_from']}
+    return rows, summary
 
 
 # ── the rules ─────────────────────────────────────────────────────────────────
@@ -207,13 +220,23 @@ def test_the_page_runs_on_generate_and_shows_three_types(client, sql):
     exam(sql, 7, 'I', signed=200, approved=900, opens=[(20, 'res.one@ad', 'open')])
     page = client.get('/report/41', headers=ADMIN).get_data(as_text=True)
     assert 'press <strong class="text-white">Generate</strong>' in page
+    for key in ('urgent', 'in', 'out', 'critical'):         # every tab shown before Generate
+        assert f'data-tab="{key}"' in page
     r = client.get('/report/41', headers=ADMIN, query_string=PERIOD)
     assert r.status_code == 200
     page = r.get_data(as_text=True)
     assert 'could not be loaded' not in page
-    assert f'ACC{BASE + 7}' in page and 'MRN7' in page
+    assert 'id="r41-urgent"' in page and 'id="r41-in"' not in page      # the first tab only
+    assert f'ACC{BASE + 7}' not in page
+    assert 'IN <span class="text-slate-500">(1)</span>' in page          # the other types' counts
     for key in ('urgent', 'in', 'out'):
         assert f"/report/41/export.xlsx?category={key}" in page
+    page = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'in'}).get_data(as_text=True)
+    assert 'id="r41-in"' in page and 'id="r41-urgent"' not in page
+    assert f'ACC{BASE + 7}' in page and 'MRN7' in page
+    assert 'name="tab" id="rfp-hidden-tab" value="in"' in page           # Generate stays on the tab
+    assert client.get('/report/41', headers=ADMIN,
+                      query_string={**PERIOD, 'tab': 'nope'}).status_code == 400
 
 
 def test_one_workbook_per_patient_type(client, sql):
@@ -292,7 +315,7 @@ def test_first_open_is_known_from_the_copy_never_before_2026(app, client, sql):
     note = ('First open and first open after Signed 1 come from the PACS audit trail; the oldest '
             'data is 06-Oct-2026. Before that date these columns are blank.')
     page = client.get('/report/41', query_string=PERIOD, headers=ADMIN).get_data(as_text=True)
-    assert page.count(note) == 4                     # each tab's header, and the definitions
+    assert page.count(note) == 2                     # the open tab's header, and the definitions
     from openpyxl import load_workbook
     r = client.post('/report/41/export.xlsx?category=in', data=PERIOD, headers=ADMIN)
     definitions = [c.value for c in load_workbook(io.BytesIO(r.data))['Definitions']['B']]
@@ -554,9 +577,13 @@ def test_each_tab_has_its_own_download_and_the_critical_tab(client, sql):
     acc = exam(sql, 72, 'I', opens=[(5, 'res.one@ad', 'open')])
     crit(sql, 72, 20)
     page = client.get('/report/41', headers=ADMIN, query_string=PERIOD).get_data(as_text=True)
+    for key in ('urgent', 'in', 'out', 'critical'):                       # left panel
+        assert f"/report/41/export.xlsx?category={key}" in page
+    assert page.count('Download Excel') == 1                              # the open tab's
+    page = client.get('/report/41', headers=ADMIN,
+                      query_string={**PERIOD, 'tab': 'critical'}).get_data(as_text=True)
     assert 'data-tab="critical"' in page and 'id="r41-critical"' in page
-    for key in ('urgent', 'in', 'out', 'critical'):
-        assert page.count(f"/report/41/export.xlsx?category={key}") == 2     # left panel + the tab
-    assert page.count('Download Excel') == 4
+    assert page.count("/report/41/export.xlsx?category=critical") == 2    # left panel + the tab
+    assert page.count('Download Excel') == 1
     pane = page[page.index('id="r41-critical"'):]
     assert acc in pane and 'class="yes"' in pane

@@ -3,7 +3,7 @@ routes/report_41.py — Report 41, report turnaround by patient type (Urgent / I
 
 The hospital's request of 14 Dec 2026: each exam's path from exam done to the approved report,
 for Urgent, IN and OUT patients at RH, against its limits, as three separate Excel files. What
-each column is: utils/report_tat.py.
+each column is: utils/report_41.py.
 
 A report like every other (CLAUDE.md rule 8): catalogue row and licence entry from migration
 0194, registered below (which gates every route on the report, rule 11), opened at /viewer/41,
@@ -20,7 +20,7 @@ from flask import Blueprint, Response, abort, current_app, jsonify, render_templ
 from flask_login import current_user, login_required
 
 from db import db
-from utils import report_tat as tat
+from utils import report_41 as tat
 from utils.roles import can_open_report
 from utils.safe_export import attachment
 from utils.site_db import served_site_id, site_code
@@ -93,25 +93,28 @@ def report_41():
     real query, not something to run on opening."""
     _require_access()
     start, end, chosen = _read_filters()
+    tab = request.values.get('tab') or tat.CATEGORIES[0][0]
+    if tab not in tat.EXPORT_LABEL:
+        abort(400, 'Unknown tab')
     run = bool(request.values.get('start_date'))
     rows, summary, failed = None, None, False
     if run:
         from utils.audit import log_event
         log_event('report_run', category='report', resource_type='report_41',
-                  detail={'from': start.isoformat(), 'to': end.isoformat(),
+                  detail={'from': start.isoformat(), 'to': end.isoformat(), 'tab': tab,
                           'filters': {k: sorted(v) for k, v in chosen.items()}})
         try:
-            rows, summary = tat.build(start, end, chosen)
+            rows, summary = tat.build(start, end, tab, chosen)
         except Exception:
             db.session.rollback()
             logger.exception('Report 41 failed')
             failed = True
-    shown = {}
+    shown = []
     if rows is not None:
-        for c in summary['categories'] + [summary['critical']]:
-            shown[c['key']] = [[tat.cell(r, field, kind) for _, field, kind in c['columns']]
-                               for r in rows[c['key']][:tat.ROWS_ON_PAGE]]
+        shown = [[tat.cell(r, field, kind) for _, field, kind in summary['tab']['columns']]
+                 for r in rows[:tat.ROWS_ON_PAGE]]
     return render_template('report_41.html', start=start.isoformat(), end=end.isoformat(),
+                           tab=tab, tabs=tat.EXPORTS,
                            summary=summary, shown=shown, run_report=run, failed=failed,
                            filters=_panel_filters(summary), rows_on_page=tat.ROWS_ON_PAGE,
                            definitions=tat.definitions(summary['open_known_from'] if summary else None),

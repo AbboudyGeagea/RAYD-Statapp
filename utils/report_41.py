@@ -1,5 +1,5 @@
 """
-utils/report_tat.py — Report 41, report turnaround by patient type (Urgent / IN / OUT).
+utils/report_41.py — Report 41, report turnaround by patient type (Urgent / IN / OUT).
 
 THE REQUEST (quality, 14 Dec 2026): monitor the turnaround of radiology reports for IN, OUT and
 Urgent patients, RH only, "similar to the data collection used for critical results", as three
@@ -81,14 +81,18 @@ sheet (% as percentages) and a Definitions sheet, one line per column.
 
 Speed: a year of RH studies is about 150,000, the history since 2019 several hundred thousand
 per patient type. Every source is read once, set-based, into materialized CTEs joined to the
-period's studies (the Super Report's method), never a lookup per study. The query fills a
+period's studies (the Super Report's method), never a lookup per study. The page reads one tab
+at a time (build(..., tab)): the period's studies and their patient type first, into a
+temporary table, then the heavy query for that one type (_period_studies). The query fills a
 temporary table and the rows stream from it through a server-side cursor (_run): the page keeps
 the minutes (for the figures) and the first 500 rows of each type; the Excel file writes each
 row as it comes (xlsxwriter constant_memory).
 """
 import io
 import itertools
+import logging
 import statistics
+import time
 from datetime import date, datetime, timedelta
 
 import xlsxwriter
@@ -103,6 +107,8 @@ from utils.safe_export import XLSX_TEXT_SAFE
 from utils.site_db import served_site_id
 from utils.sticky_notes import person_name
 from utils.tat_bands import _NOT_STUDIES
+
+logger = logging.getLogger(__name__)
 
 TITLE = 'Report turnaround by patient type'
 UNKNOWN_UNIT = 'Department unknown'
@@ -331,8 +337,16 @@ _MODALITY_JOIN = """LEFT JOIN LATERAL (
 _RIS_NAME = """COALESCE(NULLIF(BTRIM(CONCAT({r}.first_name, ' ', {r}.last_name)), ''),
                 NULLIF(BTRIM({r}.common_name), ''))"""
 
-_SQL = """
-WITH studies AS MATERIALIZED (
+# The period's studies with their patient type (classify() in SQL), read once into a temporary
+# table and ANALYZEd before the heavy query reads one type of them (_period_studies). Asked for
+# one type inside the query itself, Postgres expected one study (it cannot guess how many the ER
+# rule leaves) and read the orders and reports once per study: 210 s for a year's OUT.
+_PERIOD_STUDIES = """
+SELECT x.*,
+       CASE WHEN x.is_er THEN 'urgent'
+            WHEN UPPER(BTRIM(x.patient_class)) = 'I' THEN 'in'
+            WHEN UPPER(BTRIM(x.patient_class)) = 'O' THEN 'out' END AS category
+FROM (
     SELECT """ + _STUDY_COLS + """
     FROM etl_didb_studies s
     """ + _MODALITY_JOIN + """
@@ -341,6 +355,11 @@ WITH studies AS MATERIALIZED (
       AND """ + _NOT_STUDIES + """
       AND UPPER(TRIM(COALESCE(s.storing_ae, ''))) <> ALL(CAST(:no_image_aes AS text[]))
       AND NULLIF(BTRIM(s.accession_number), '') IS NOT NULL
+) x"""
+
+_SQL = """
+WITH studies AS MATERIALIZED (
+    SELECT * FROM {studies} WHERE category = :category
 ),""" + _ORD_CTE + """,
 notes AS MATERIALIZED (
     SELECT t.study_db_uid, MIN(t.date_created) AS note_at,
@@ -521,22 +540,41 @@ def _readers():
     return [r[0] for r in rows], [r[0] for r in rows if r[1] == 'radiologists']
 
 
-def _stream(start, end):
-    """The period's exams of every patient type, row by row through a server-side cursor: a whole
-    history is several hundred thousand rows, never held in memory at once. An export keeps its own
-    type in Python: asked for one type in SQL, Postgres took the studies left for one row and read
-    the orders and reports once per study (210 s for a year's OUT file, bench of 2026-12-14)."""
+_STUDIES_TABLE = 'r41_studies'
+
+
+def _period_studies(start, end):
+    """The period's studies with their patient type into a temporary table (ON COMMIT DROP), with
+    its statistics. Returns {patient type key or None: exams}."""
     site_clause, site_params = _site_scope()
+    db.session.execute(text(f"DROP TABLE IF EXISTS pg_temp.{_STUDIES_TABLE}"))
+    db.session.execute(text(f"CREATE TEMP TABLE {_STUDIES_TABLE} ON COMMIT DROP AS "
+                            + _PERIOD_STUDIES.format(site=site_clause, er=er_study_sql('s.'))),
+                       {'start': start, 'end': end,
+                        'no_image_aes': list(REPORTS_WITHOUT_IMAGES_AES), **site_params})
+    db.session.execute(text(f"ANALYZE pg_temp.{_STUDIES_TABLE}"))
+    return dict(db.session.execute(text(
+        f"SELECT category, COUNT(*) FROM pg_temp.{_STUDIES_TABLE} GROUP BY category")).all())
+
+
+def _stream(start, end, category):
+    """(one patient type's exams of the period, row by row, {patient type or None: exams}). The
+    rows come through a server-side cursor (_run): a whole history is several hundred thousand
+    rows, never held in memory at once."""
+    db.session.execute(text("SET LOCAL jit = off"))
+    started = time.perf_counter()
+    counts = _period_studies(start, end)
+    logger.info('Report 41: the period\'s studies %s..%s in %.1f s: %s', start, end,
+                time.perf_counter() - started, counts)
     readers, radiologists = _readers()
-    sql = _SQL.format(site=site_clause, er=er_study_sql('s.'),
+    sql = _SQL.format(studies=f'pg_temp.{_STUDIES_TABLE}',
                       open_by=_person_sql('fo.open_by', 'open_by'),
                       note_by=_person_sql('n.note_by', 'note_by'),
                       after_by=_person_sql('fa.open_after_signed_by', 'open_after_signed_by'))
-    params = {'start': start, 'end': end, 'unknown': UNKNOWN_UNIT, 'sticky': STICKY,
+    params = {'category': category, 'unknown': UNKNOWN_UNIT, 'sticky': STICKY,
               'events_from': datetime.combine(start - timedelta(days=2), datetime.min.time()),
-              'no_image_aes': list(REPORTS_WITHOUT_IMAGES_AES), 'readers': readers,
-              'radiologists': radiologists, **site_params}
-    return _run(sql, params)
+              'readers': readers, 'radiologists': radiologists}
+    return _run(sql, params), counts
 
 
 def _stream_critical(start, end):
@@ -725,49 +763,50 @@ def _kept(r, chosen):
     return all(str(r.get(f)) in v for f, v in chosen.items())
 
 
-def build(start, end, chosen=None):
-    """(the first ROWS_ON_PAGE exams of each tab, the figures). One pass over the period's exams,
-    one over its critical results. chosen: {'modality' | 'unit': set of values}."""
+def build(start, end, tab, chosen=None):
+    """(the first ROWS_ON_PAGE exams of the tab, the figures) for ONE tab: a patient type
+    (urgent, in, out) or the critical results. Each tab is its own query (operator 2026-12-15:
+    the page ran all four on every Generate). chosen: {'modality' | 'unit': set of values}.
+
+    summary: {'tab': the tab's figures, 'counts': {type: exams of the period} (patient-type tabs,
+    before the filters), 'unclassified', 'open_known_from', 'options'}."""
     chosen = {k: set(v) for k, v in (chosen or {}).items() if v}
+    started = time.perf_counter()
     known_from = open_known_from()
-    tallies = {key: Tally(key) for key, _ in CATEGORIES}
-    shown = {key: [] for key, _ in EXPORTS}
+    shown = []
     options = {field: set() for field, *_ in FILTERS}
-    unclassified = 0
-    for row in _stream(start, end):
-        r = shape(row, known_from)
+    if tab == CRITICAL:
+        tally, counts = CriticalTally(), {}
+        rows, shape_row = _stream_critical(start, end), shape_critical
+    else:
+        tally = Tally(tab)
+        rows, counts = _stream(start, end, tab)
+        shape_row = shape
+    for row in rows:
+        r = shape_row(row, known_from)
         if r is None:
-            unclassified += 1
             continue
         for field in options:
             if r.get(field):
                 options[field].add(str(r[field]))
         if not _kept(r, chosen):
             continue
-        tallies[r['category']].add(r)
-        if len(shown[r['category']]) < ROWS_ON_PAGE:
-            shown[r['category']].append(r)
-    critical = CriticalTally()
-    for row in _stream_critical(start, end):
-        r = shape_critical(row, known_from)
-        for field in options:
-            if r.get(field):
-                options[field].add(str(r[field]))
-        if not _kept(r, chosen):
-            continue
-        critical.add(r)
-        if len(shown[CRITICAL]) < ROWS_ON_PAGE:
-            shown[CRITICAL].append(r)
-    summary = {'unclassified': unclassified, 'open_known_from': known_from,
-               'options': {f: sorted(v) for f, v in options.items()}, 'categories': [],
-               'critical': {'key': CRITICAL, 'label': CRITICAL_LABEL, **critical.figures(),
-                            'months': critical.months(), 'columns': columns(CRITICAL),
-                            'window': CRITICAL_WINDOW_MIN}}
-    for key, label in CATEGORIES:
-        t = tallies[key]
-        summary['categories'].append({'key': key, 'label': label, **t.figures(),
-                                      'open_unknown': t.open_unknown, 'months': t.months(),
-                                      'columns': columns(key)})
+        tally.add(r)
+        if len(shown) < ROWS_ON_PAGE:
+            shown.append(r)
+    if tab == CRITICAL:
+        figures = {'key': CRITICAL, 'label': CRITICAL_LABEL, **tally.figures(),
+                   'months': tally.months(), 'columns': columns(CRITICAL),
+                   'window': CRITICAL_WINDOW_MIN}
+    else:
+        figures = {'key': tab, 'label': CATEGORY_LABEL[tab], **tally.figures(),
+                   'open_unknown': tally.open_unknown, 'months': tally.months(),
+                   'columns': columns(tab)}
+    logger.info('Report 41 %s %s..%s: %d exams in %.1f s', tab, start, end, figures['exams'],
+                time.perf_counter() - started)
+    summary = {'tab': figures, 'counts': {k: counts.get(k, 0) for k, _ in CATEGORIES},
+               'unclassified': counts.get(None, 0), 'open_known_from': known_from,
+               'options': {f: sorted(v) for f, v in options.items()}}
     return shown, summary
 
 
@@ -1097,7 +1136,7 @@ def workbook(category, start, end, chosen, site_label):
         tally = Tally(category)
 
         def rows():
-            for row in _stream(start, end):
+            for row in _stream(start, end, category)[0]:
                 r = shape(row, known_from)
                 if r is None or r['category'] != category or not _kept(r, chosen):
                     continue

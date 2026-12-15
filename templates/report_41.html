@@ -48,7 +48,7 @@
 
 
 <div class="flex flex-1 overflow-hidden">
-    {% call filter_panel(start, end, filters) %}
+    {% call filter_panel(start, end, filters, hidden={'tab': tab}) %}
     <div class="rfp-block" aria-label="Excel downloads">
         <span class="rfp-label">Excel, one file per tab</span>
         {% for key, label in categories %}
@@ -65,24 +65,27 @@
             <p class="text-slate-400 text-sm">Each {{ site }} exam from exam done to the approved report, for Urgent, IN and OUT patients, exams dated {{ dmy(start) }} to {{ dmy(end) }}, against the hospital's limits; and the critical results of the period.</p>
         </div>
 
+        {# One tab at a time (operator 2026-12-15): each tab is its own query, run on Generate or
+           when its tab is clicked after a Generate. #}
+        <div class="flex gap-2 border-b border-[#28332e] mb-6" role="tablist">
+            {% for key, label in tabs %}
+            <button type="button" class="tab{% if key == tab %} active{% endif %}" role="tab" data-tab="{{ key }}"
+                    aria-selected="{{ 'true' if key == tab else 'false' }}"
+                    onclick="r41Tab('{{ key }}')">{{ label }}{% if summary and key in summary.counts %} <span class="text-slate-500">({{ '{:,}'.format(summary.counts[key]) }})</span>{% endif %}</button>
+            {% endfor %}
+        </div>
+
+        <div id="r41-loading" class="card p-6 text-sm text-slate-400 mb-6 hidden"><i class="bi bi-hourglass-split mr-1" aria-hidden="true"></i> Loading the tab…</div>
+
         {% if not run_report %}
-        <div class="card p-6 text-sm text-slate-400">Choose the dates on the left and press <strong class="text-white">Generate</strong>. Each tab (Urgent, IN, OUT, Critical results) has its own Excel download under the button.</div>
+        <div class="card p-6 text-sm text-slate-400">Pick a tab, choose the dates on the left and press <strong class="text-white">Generate</strong>. Only the tab picked is read; another tab loads when you click it. Each tab has its own Excel download under the button.</div>
         {% elif failed or summary is none %}
         <div class="card p-6 text-sm text-slate-400">The report could not be loaded.</div>
         {% else %}
 
-        <div class="flex gap-2 border-b border-[#28332e] mb-6" role="tablist">
-            {% for c in summary.categories %}
-            <button type="button" class="tab{% if loop.first %} active{% endif %}" role="tab" data-tab="{{ c.key }}"
-                    onclick="r41Tab('{{ c.key }}')">{{ c.label }} <span class="text-slate-500">({{ '{:,}'.format(c.exams) }})</span></button>
-            {% endfor %}
-            {% set cr = summary.critical %}
-            <button type="button" class="tab" role="tab" data-tab="{{ cr.key }}"
-                    onclick="r41Tab('{{ cr.key }}')">{{ cr.label }} <span class="text-slate-500">({{ '{:,}'.format(cr.exams) }})</span></button>
-        </div>
-
-        {% for c in summary.categories %}
-        <section id="r41-{{ c.key }}" class="r41-pane{% if not loop.first %} hidden{% endif %}" aria-label="{{ c.label }} patients">
+        {% if tab != 'critical' %}
+        {% set c = summary.tab %}
+        <section id="r41-{{ c.key }}" class="r41-pane" aria-label="{{ c.label }} patients">
             <div class="card p-4 mb-6 text-xs text-slate-400 leading-relaxed flex items-start justify-between gap-4">
                 <p><i class="bi bi-info-circle mr-1" style="color:var(--accent);"></i><strong class="text-white">{{ c.label }} patients.</strong> {{ open_note }}{% if c.open_unknown %} {{ '{:,}'.format(c.open_unknown) }} of these exams are before it: they are not counted as measured for the measures that start or end at first open.{% endif %}</p>
                 {{ xl_button(c.key, c.label + ' patients') }}
@@ -126,12 +129,12 @@
             <div class="card p-5 mb-6">
                 <p class="section-title">Exams</p>
                 <p class="text-xs text-slate-400 mb-3">{% if c.exams > rows_on_page %}The first {{ rows_on_page }} of {{ '{:,}'.format(c.exams) }} exams; the Excel file holds them all.{% else %}{{ '{:,}'.format(c.exams) }} exams.{% endif %} Dates dd/mm/yyyy hh:mm; minutes blank when a time is missing or out of order.</p>
-                {% if shown[c.key] %}
+                {% if shown %}
                 <div class="overflow-x-auto">
                 <table class="w-full">
                     <thead><tr>{% for header, field, kind in c.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
                     <tbody>
-                    {% for row in shown[c.key] %}
+                    {% for row in shown %}
                     <tr>{% for value in row %}<td{{ state(c.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
                     {% endfor %}
                     </tbody>
@@ -142,9 +145,9 @@
                 {% endif %}
             </div>
         </section>
-        {% endfor %}
-
-        <section id="r41-{{ cr.key }}" class="r41-pane hidden" aria-label="Critical results">
+        {% else %}
+        {% set cr = summary.tab %}
+        <section id="r41-{{ cr.key }}" class="r41-pane" aria-label="Critical results">
             <div class="card p-4 mb-6 text-xs text-slate-400 leading-relaxed flex items-start justify-between gap-4">
                 <p><i class="bi bi-info-circle mr-1" style="color:var(--accent);"></i><strong class="text-white">Critical results.</strong> Studies with a critical note created in the period (a note whose text holds CRITICAL and FOUND or REPORTED), or with the PACS critical flag and dated in the period, any patient type. The clock starts at the resident's first open, else the first open by anyone; within {{ cr.window }} min = the first critical note within {{ cr.window }} minutes of it. {{ critical_note }}{% if cr.open_unknown %} {{ '{:,}'.format(cr.open_unknown) }} of these exams are before it.{% endif %}</p>
                 {{ xl_button(cr.key, cr.label) }}
@@ -175,12 +178,12 @@
             <div class="card p-5 mb-6">
                 <p class="section-title">Exams</p>
                 <p class="text-xs text-slate-400 mb-3">{% if cr.exams > rows_on_page %}The first {{ rows_on_page }} of {{ '{:,}'.format(cr.exams) }} exams; the Excel file holds them all.{% else %}{{ '{:,}'.format(cr.exams) }} exams.{% endif %} Dates dd/mm/yyyy hh:mm; minutes from the clock start.</p>
-                {% if shown[cr.key] %}
+                {% if shown %}
                 <div class="overflow-x-auto">
                 <table class="w-full">
                     <thead><tr>{% for header, field, kind in cr.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
                     <tbody>
-                    {% for row in shown[cr.key] %}
+                    {% for row in shown %}
                     <tr>{% for value in row %}<td{{ state(cr.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
                     {% endfor %}
                     </tbody>
@@ -194,10 +197,11 @@
                 </dl>
             </div>
         </section>
+        {% endif %}
 
         <div class="card p-5 mb-6 text-xs text-slate-400 leading-relaxed">
             <p class="section-title">What each column is</p>
-            {% if summary.unclassified %}<p class="mb-2">{{ '{:,}'.format(summary.unclassified) }} exams of the period are none of the three (another patient class, or none) and are not counted.</p>{% endif %}
+            {% if summary.unclassified and tab != 'critical' %}<p class="mb-2">{{ '{:,}'.format(summary.unclassified) }} exams of the period are none of the three (another patient class, or none) and are not counted.</p>{% endif %}
             <dl class="grid grid-cols-1 md:grid-cols-[14rem_1fr] gap-x-4 gap-y-1">
                 {% for term, meaning in definitions %}<dt class="font-bold text-white">{{ term }}</dt><dd>{{ meaning }}</dd>{% endfor %}
             </dl>
@@ -207,10 +211,24 @@
 </div>
 
 <script>
+    // Picks the tab Generate reads (the panel's hidden field). Once a report is shown, a click
+    // loads the clicked tab at once, for the same dates and filters.
     function r41Tab(key) {
-        document.querySelectorAll('.r41-pane').forEach(p => p.classList.toggle('hidden', p.id !== 'r41-' + key));
-        document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === key));
+        document.getElementById('rfp-hidden-tab').value = key;
+        document.querySelectorAll('[data-tab]').forEach(b => {
+            b.classList.toggle('active', b.dataset.tab === key);
+            b.setAttribute('aria-selected', b.dataset.tab === key ? 'true' : 'false');
+        });
+        {% if run_report %}
+        document.querySelectorAll('.r41-pane').forEach(p => p.classList.add('hidden'));
+        document.getElementById('r41-loading').classList.remove('hidden');
+        document.getElementById('mainForm').submit();
+        {% endif %}
     }
+    // Generate shows that the tab is loading (a year can take a while)
+    document.getElementById('mainForm').addEventListener('submit', function () {
+        document.getElementById('r41-loading').classList.remove('hidden');
+    });
 </script>
 </body>
 </html>

@@ -124,7 +124,7 @@ routes/
                                    (class O), exam done, arrival, first open (audit), sticky note,
                                    Signed 1 + resident and Approved + radiologist (RIS std_reports,
                                    earliest over versions), first open by a radiologist after Signed 1;
-                                   minutes + YES/NO against utils/report_tat.LIMITS; one .xlsx per
+                                   minutes + YES/NO against utils/report_41.LIMITS; one .xlsx per
                                    patient type. Any period go-live..today (400 outside; opens on the
                                    current year; the "Since go-live" button was removed). First opens only from the
                                    audit copy, never before 01-Jan-2026 (OPEN_DATA_FLOOR; the copy is
@@ -157,11 +157,15 @@ routes/
                                    Speed (2026-12-14, a year 13.7 s -> 3.2 s, same rows): JIT off
                                    per query (SET LOCAL, it compiled 4.4 s); first opens through
                                    the (study_instance_uid, event_at) index, LIMIT 1 a study, the
-                                   readers as an array; exports read all types in one pass (one
-                                   type in SQL misled the planner: 210 s for OUT). The query fills
-                                   a temp table (ON COMMIT DROP) and the cursor reads that: a
-                                   server-side cursor's query gets no parallel workers, 288 s on
-                                   production vs 5.8 s whole (2026-12-14)
+                                   readers as an array. The query fills a temp table (ON COMMIT
+                                   DROP) and the cursor reads that: a server-side cursor's query
+                                   gets no parallel workers, 288 s on production vs 5.8 s whole.
+                                   ONE TAB A QUERY (operator 2026-12-15): Generate reads the tab
+                                   picked (hidden field tab), a tab clicked after Generate loads
+                                   itself; the period's studies + patient type go first into a temp
+                                   table, ANALYZEd, then the heavy query reads one type (asked for
+                                   one type inside the query, the planner expected 1 study: 210 s
+                                   for OUT). Each tab and export logs its time (logger report_41)
   report_ai.py                  — Report AI (/report/ai, stays a standalone page: operator 2026-11-18):
                                    storage, volume, device and referrer tabs. Forecasts from
                                    utils/forecasting.py (Prophet + a sequential correction on its
