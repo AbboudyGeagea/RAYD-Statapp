@@ -69,6 +69,18 @@ _CONFLICT_SAMPLE_LIMIT = 25
 _CARE_TEAM_ORDER = ['REC', 'CLERK', 'NUR', 'TEC', 'RES', 'RAD', 'ATT', 'VRAD',
                     'TRA', 'DOC', 'CON', 'SPEC', 'CARD', 'PHYS', 'RADAD', 'RISAdmin']
 
+# The RIS roles of a reader, which the patient journey relabels from the PACS groups and the
+# overrides (utils/pacs_roles.py): the RIS gives every resident a RAD key (2026-12-15).
+READING_CODES = frozenset({'RES', 'RAD', 'ATT', 'VRAD'})
+READING_LABEL = {'RES': 'Resident', 'RAD': 'Radiologist'}
+
+
+def _login_key(ident):
+    """A PACS login or RIS resource_id ('first.last@domain', 'first.last@domain_123') as
+    utils/pacs_roles keys it: upper case, without @domain; None when empty."""
+    login = (str(ident).strip().split('@')[0].upper() if ident else '')
+    return login or None
+
 def _load_shift_config():
     defaults = {'morning_start': 7, 'morning_end': 15,
                 'afternoon_start': 15, 'afternoon_end': 23,
@@ -1589,30 +1601,75 @@ def patient_journey_api():
         # Grouped by (study, role) with names aggregated: a study can span several PPS
         # rows and a role can involve several people, so a flat join would repeat the
         # same person once per PPS.
-        people_map = {}   # study_db_uid -> {role_code: {'names': str, 'desc': str}}
+        #
+        # Resident or radiologist is NOT the RIS role (operator 2026-12-15): the RIS gives
+        # every resident a RAD key and some radiologists a RES key (over-granted, see
+        # utils/pacs_roles.py), so the journey showed residents as radiologists and the
+        # reverse. A reading role (READING_CODES) is relabelled from the PACS groups and the
+        # overrides (_pacs_role), as Reports 36, 38 and 41; a person the PACS does not know
+        # keeps the RIS role; every other role (TEC, REC, NUR...) stays the RIS's.
+        team_rows = []
         if study_ids:
             try:
                 team_rows = db.session.execute(text("""
-                    SELECT p.study_db_uid,
-                           r.role_code,
-                           MIN(r.role_description) AS role_description,
-                           STRING_AGG(DISTINCT NULLIF(TRIM(CONCAT(
-                               COALESCE(r.first_name,''), ' ', COALESCE(r.last_name,''))), ''),
-                               ', ') AS names
+                    SELECT DISTINCT p.study_db_uid, r.role_code, r.role_description, r.resource_id,
+                           NULLIF(TRIM(CONCAT(COALESCE(r.first_name,''), ' ',
+                                              COALESCE(r.last_name,''))), '') AS name
                     FROM std_pps p
                     JOIN std_pps_person_reference ppr ON ppr.pps_key = p.pps_key
                     JOIN std_resources_ris r          ON r.resource_id_key = ppr.resource_id_key
                     WHERE p.study_db_uid = ANY(:sids)
                       AND r.role_code IS NOT NULL
-                    GROUP BY p.study_db_uid, r.role_code
                 """), {'sids': study_ids}).mappings().fetchall()
-                for r in team_rows:
-                    if not r['names']:
-                        continue
-                    people_map.setdefault(r['study_db_uid'], {})[r['role_code']] = {
-                        'names': r['names'],
-                        'desc':  r['role_description'] or r['role_code'],
-                    }
+            except Exception:
+                db.session.rollback()
+
+        # PACS role of every login the journey may label: the report signers and the
+        # care team's reading staff. 'RES' or 'RAD', keyed by login without @domain.
+        pacs_roles = {}
+        logins = {_login_key(r.get(k)) for r in study_rows
+                  for k in ('rep_prelim_signed_by', 'signing_physician_id', 'reading_physician_id', 'final_by')}
+        logins |= {_login_key(r['resource_id']) for r in team_rows if r['role_code'] in READING_CODES}
+        logins.discard(None)
+        if logins:
+            try:
+                pacs_roles = {r[0]: ('RES' if r[1] == 'residents' else 'RAD') for r in db.session.execute(text(
+                    f"WITH {_role_lookup_cte('role_lookup')} "
+                    "SELECT login_id, role FROM role_lookup WHERE login_id = ANY(:logins)"),
+                    {'logins': list(logins)}).all()}
+            except Exception:
+                db.session.rollback()
+
+        def _pacs_role(ident):
+            return pacs_roles.get(_login_key(ident))
+
+        people_map = {}   # study_db_uid -> {role_code: {'names': str, 'desc': str}}
+        team_names = {}   # (study_db_uid, role_code) -> set of names
+        for r in team_rows:
+            if not r['name']:
+                continue
+            code, desc = r['role_code'], r['role_description'] or r['role_code']
+            if code in READING_CODES and _pacs_role(r['resource_id']):
+                code = _pacs_role(r['resource_id'])
+                desc = READING_LABEL[code]
+            team_names.setdefault((r['study_db_uid'], code), set()).add(r['name'])
+            people_map.setdefault(r['study_db_uid'], {})[code] = {'names': None, 'desc': desc}
+        for (sid_, code), names in team_names.items():
+            people_map[sid_][code]['names'] = ', '.join(sorted(names))
+
+        # A login's name in the RIS staff list, for a PACS signer (the RIS resource_id is
+        # 'first.last@domain_number', the PACS login 'first.last@domain').
+        login_names = {}
+        if logins:
+            try:
+                login_names = {r[0]: r[1] for r in db.session.execute(text("""
+                    SELECT UPPER(SPLIT_PART(BTRIM(resource_id), '@', 1)),
+                           MIN(NULLIF(TRIM(CONCAT(COALESCE(first_name,''), ' ', COALESCE(last_name,''))), ''))
+                    FROM std_resources_ris
+                    WHERE resource_id IS NOT NULL
+                      AND UPPER(SPLIT_PART(BTRIM(resource_id), '@', 1)) = ANY(:logins)
+                    GROUP BY 1
+                """), {'logins': list(logins)}).all() if r[1]}
             except Exception:
                 db.session.rollback()
 
@@ -1707,9 +1764,17 @@ def patient_journey_api():
             # lookup) and falls back to the PACS signer string, which carries a person
             # but no role. Prelim and transcription had no attribution at all before;
             # prelim is typically the resident, the distinction the customer asked for.
-            _prelim_by, _prelim_role = _role_of(sid, 'RES')
+            # Who signed the preliminary report in PACS, with the PACS role (a radiologist
+            # may sign it himself); else the care team's resident; else the raw signer.
+            _prelim_login = study.get('rep_prelim_signed_by')
+            _prelim_role = _pacs_role(_prelim_login)
+            if _prelim_role:
+                _prelim_by = login_names.get(_login_key(_prelim_login)) or _prelim_login
+            else:
+                _prelim_by, _prelim_role = _role_of(sid, 'RES')
             if not _prelim_by:
-                _prelim_by, _prelim_role = _person(study.get('rep_prelim_signed_by'))
+                _prelim_by, _prelim_role = _person(_prelim_login)
+                _prelim_role = None      # the RIS's roles of a person are over-granted
             _ev(events, study.get('rep_prelim_timestamp'), 'prelim', 'Preliminary Report', '',
                 _prelim_by, _prelim_role)
 
@@ -1722,11 +1787,15 @@ def patient_journey_api():
             # Display name still prefers the PACS name fields (already human-readable);
             # only the ROLE comes from the care team / signing_physician_id, the
             # identifier migration 0063 documents as matching std_resources_ris.resource_id.
-            _final_name, _final_role = _role_of(sid, 'RAD', 'ATT', 'VRAD')
+            # The role: the signer's PACS role, else the care team's radiologist (relabelled
+            # from the PACS above), else none. Never the person's RIS roles: over-granted.
+            _final_name = None
+            _final_role = _pacs_role(study.get('signing_physician_id')) or _pacs_role(study.get('final_by'))
             if not _final_role:
-                _final_name, _final_role = _person(study.get('signing_physician_id'))
-            if not _final_role:
-                _final_name, _final_role = _person(study.get('final_by'))
+                _final_name, _final_role = _role_of(sid, 'RAD', 'ATT', 'VRAD')
+            if not _final_name:
+                _final_name = _person(study.get('signing_physician_id'))[0] if study.get('signing_physician_id') \
+                    else _person(study.get('final_by'))[0]
             _ev(events, study.get('final_ts'), 'final', 'Final Report Signed', '',
                 study.get('radiologist') or study.get('final_by_display')
                     or _final_name or study.get('final_by'),

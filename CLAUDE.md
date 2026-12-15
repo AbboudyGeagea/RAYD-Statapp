@@ -75,7 +75,10 @@ routes/
                                    descriptive (no action). Both run in a savepoint, so a failure
                                    keeps the studies read once
   report_25.py                  — shift & device utilization (its four turnaround copies went to
-                                   Report 36 on 2026-11-23, item 14c: a note links there)
+                                   Report 36 on 2026-11-23, item 14c: a note links there). Patient
+                                   journey: resident / radiologist from the PACS groups + overrides
+                                   (utils/pacs_roles), never the RIS role (every resident holds a
+                                   RAD key, 2026-12-15, tests/test_report_25_journey.py)
   report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
                                    2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
                                    report_filters.er_study_sql = Report 38's rule: PACS location ER
