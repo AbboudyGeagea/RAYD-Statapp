@@ -344,6 +344,48 @@ const ChartExplanations = {
       valueMeaning: 'Fulfilled = orders linked to a study. Fulfillment % = fulfilled ÷ total. Only the order modality and order control filters apply here.',
       interpretation: 'Below 85% is flagged. Unfulfilled orders are cancelled exams, no-shows, or exams whose study never linked to the order.'
     },
+    'sr-ref-changes': {
+      title: 'Referring Physician Changes',
+      purpose: 'Referring physicians who send clearly more or fewer studies than in the comparison period.',
+      valueMeaning: 'All physicians are compared, not only the 10 of the Top Referring Physicians block. Listed: a change of 10% or more for a physician with at least 10 studies before, or of 5 studies or more below that. “Sending now, none before” and “Sent before, none now” speak of the two periods only, not of the physician’s whole history.',
+      interpretation: 'Start with those who stopped. Compare periods of the same length: a short period against a long one makes everyone look lower.',
+      caveats: 'The name is the one PACS sends. A physician written in two ways counts as two, so one spelling can look stopped while the other looks new.'
+    },
+    'sr-procedures': {
+      title: 'Procedures',
+      purpose: 'The exams done in the period, by procedure code, against the comparison period.',
+      valueMeaning: 'Count = studies (imported ones left out). The name is the most common order text for the code, as on Report 36; a code with no name shows the code. Modality = the one most of the code’s studies have. The lists choose the modality, the order (most frequent, grew the most, dropped the most) and how many rows.',
+      interpretation: '“Grew the most” and “Dropped the most” are in number of studies, so a frequent exam that moved a little can come before a rare one that doubled.',
+      caveats: 'Studies with no procedure code are not listed.'
+    },
+    'sr-unread': {
+      title: 'Unread Studies',
+      purpose: 'Studies dated in the period that nobody has read yet, how long they have waited, and who they are assigned to.',
+      valueMeaning: 'Unread = the PACS study status contains “unread”, as on Reports 25 and 36. Waiting time starts when the study reached the PACS. Assigned to = “assign to radiologist” in PACS. “Studies with a report” is the share of the period’s studies that have one.',
+      interpretation: 'Anything above 72 hours is a backlog to chase. Studies not assigned have no owner.',
+      caveats: 'The status is today’s, not the one at the end of the period, so a past period shows what is left of it. The sync re-reads the last 10 days of studies only: a study read later than that can still show as unread. Imported studies are left out here and counted on Report 36.'
+    },
+    'sr-er': {
+      title: 'Emergency (ER)',
+      purpose: 'Emergency studies of the period, their share, and how fast they are reported.',
+      valueMeaning: 'Emergency = the patient class is one of the codes in the setting pc_emergency. Times run from the first open by a radiologist to the final report, as in the Turnaround Time block. “Final within 60 min” is the share of the timed emergency reports.',
+      interpretation: 'The median should be well under the other studies’. If it is not, emergency studies are read in the same queue as the rest.',
+      caveats: 'The ER page measures from the study, not from the first open, so its times are longer. The two must not be compared.'
+    },
+    'sr-hl7-orders': {
+      title: 'Orders Without a Study (HL7)',
+      purpose: 'Orders received by HL7 and due in the period that have no study in PACS.',
+      valueMeaning: 'Due = the scheduled date, or the day received when there is none. No study = no PACS study with the order’s accession number, and not linked by hand. A re-sent order counts once, with its latest date. Cancelled orders and orders not due yet are left out.',
+      interpretation: 'Orders due today may still be done. Older ones are no-shows, exams done under another accession, or parts of one exam stored together.',
+      caveats: 'CHN’s HL7 orders start on 6 October 2026: earlier periods have none and are not compared. Only the Modality and Order Modality filters apply here. Report 22 counts HL7 messages, so its number can be higher.'
+    },
+    'sr-rad-perf': {
+      title: 'Radiologist Performance',
+      purpose: 'One line per radiologist: final reports, time to the final report, and addenda.',
+      valueMeaning: 'Reports count on the day they were finalized, with the same rules as Reports per Radiologist and Report 36. Median time = from the first open by a radiologist to the final report, over the timed reports. RVU = the clinical weight of each procedure in Modality / Procedures, added up; it is shown only when the weights differ. Addendum % = reports with an addendum ÷ final reports.',
+      interpretation: 'Read the time with the number of timed reports: a median over a few reports says little. Different modalities take different times, so compare radiologists who read the same exams.',
+      caveats: 'A report with no radiologist open in the PACS audit trail is counted but not timed. Report 25 lists the addendum rate only for radiologists with 5 reports or more.'
+    },
     'sr-demographics': {
       title: 'Patient Demographics',
       purpose: 'Sex and patient-class split of the period’s studies.',

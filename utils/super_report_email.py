@@ -32,7 +32,7 @@ from sqlalchemy import text
 
 from db import db
 from utils import super_report_blocks as sr_blocks
-from utils.super_report_analysis import change, count, dur, num
+from utils.super_report_analysis import (change, count, dur, num, procedure_changes, referrer_changes)
 from utils.worklist_email import (STALE_RUN, ScheduleError, _whole, clean_recipients, is_ready,
                                   mail_config, next_run, send_mail)
 
@@ -133,6 +133,17 @@ def key_figures(data):
                  ('Median turnaround', dur(t.get('median_tat_min')), dur(pt.get('median_tat_min')), '')]
     if 'orders' in data['blocks'] and num(o.get('total')):
         rows.append(('Orders', count(o.get('total')), count(po.get('total')), change(o.get('total'), po.get('total'))))
+    if c.get('unread'):
+        rows.append(('Still unread today', count(c['unread']['total']), count((p.get('unread') or {}).get('total')), ''))
+    e, pe = c.get('er'), p.get('er') or {}
+    if e and e['total']:
+        share = lambda d: f"{d['in_limit'] / d['timed'] * 100:.1f} %" if d.get('timed') else '—'
+        rows += [('Emergency studies', count(e['total']), count(pe.get('total')), change(e['total'], pe.get('total'))),
+                 (f"Emergency reports final within {e['limit_min']} min", share(e), share(pe), '')]
+    h, ph = c.get('hl7_orders'), p.get('hl7_orders') or {}
+    if h and h['total']:
+        before = ph.get('missing') if ph.get('covered') else None
+        rows.append(('HL7 orders without a study', count(h['missing']), count(before), change(h['missing'], before)))
     return rows
 
 
@@ -253,6 +264,17 @@ def workbook(data):
     if 'referrers' in blocks:
         sheet('Referring physicians', ['Physician', 'Now', 'Before'],
               _pairs(c.get('physicians'), p.get('physicians'), 'physician'))
+    if 'ref_changes' in blocks:
+        kinds = (('new', 'Sending now, none before'), ('stopped', 'Sent before, none now'),
+                 ('more', 'Sends more'), ('less', 'Sends less'))
+        moved = referrer_changes(c, p)
+        sheet('Referrer changes', ['Physician', 'Now', 'Before', 'Difference', 'What changed'],
+              [(r['physician'], r['cur'], r['prev'], r['cur'] - r['prev'], label)
+               for kind, label in kinds for r in moved[kind]])
+    if c.get('procedures') is not None:
+        sheet('Procedures', ['Procedure', 'Code', 'Modality', 'Now', 'Before', 'Difference'],
+              [(r['name'] or r['code'], r['code'], r['modality'], r['cur'], r['prev'], r['cur'] - r['prev'])
+               for r in procedure_changes(c, p)])
     if 'tat' in blocks:
         pt = {r.get('modality'): r for r in (p.get('tat') or {}).get('by_modality') or []}
         sheet('Turnaround', ['Modality', 'Median (min) now', 'Studies', 'Median (min) before'],
@@ -263,6 +285,32 @@ def workbook(data):
         cm, pm = (c.get('rad_matrix') or {}).get('by_modality'), (p.get('rad_matrix') or {}).get('by_modality')
         sheet('Radiologists', ['Radiologist', 'Final reports now', 'Final reports before'],
               _pairs(_totals(cm, 'radiologist'), _totals(pm, 'radiologist'), 'radiologist'))
+    if c.get('rad_perf') is not None:
+        before = {r['radiologist']: r for r in p.get('rad_perf') or []}
+        sheet('Radiologist performance',
+              ['Radiologist', 'Final reports', 'Timed', 'Median (min)', 'RVU', 'With addendum', 'Addendum %',
+               'Reports before', 'Median (min) before'],
+              [(r['radiologist'], r['cnt'], r['timed'], r['median_tat_min'], r['rvu'], r['addenda'],
+                round(r['addenda'] / r['cnt'] * 100, 1), (before.get(r['radiologist']) or {}).get('cnt', 0),
+                (before.get(r['radiologist']) or {}).get('median_tat_min')) for r in c['rad_perf']])
+    if c.get('unread') is not None:
+        u = c['unread']
+        sheet('Unread by modality', ['Modality', 'Up to 24 h', '24 to 48 h', '48 to 72 h', 'Over 72 h', 'Unread'],
+              [(m['modality'], m['lt24'], m['h24_48'], m['h48_72'], m['gt72'], m['cnt']) for m in u['by_modality']])
+        people = u['by_assignee'] + ([{**u['not_assigned'], 'assignee': 'Not assigned'}] if u['not_assigned'] else [])
+        sheet('Unread by radiologist', ['Assigned to', 'Unread', 'Over 72 h', 'Oldest study', 'Days'],
+              [(r['assignee'], r['cnt'], r['gt72'], r['oldest'], r['days']) for r in people])
+    if c.get('er') is not None:
+        sheet('Emergency', ['Modality', 'ER studies now', 'ER studies before', 'All studies now', 'Timed ER reports',
+                            f"Final within {c['er']['limit_min']} min"],
+              [(m, n, b, r.get('total', 0), r.get('timed', 0), r.get('in_limit', 0))
+               for m, n, b in _pairs(c['er']['by_modality'], (p.get('er') or {}).get('by_modality'), 'modality')
+               for r in [next((x for x in c['er']['by_modality'] if x['modality'] == m), {})]])
+    if c.get('hl7_orders') is not None:
+        h, ph = c['hl7_orders'], p.get('hl7_orders') or {}
+        sheet('HL7 orders without a study', ['Modality', 'Without a study now', 'Without a study before'],
+              _pairs(h['by_modality'], ph.get('by_modality'), 'modality'),
+              note=f"HL7 orders reach RAYD since {h['feed_from']}" if h['feed_from'] else 'No HL7 order received')
     if 'storage' in blocks:
         sheet('Storage', ['Modality', 'GB now', 'GB before'],
               _pairs((c.get('storage') or {}).get('by_modality'), (p.get('storage') or {}).get('by_modality'), 'modality', 'gb'))

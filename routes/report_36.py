@@ -36,7 +36,7 @@ from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
 from routes.insights_engine import run_rad_insights
 from utils.radiologist_sql import (MOD_JOIN, ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE, NOT_SR,
-                                   REPORT_MOD_JOIN, REPORT_ONCE)
+                                   REPORT_MOD_JOIN, REPORT_ONCE, LOGIN_NAMES_CTE)
 from utils.tat_first_open import (READERS_CTE, FIRST_OPEN_JOIN, IN_AUDIT, TAT_MIN,
                                   audit_params, audit_window)
 
@@ -292,17 +292,7 @@ def _unread_cte(sec):
     resolved assignee display name (NULL = not assigned). Shared by the backlog table and
     its row drill-down so the list always matches the row's count."""
     return f"""
-        login_names AS (
-            -- compared without the domain on both sides (DBUSTROS@DN = dbustros), as
-            -- utils/tat_first_open.py does: the assignee side drops it below
-            SELECT UPPER(SPLIT_PART(BTRIM(s.rep_final_signed_by), '@', 1)) AS login,
-                   MODE() WITHIN GROUP (ORDER BY {RAD_NAME}) AS rad_name
-            FROM etl_didb_studies s {ALIAS_JOIN}
-            WHERE s.rep_final_signed_by IS NOT NULL
-              AND s.rep_final_timestamp >= CURRENT_DATE - 365
-              {RAD_OK}
-            GROUP BY 1
-        ),
+        {LOGIN_NAMES_CTE},
         unread AS (
             SELECT s.study_db_uid, s.patient_db_uid, s.accession_number,
                    s.study_date, s.study_description, s.procedure_code,

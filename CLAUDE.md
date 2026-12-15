@@ -46,7 +46,7 @@ routes/
 utils/
   worklist_catalog.py / worklist_engine.py — composer catalog + compiler; SQL runs as rpt_<db>
   worklist_email.py             — mail server + composer scheduled emails (every minute)
-  super_report_blocks.py / super_report_analysis.py / super_report_email.py — Super Report
+  super_report_blocks.py / super_report_sections.py / super_report_analysis.py / super_report_email.py — Super Report
                                   blocks, rule-based written analysis, scheduled emails
   tat_first_open.py             — CHN TAT clock (first open → final), used by Reports 36 + Super Report
 ETL_JOBS/

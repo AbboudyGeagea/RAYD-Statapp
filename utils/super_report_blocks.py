@@ -12,6 +12,11 @@ that needs them.
 
 CHN (ported from LAUMC 2026-11-30): LAUMC's sites, CRN, device utilization, schedule lead time
 (RIS) and resident wet reads blocks are left out; CHN has no source for them.
+
+CHN's own, 15 Dec 2026 (customer: "it can support much more data from different reports"):
+ref_changes and procedures (Report 22), unread and rad_perf (Reports 36 and 25), er (ER
+dashboard) and hl7_orders (Report 22's orphan orders). Migration 0082 added them to the saved
+lists that held every block there was; a list with a block left out is the user's choice.
 """
 
 # (key, label, data sections it needs beyond the cheap ones)
@@ -24,10 +29,16 @@ BLOCKS = (
     ('storage', 'Storage and images', ()),
     ('referrers', 'Top referring physicians', ()),
     ('orders', 'Orders and fulfilment', ()),
+    ('ref_changes', 'Referring physician changes', ()),
+    ('procedures', 'Procedures', ('procedures',)),
     ('tat', 'Turnaround time', ('tat',)),
+    ('unread', 'Unread studies', ('unread',)),
+    ('er', 'Emergency (ER)', ('er', 'tat')),
+    ('hl7_orders', 'Orders without a study (HL7)', ('hl7_orders',)),
     ('demographics', 'Patient demographics', ()),
     ('insights', 'Clinical insights', ()),
     ('radiologists', 'Reports per radiologist', ('rad_matrix', 'tat')),
+    ('rad_perf', 'Radiologist performance', ('rad_perf',)),
 )
 
 KEYS = tuple(k for k, _, _ in BLOCKS)

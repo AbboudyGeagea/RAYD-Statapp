@@ -33,9 +33,10 @@ from routes.insights_engine import run_dept_insights
 from routes.report_cache import cache_get, cache_put
 from utils.stats import _pct, _fmt
 from utils.radiologist_sql import (ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE,
-                                   REPORT_ONCE, report_mod_join)
+                                   REPORT_ONCE, LOGIN_NAMES_CTE, report_mod_join)
 from utils.tat_first_open import READERS_CTE, FIRST_OPEN_JOIN, TAT_MIN, audit_params
 from utils.imported_studies import imported_sql, local_sql
+from utils.super_report_analysis import compare_periods
 
 
 def _is_admin():
@@ -612,9 +613,15 @@ def super_report():
         narrative = _generate_narrative(
             current, previous, start, end, cmp_start, cmp_end, cmp_days, blocks=blocks,
         )
+        # the two full lists leave the page's data as one list of changes each
+        changes = compare_periods(current, previous)
+        for period in (current, previous):
+            period.pop("physicians_all", None)
+            period.pop("procedures", None)
         result = {
             "current": current,
             "previous": previous,
+            "changes": changes,
             "narrative": narrative,
             "cmp_start": cmp_start,
             "cmp_end": cmp_end,
@@ -795,7 +802,7 @@ _STUDY_COLS = (
     "referring_physician_last_name", "patient_class", "age_at_exam", "insert_time",
     "rep_final_timestamp", "rep_final_signed_by", "study_instance_uid",
     "signing_physician_first_name", "signing_physician_last_name", "procedure_code",
-    "accession_number",
+    "accession_number", "study_status", "assign_to_doctor", "rep_has_addendum",
 )
 # The joins of a query reading a temporary table: m and p are its own columns.
 _ONCE_MJ = ("CROSS JOIN LATERAL (SELECT s.m_modality AS modality, "
@@ -1015,7 +1022,9 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .fetchone()
     )
 
-    physicians = (
+    # every referring physician: the list shown is its first 30, the changes need them all (one
+    # who leaves the first 30 has not stopped sending)
+    physicians_all = (
         db.session.execute(
             text(
                 f"""
@@ -1023,7 +1032,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
                COUNT(*) AS cnt
         FROM {src} s {mj} {pj} WHERE {where}
           AND s.referring_physician_last_name IS NOT NULL AND s.referring_physician_last_name != ''
-        GROUP BY 1 ORDER BY cnt DESC LIMIT 30
+        GROUP BY 1 ORDER BY cnt DESC, 1
     """
             ),
             params,
@@ -1138,7 +1147,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # utils/tat_first_open.py (hospital decision 2026-11-26). A final report with no reader
     # open in the PACS audit copy is counted in reported_count, never timed (tat_min NULL),
     # so every median below is over the timed reports only.
-    tat_on = want("tat") or want("er_delayed")
+    tat_on = want("tat") or want("er_delayed") or want("er")
     tat_params = {**params, **pc_params, **audit_params(db.session)}
     # Each study's clock, worked out once (the readers list scans every study, the first open
     # reads the audit copy) and read by the three TAT figures below.
@@ -1273,7 +1282,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     rad_mj = report_mod_join(_joins("m0")[0], "station_name")
     # Its studies (both kinds, by final date) differ from the page's: read once on their own,
     # and only when the matrix is shown (otherwise each query is cut short by :rad_on).
-    rad_on = want("rad_matrix")
+    rad_on = want("rad_matrix") or want("rad_perf")
     if rad_on:
         rad_src, rad_mj, rad_pj, rad_where = _studies_once(
             "sr_rad_studies", rad_where, params, rad_mj, pj_view)
@@ -1369,6 +1378,14 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .mappings()
         .fetchall()
     )
+    from utils import super_report_sections as more
+
+    unread = more.unread(src, where, params, mj, pj) if want("unread") else None
+    er = more.emergency(tat) if want("er") and tat else None
+    procedures = more.procedures(src, where, params, mj, pj) if want("procedures") else None
+    rad_perf = (more.radiologist_performance(rad_src, rad_where, params, rad_mj, rad_pj)
+                if want("rad_perf") else None)
+    hl7_orders = more.hl7_orders_without_study(start, end, filters) if want("hl7_orders") else None
     _once_done("sr_studies", "sr_timed", "sr_rad_studies")
 
     return {
@@ -1385,7 +1402,8 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             "peak_count": dict(peak).get("peak_count") if peak else 0,
             "top_modalities": [dict(r) for r in top_mods],
         },
-        "physicians": [dict(r) for r in physicians],
+        "physicians": [dict(r) for r in physicians_all[:30]],
+        "physicians_all": [dict(r) for r in physicians_all],
         "demographics": {**dict(demo), "pc_breakdown": [dict(r) for r in pc_breakdown]},
         "ae_ops": {
             "busiest_ae": (
@@ -1424,6 +1442,12 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             "by_procedure": [dict(r) for r in rad_proc_rows],
             "by_month": [dict(r) for r in rad_month_rows],
         },
+        # None when the block is hidden (utils/super_report_sections.py)
+        "unread": unread,
+        "er": er,
+        "procedures": procedures,
+        "rad_perf": rad_perf,
+        "hl7_orders": hl7_orders,
     }
 
 

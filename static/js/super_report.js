@@ -359,7 +359,169 @@ function render(d) {
 
     // Radiologist matrix
     srRadMatrixInit(cur.rad_matrix || {});
+
+    srRenderBlocks(cur, prev, d.changes || {});
 }
+
+// ── The blocks of 15 Dec 2026 (utils/super_report_sections.py) ─────
+// A hidden block's data is null: its card is hidden too, and left empty here.
+const SR_NONE = '<p class="sr-muted" style="font-size:11px;">No data for this period.</p>';
+let _srProcedures = [];
+
+// cells: a plain value is escaped; {html} is markup built here, {v} a value with a class
+function srTable(heads, rows) {
+    const cell = (c, i) => {
+        const num = heads[i].n ? 'n' : '';
+        if (c && typeof c === 'object') return `<td class="${num} ${c.cls || ''}">${c.html !== undefined ? c.html : escHtml(c.v)}</td>`;
+        return `<td class="${num}">${escHtml(c === null || c === undefined ? '—' : c)}</td>`;
+    };
+    return `<div class="sr-table-wrap"><table class="sr-table">
+        <thead><tr>${heads.map(h => `<th class="${h.n ? 'n' : ''}">${escHtml(h.t)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const srCol = t => ({t}), srNum = t => ({t, n: true});
+
+// "+12 (+20%)", "+3" on a base under 10, "new", as the written analysis says it
+function srDiff(c, p) {
+    const d = c - p;
+    if (!d) return {v: '0'};
+    const share = p >= 10 ? ` (${d > 0 ? '+' : ''}${Math.round(d / p * 100)}%)` : (p === 0 ? ' (new)' : '');
+    return {v: `${d > 0 ? '+' : '−'}${fmt(Math.abs(d))}${share}`, cls: d > 0 ? 'up' : 'down'};
+}
+function srMinutes(m) {
+    if (m === null || m === undefined) return '—';
+    return m >= 120 ? `${fmtD(m / 60)} h` : `${Math.round(m)} min`;
+}
+function srShare(a, b) { return b ? fmtD(a / b * 100) + '%' : '—'; }
+function srTile(label, val, late) {
+    return `<div class="sr-tile${late ? ' late' : ''}"><b>${escHtml(val)}</b><span>${escHtml(label)}</span></div>`;
+}
+
+function srRenderBlocks(cur, prev, changes) {
+    const put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+    put('super-unread',      cur.unread ? srUnreadHtml(cur, prev) : '');
+    put('super-er',          cur.er ? srErHtml(cur.er, prev.er || {}) : '');
+    put('super-hl7-orders',  cur.hl7_orders ? srHl7Html(cur.hl7_orders, prev.hl7_orders || {}) : '');
+    put('super-rad-perf',    cur.rad_perf ? srPerfHtml(cur.rad_perf, prev.rad_perf || []) : '');
+    put('super-ref-changes', changes.referrers ? srReferrersHtml(changes.referrers) : '');
+    _srProcedures = changes.procedures || [];
+    const mods = [...new Set(_srProcedures.map(p => p.modality))].sort();
+    put('sr-px-modality', '<option value="">All modalities</option>' +
+        mods.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join(''));
+    srDrawProcedures();
+}
+
+function srUnreadHtml(cur, prev) {
+    const u = cur.unread, b = u.buckets, all = cur.kpis.total_studies;
+    const people = u.by_assignee.concat(u.not_assigned ? [{...u.not_assigned, assignee: 'Not assigned'}] : []);
+    const tiles = `<div class="sr-tiles">
+        ${srTile(`unread now, ${srShare(u.total, all)} of the studies`, fmt(u.total))}
+        ${srTile('up to 24 hours', fmt(b.lt24))}${srTile('24 to 48 hours', fmt(b.h24_48))}
+        ${srTile('48 to 72 hours', fmt(b.h48_72))}${srTile('more than 72 hours', fmt(b.gt72), b.gt72 > 0)}
+        ${srTile('studies with a report', srShare(cur.kpis.studies_with_report, all))}</div>`;
+    const late = n => ({v: n ? fmt(n) : '', cls: n ? 'late' : ''});
+    const some = n => n ? fmt(n) : '';
+    const left = (prev.unread || {}).total;
+    return tiles + (u.total ? `<div class="sr-two">
+        <div><p class="sr-sub">By modality</p>${srTable(
+            [srCol('Modality'), srNum('Up to 24 h'), srNum('24–48 h'), srNum('48–72 h'), srNum('Over 72 h'), srNum('Unread')],
+            u.by_modality.map(m => [m.modality, some(m.lt24), some(m.h24_48), some(m.h48_72), late(m.gt72), fmt(m.cnt)]))}</div>
+        <div><p class="sr-sub">By assigned radiologist</p>${srTable(
+            [srCol('Assigned to'), srNum('Unread'), srNum('Over 72 h'), srNum('Oldest study')],
+            people.map(p => [p.assignee, fmt(p.cnt), late(p.gt72), `${dmy(p.oldest)} (${p.days} d)`]))}</div></div>` : '') +
+        `<p class="sr-note">As the PACS shows it now, for the studies dated in the period.${
+            left ? ` Still unread from the comparison period: ${fmt(left)}.` : ''}</p>`;
+}
+
+function srErHtml(e, p) {
+    if (!e.total) return '<p class="sr-muted" style="font-size:11px;">No study of the period carries an emergency patient class.</p>';
+    const before = Object.fromEntries((p.by_modality || []).map(m => [m.modality, m.cnt]));
+    return row('Emergency studies', fmt(e.total), pct(e.total, p.total)) +
+        row('Share of all studies', srShare(e.total, e.all_studies), null) +
+        row('With a final report', `${fmt(e.reported)} (${srShare(e.reported, e.total)})`, null) +
+        row('Median first open → final', srMinutes(e.median_tat_min), null) +
+        row('Median, other studies', srMinutes(e.non_er_median_tat_min), null) +
+        row(`Final within ${e.limit_min} min`, `${fmt(e.in_limit)} of ${fmt(e.timed)} timed (${srShare(e.in_limit, e.timed)})`, null) +
+        row(`Final within ${e.limit_min} min, before`, p.timed ? srShare(p.in_limit, p.timed) : '—', null) +
+        `<p class="sr-sub" style="margin-top:12px;">By modality</p>` + srTable(
+            [srCol('Modality'), srNum('ER'), srNum('Share of its studies'), srNum('Before'), srNum('Change')],
+            e.by_modality.map(m => [m.modality, fmt(m.cnt), srShare(m.cnt, m.total),
+                                    fmt(before[m.modality] || 0), srDiff(m.cnt, before[m.modality] || 0)]));
+}
+
+function srHl7Html(o, p) {
+    const since = o.feed_from ? `HL7 orders reach RAYD since ${dmy(o.feed_from)}.` : 'No HL7 order received yet.';
+    if (!o.total) return `<p class="sr-muted" style="font-size:11px;">No HL7 order was due in this period. ${since}</p>`;
+    const cmp = p.covered;                            // the whole comparison period is after the feed's start
+    return row('Orders due', fmt(o.total), cmp ? pct(o.total, p.total) : null) +
+        row('Without a study', `${fmt(o.missing)} (${srShare(o.missing, o.total)})`, null) +
+        row('Without a study, before', cmp ? `${fmt(p.missing)} (${srShare(p.missing, p.total)})` : '—', null) +
+        subSection('Due', row('Today', fmt(o.by_age.today), null) + row('1 to 2 days ago', fmt(o.by_age.d1_2), null) +
+            row('3 to 7 days ago', fmt(o.by_age.d3_7), null) + row('More than 7 days ago', fmt(o.by_age.gt7), null)) +
+        (o.by_modality.length ? `<p class="sr-sub" style="margin-top:12px;">By modality</p>` + srTable(
+            [srCol('Modality'), srNum('Without a study'), srNum('Orders'), srNum('Share')],
+            o.by_modality.map(m => [m.modality, fmt(m.cnt), fmt(m.total), srShare(m.cnt, m.total)])) : '') +
+        (o.covered && cmp ? '' : `<p class="sr-note">${since}${o.covered ? ' The comparison period starts before, so it is not compared.' : ''}</p>`);
+}
+
+function srPerfHtml(rows, before) {
+    if (!rows.length) return SR_NONE;
+    const old = Object.fromEntries(before.map(r => [r.radiologist, r]));
+    // RVU says nothing while every procedure weighs 1: it repeats the number of reports
+    const rvu = rows.some(r => Math.abs(r.rvu - r.cnt) > 0.05);
+    return srTable(
+        [srCol('Radiologist'), srNum('Final reports'), srNum('Before'), srNum('Change'), srNum('Median time'), srNum('Before'),
+         srNum('Timed'), ...(rvu ? [srNum('RVU')] : []), srNum('With addendum'), srNum('Addendum %')],
+        rows.map(r => {
+            const o = old[r.radiologist] || {cnt: 0, median_tat_min: null};
+            return [r.radiologist, fmt(r.cnt), fmt(o.cnt), srDiff(r.cnt, o.cnt), srMinutes(r.median_tat_min),
+                    srMinutes(o.median_tat_min), fmt(r.timed), ...(rvu ? [fmtD(r.rvu)] : []), fmt(r.addenda),
+                    srShare(r.addenda, r.cnt)];
+        })) + (rvu ? '' : '<p class="sr-note">RVU is not shown: every procedure has the weight 1, so it would repeat the number of reports.</p>');
+}
+
+function srReferrersHtml(c) {
+    const kinds = [['new', 'Sending now, none before'], ['stopped', 'Sent before, none now'],
+                   ['more', 'Sends more'], ['less', 'Sends less']];
+    const rows = [];
+    kinds.forEach(([k, label]) => c[k].forEach(r =>
+        rows.push([label, r.physician, fmt(r.cur), fmt(r.prev), srDiff(r.cur, r.prev)])));
+    const tiles = `<div class="sr-tiles">${srTile('physicians sent studies', fmt(c.senders))}
+        ${srTile('in the comparison period', fmt(c.senders_prev))}
+        ${kinds.map(([k, label]) => srTile(label.toLowerCase(), fmt(c[k].length))).join('')}</div>`;
+    return tiles + (rows.length ? srTable([srCol('What changed'), srCol('Referring physician'), srNum('Now'), srNum('Before'),
+                                           srNum('Change')], rows)
+                                : '<p class="sr-muted" style="font-size:11px;">No referring physician changed enough to be listed.</p>');
+}
+
+window.srDrawProcedures = function() {
+    const el = document.getElementById('super-procedures');
+    if (!el) return;
+    const mod = document.getElementById('sr-px-modality').value, sort = document.getElementById('sr-px-sort').value;
+    const top = parseInt(document.getElementById('sr-px-top').value, 10);
+    let rows = _srProcedures.filter(p => !mod || p.modality === mod);
+    if (sort === 'up')        rows = rows.filter(p => p.cur > p.prev).sort((a, b) => (b.cur - b.prev) - (a.cur - a.prev));
+    else if (sort === 'down') rows = rows.filter(p => p.cur < p.prev).sort((a, b) => (a.cur - a.prev) - (b.cur - b.prev));
+    else                      rows = rows.filter(p => p.cur > 0);
+    const shown = rows.slice(0, top);
+    el.innerHTML = shown.length ? srTable(
+        [srCol('Procedure'), srCol('Code'), srCol('Modality'), srNum('Now'), srNum('Before'), srNum('Change')],
+        shown.map(p => [p.name || p.code, p.code, p.modality, fmt(p.cur), fmt(p.prev), srDiff(p.cur, p.prev)])) +
+        `<p class="sr-note">${fmt(shown.length)} of ${fmt(rows.length)} procedures.</p>` : SR_NONE;
+};
+
+// The tables of a block as shown, one after the other. A text a spreadsheet would run as a
+// formula is written with a leading quote.
+window.srTableCsv = function(id, name) {
+    const q = v => {
+        v = v.trim();
+        if (/^[=+\-@\t\r]/.test(v) && !/^[+\-]?[\d.,]+( \(.*\))?%?$/.test(v)) v = "'" + v;
+        return '"' + v.replace(/"/g, '""') + '"';
+    };
+    const tables = [...document.querySelectorAll(`#${id} table`)].map(t =>
+        [...t.rows].map(r => [...r.cells].map(c => q(c.textContent)).join(',')).join('\n'));
+    if (tables.length) _srDownloadCsv(tables.join('\n\n'), `${name}_${new Date().toISOString().slice(0,10)}.csv`);
+};
 
 // ── Radiologist Matrix ────────────────────────────────────────────
 let _srRadData = {}, _srRadMode = 'mod';

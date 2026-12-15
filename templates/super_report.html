@@ -72,6 +72,29 @@
         .row-stat .val { color: white; font-family: monospace; font-weight: 700; font-size: 12px; }
         .val.warn { color: #fbbf24; }
         .kpi-card { border-top: 2px solid; }
+        /* Tables of the blocks (srTable in super_report.js) */
+        .sr-table-wrap { overflow: auto; max-height: 360px; border: 1px solid #1e2a26; border-radius: 8px; }
+        .sr-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        .sr-table th { position: sticky; top: 0; background: #1a2420; padding: 6px 8px; text-align: left; white-space: nowrap; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; }
+        .sr-table td { padding: 5px 8px; border-top: 1px solid #1e2a26; color: #cbd5e1; }
+        .sr-table .n { text-align: right; font-family: monospace; font-weight: 700; white-space: nowrap; }
+        .sr-table .up { color: #34d399; } .sr-table .down { color: #f87171; } .sr-table .late { color: #fbbf24; }
+        .sr-sub { font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .08em; color: #94a3b8; margin: 0 0 6px; }
+        .sr-note { font-size: 10px; color: #94a3b8; margin-top: 8px; line-height: 1.5; }
+        .sr-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+        .sr-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 14px; }
+        .sr-tile { background: #141a17; border: 1px solid #28332e; border-radius: 10px; padding: 8px 12px; }
+        .sr-tile b { display: block; font-size: 18px; font-family: monospace; color: #fff; }
+        .sr-tile span { font-size: 10px; color: #94a3b8; }
+        .sr-tile.late b { color: #fbbf24; }
+        .sr-select { background: #181f1c; border: 1px solid #28332e; color: #e2e8f0; border-radius: 5px; padding: 3px 6px; font-size: 10px; }
+        body.light .sr-table-wrap, body.light .sr-table td { border-color: #e2e8f0; }
+        body.light .sr-table th { background: #f1f5f9; color: #475569; }
+        body.light .sr-table td { color: #334155; }
+        body.light .sr-table .up { color: #047857; } body.light .sr-table .down { color: #b91c1c; } body.light .sr-table .late { color: #b45309; }
+        body.light .sr-sub, body.light .sr-note, body.light .sr-tile span { color: #475569; }
+        body.light .sr-tile { background: #f8fafc; border-color: #e2e8f0; } body.light .sr-tile b { color: #1a202c; } body.light .sr-tile.late b { color: #b45309; }
+        body.light .sr-select { background: #fff; border-color: #cbd5e1; color: #1a202c; }
 
         /* Narrative */
         .narrative-box { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -326,7 +349,7 @@
                 <div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;">
                     <div style="display:flex;align-items:center;gap:8px;">
                         <i class="bi bi-person-exclamation" style="color:#f59e0b;"></i>
-                        <span style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.12em;color:#f59e0b;">Conflict Patients<i class="bi bi-info-circle chart-info-icon" data-explain="r23-conflicts" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
+                        <span style="font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:0.12em;color:#f59e0b;">Conflict Patients<i class="bi bi-info-circle chart-info-icon" data-explain="sr-conflicts" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
                         <span id="sr-conflict-badge"
                               style="font-size:9px;font-weight:900;padding:2px 10px;border-radius:999px;background:rgba(245,158,11,0.15);color:#f59e0b;border:1px solid rgba(245,158,11,0.3);">
                             Loading…
@@ -475,6 +498,61 @@
                         </div>
                         <p id="sr-proc-empty" class="sr-muted" style="font-size:10px;padding:8px 0;display:none;">No procedure data available for this period.</p>
                     </div>
+                </div>
+
+                <!-- Blocks of 15 Dec 2026 (utils/super_report_sections.py) -->
+                <div class="card p-5 md:col-span-6" data-block="ref_changes">
+                    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                        <h4 class="text-violet-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2"><i class="bi bi-arrow-left-right"></i> Referring Physician Changes<i class="bi bi-info-circle chart-info-icon" data-explain="sr-ref-changes" role="button" tabindex="0" aria-label="About this block" title="About this block"></i></h4>
+                        <button type="button" onclick="srTableCsv('super-ref-changes','referring_physician_changes')" title="Export the table as CSV" class="sr-export-btn"><i class="bi bi-download"></i> CSV</button>
+                    </div>
+                    <div id="super-ref-changes"></div>
+                </div>
+                <div class="card p-5 md:col-span-6" data-block="procedures">
+                    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                        <h4 class="text-indigo-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2"><i class="bi bi-list-check"></i> Procedures<i class="bi bi-info-circle chart-info-icon" data-explain="sr-procedures" role="button" tabindex="0" aria-label="About this block" title="About this block"></i></h4>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <select id="sr-px-modality" class="sr-select" onchange="srDrawProcedures()" aria-label="Modality"></select>
+                            <select id="sr-px-sort" class="sr-select" onchange="srDrawProcedures()" aria-label="Order">
+                                <option value="cur">Most frequent</option>
+                                <option value="up">Grew the most</option>
+                                <option value="down">Dropped the most</option>
+                            </select>
+                            <select id="sr-px-top" class="sr-select" onchange="srDrawProcedures()" aria-label="How many">
+                                <option value="15">Top 15</option><option value="50">Top 50</option><option value="99999">All</option>
+                            </select>
+                            <button type="button" onclick="srTableCsv('super-procedures','procedures')" title="Export the table as CSV" class="sr-export-btn"><i class="bi bi-download"></i> CSV</button>
+                        </div>
+                    </div>
+                    <div id="super-procedures"></div>
+                </div>
+                <div class="card p-5 md:col-span-6" data-block="unread">
+                    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                        <h4 class="text-rose-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2"><i class="bi bi-hourglass-split"></i> Unread Studies<i class="bi bi-info-circle chart-info-icon" data-explain="sr-unread" role="button" tabindex="0" aria-label="About this block" title="About this block"></i></h4>
+                        <button type="button" onclick="srTableCsv('super-unread','unread_studies')" title="Export the table as CSV" class="sr-export-btn"><i class="bi bi-download"></i> CSV</button>
+                    </div>
+                    <div id="super-unread"></div>
+                </div>
+                <div class="card p-5 md:col-span-3" data-block="er">
+                    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                        <h4 class="text-pink-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2"><i class="bi bi-activity"></i> Emergency (ER)<i class="bi bi-info-circle chart-info-icon" data-explain="sr-er" role="button" tabindex="0" aria-label="About this block" title="About this block"></i></h4>
+                        
+                    </div>
+                    <div id="super-er"></div>
+                </div>
+                <div class="card p-5 md:col-span-3" data-block="hl7_orders">
+                    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                        <h4 class="text-sky-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-2"><i class="bi bi-clipboard2-x"></i> Orders Without a Study (HL7)<i class="bi bi-info-circle chart-info-icon" data-explain="sr-hl7-orders" role="button" tabindex="0" aria-label="About this block" title="About this block"></i></h4>
+                        
+                    </div>
+                    <div id="super-hl7-orders"></div>
+                </div>
+                <div class="card p-5 md:col-span-6" data-block="rad_perf">
+                    <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+                        <h4 class="text-[#60a5fa] text-[10px] font-black uppercase tracking-widest flex items-center gap-2"><i class="bi bi-speedometer2"></i> Radiologist Performance<i class="bi bi-info-circle chart-info-icon" data-explain="sr-rad-perf" role="button" tabindex="0" aria-label="About this block" title="About this block"></i></h4>
+                        <button type="button" onclick="srTableCsv('super-rad-perf','radiologist_performance')" title="Export the table as CSV" class="sr-export-btn"><i class="bi bi-download"></i> CSV</button>
+                    </div>
+                    <div id="super-rad-perf"></div>
                 </div>
 
                 </div><!-- #sr-blocks -->

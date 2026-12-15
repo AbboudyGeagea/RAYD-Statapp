@@ -79,5 +79,18 @@ REPORT_ONCE = f"""NOT ({_IS_OT} AND NULLIF(TRIM(s.accession_number), '') IS NOT 
               AND COALESCE(NULLIF(TRIM(CONCAT(d.signing_physician_first_name,' ',
                   d.signing_physician_last_name)),''), NULLIF(d.rep_final_signed_by,'')) IS NOT NULL))"""
 
+# CTE: the display name of each PACS login, from the reports it signed in the last year. Logins
+# are compared without the domain on both sides (DBUSTROS@DN = dbustros), as
+# utils/tat_first_open.py does.
+LOGIN_NAMES_CTE = f"""login_names AS (
+            SELECT UPPER(SPLIT_PART(BTRIM(s.rep_final_signed_by), '@', 1)) AS login,
+                   MODE() WITHIN GROUP (ORDER BY {RAD_NAME}) AS rad_name
+            FROM etl_didb_studies s {ALIAS_JOIN}
+            WHERE s.rep_final_signed_by IS NOT NULL
+              AND s.rep_final_timestamp >= CURRENT_DATE - 365
+              {RAD_OK}
+            GROUP BY 1
+        )"""
+
 # SR = PACS-generated structured report, not a real study (needs MOD_JOIN)
 NOT_SR = "COALESCE(m.modality, s.study_modality, '') != 'SR'"

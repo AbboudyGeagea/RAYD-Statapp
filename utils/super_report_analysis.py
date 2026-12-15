@@ -132,15 +132,62 @@ def _list(rows, unit=""):
     return ", ".join(f"{k} {count(c)}{unit} ({change(c, p, unit)})" for k, c, p, _ in rows)
 
 
+# ── the two periods side by side ────────────────────────────────────────────────
+
+def procedure_changes(cur, prev):
+    """Every procedure of either period, [{code, name, modality, cur, prev}], the most done first."""
+    rows = {}
+    for side, data in (("cur", cur), ("prev", prev)):
+        for r in (data or {}).get("procedures") or []:
+            row = rows.setdefault(r["code"], {"code": r["code"], "name": r.get("name"),
+                                              "modality": r.get("modality"), "cur": 0, "prev": 0})
+            row[side] = int(num(r.get("cnt")) or 0)
+            row["name"] = row["name"] or r.get("name")
+    return sorted(rows.values(), key=lambda r: (-r["cur"], -r["prev"], r["code"]))
+
+
+def referrer_changes(cur, prev):
+    """The referring physicians whose studies changed (notable), largest change first:
+    new = none in the comparison period, stopped = none now. Read from the full lists, never from
+    the 30 shown: a physician who leaves those has not stopped."""
+    now, before = (_by((d or {}).get("physicians_all"), "physician") for d in (cur, prev))
+    out = {"new": [], "stopped": [], "more": [], "less": [],
+           "senders": len(now), "senders_prev": len(before)}
+    for name in set(now) | set(before):
+        c, p = int(now.get(name, 0)), int(before.get(name, 0))
+        if not notable(c, p):
+            continue
+        kind = "new" if not p else "stopped" if not c else "more" if c > p else "less"
+        out[kind].append({"physician": name, "cur": c, "prev": p})
+    for kind in ("new", "stopped", "more", "less"):
+        out[kind].sort(key=lambda r: (-abs(r["cur"] - r["prev"]), r["physician"]))
+    return out
+
+
+def compare_periods(cur, prev):
+    """What the page draws from both periods at once; None for a block that is hidden."""
+    has_procs = (cur or {}).get("procedures") is not None
+    return {"procedures": procedure_changes(cur, prev) if has_procs else None,
+            "referrers": referrer_changes(cur, prev)}
+
+
+def procedure_label(r):
+    return f"{r['name']} ({r['code']})" if r.get("name") else str(r["code"])
+
+
 # ── the analysis ────────────────────────────────────────────────────────────────
 
 SECTION_STYLE = {
     "In three lines": ("bi-stars", "#fbbf24"),
     "Volume": ("bi-graph-up", "#34d399"),
     "Referring physicians": ("bi-person-badge", "#a78bfa"),
+    "Procedures": ("bi-list-check", "#818cf8"),
     "Reporting": ("bi-clock-history", "#f59e0b"),
+    "Unread studies": ("bi-hourglass-split", "#f87171"),
+    "Emergency": ("bi-activity", "#fb7185"),
     "Radiologists": ("bi-person-check", "#60a5fa"),
     "Orders": ("bi-clipboard2-pulse", "#fb923c"),
+    "Orders without a study": ("bi-clipboard2-x", "#38bdf8"),
     "Storage": ("bi-hdd-stack", "#2dd4bf"),
     "Patients": ("bi-people", "#f472b6"),
     "To act on this week": ("bi-check2-square", "#fbbf24"),
@@ -220,30 +267,66 @@ class _Analysis:
 
     # ── referring physicians ──
     def referrers(self):
-        cur = _by(self.c("physicians", default=[]), "physician")
-        prev = _by(self.c("physicians", prev=True, default=[]), "physician")
+        cur = _by(self.c("physicians_all", default=[]), "physician")
+        prev = _by(self.c("physicians_all", prev=True, default=[]), "physician")
         if not cur:
             return
         ups, downs, more = _changes(cur, prev, limit=4)
         bullets = []
         top = sorted(cur.items(), key=lambda kv: -kv[1])[:3]
         bullets.append("Most studies: " + ", ".join(f"{k} {count(v)}" for k, v in top) + ".")
+        up_shown, down_shown = ups, downs
+        if self.on("ref_changes"):           # those new or gone have their own lines below
+            both = set(cur) & set(prev)
+            up_shown, down_shown, more = _changes({k: cur[k] for k in both}, {k: prev[k] for k in both}, limit=4)
+        if up_shown:
+            bullets.append(f"Up: {_list(up_shown)}.")
+        if down_shown:
+            bullets.append(f"Down: {_list(down_shown)}.")
+        s, ps = num(self.c("kpis", "total_studies")) or 0, num(self.c("kpis", "total_studies", prev=True)) or 0
+        gain = sum(r[3] for r in ups[:3])
+        if s > ps and gain >= 0.5 * (s - ps) and len(ups) >= 2:
+            who = ", ".join(r[0] for r in ups[:3])
+            if gain <= s - ps:
+                bullets.append(f"{who} account for {count(gain)} of the {count(s - ps)} extra studies.")
+            else:                    # their rise is larger than the whole: others sent fewer
+                bullets.append(f"{who} sent {count(gain)} more studies, more than the "
+                               f"{count(s - ps)} extra in all: others sent fewer.")
+        if more:
+            bullets.append(f"{more} more referring physicians changed by 10 % or more.")
+        if self.on("ref_changes"):
+            changes = referrer_changes(self.cur, self.prev)
+
+            def names(kind, side):
+                rows = changes[kind]
+                extra = f" and {len(rows) - 4} more" if len(rows) > 4 else ""
+                return ", ".join(f"{r['physician']} {count(r[side])}" for r in rows[:4]) + extra
+            if changes["new"]:
+                bullets.append(f"Sending now, none before: {names('new', 'cur')}.")
+            if changes["stopped"]:
+                bullets.append(f"Sent before, none now: {names('stopped', 'prev')}.")
+                big = changes["stopped"][0]
+                if big["prev"] >= 20:
+                    self.act(3, f"{big['physician']} sent no study, after {count(big['prev'])} before.")
+        self.add("Referring physicians", bullets)
+
+    # ── procedures ──
+    def procedures(self):
+        rows = procedure_changes(self.cur, self.prev)
+        top = [r for r in rows if r["cur"]][:5]
+        if not top:
+            return
+        label = {r["code"]: procedure_label(r) for r in rows}
+        ups, downs, more = _changes({label[r["code"]]: r["cur"] for r in rows},
+                                    {label[r["code"]]: r["prev"] for r in rows}, limit=4)
+        bullets = ["Most frequent: " + ", ".join(f"{procedure_label(r)} {count(r['cur'])}" for r in top) + "."]
         if ups:
             bullets.append(f"Up: {_list(ups)}.")
         if downs:
             bullets.append(f"Down: {_list(downs)}.")
-        s, ps = num(self.c("kpis", "total_studies")) or 0, num(self.c("kpis", "total_studies", prev=True)) or 0
-        gain = sum(r[3] for r in ups[:3])
-        if s > ps and gain >= 0.5 * (s - ps) and len(ups) >= 2:
-            n = min(len(ups), 3)
-            if gain <= s - ps:
-                bullets.append(f"These {n} physicians account for {count(gain)} of the {count(s - ps)} extra studies.")
-            else:                    # their rise is larger than the whole: others sent fewer
-                bullets.append(f"These {n} physicians sent {count(gain)} more studies, more than the "
-                               f"{count(s - ps)} extra in all: others sent fewer.")
         if more:
-            bullets.append(f"{more} more referring physicians changed by 10 % or more.")
-        self.add("Referring physicians", bullets)
+            bullets.append(f"{more} more procedures changed by 10 % or more.")
+        self.add("Procedures", bullets)
 
     # ── reporting ──
     def reporting(self):
@@ -292,13 +375,91 @@ class _Analysis:
         slowest = sorted(mods.values(), key=lambda r: -(num(r.get("median_tat_min")) or 0))[:3]
         if slowest:
             bullets.append("Slowest now: " + ", ".join(f"{r['modality']} {dur(r['median_tat_min'])}" for r in slowest) + ".")
-        if rep and not num(t.get("er_reported_count")):
+        if rep and not num(t.get("er_reported_count")) and not self.c("er", "total"):
             classes = [str(r.get("class")) for r in self.c("demographics", "pc_breakdown", default=[]) if r.get("class")]
             seen = f" (classes seen: {', '.join(classes[:6])})" if classes else ""
             bullets.append(f"No study carries an emergency patient class{seen}: see the ER dashboard for emergency studies.")
         self.add("Reporting", bullets)
 
+    # ── unread ──
+    def unread(self):
+        u = self.c("unread")
+        if u is None:
+            return
+        total, s = u["total"], num(self.c("kpis", "total_studies")) or 0
+        if not total:
+            self.add("Unread studies", ["No study of the period is still unread."])
+            return
+        b = u["buckets"]
+        mods = ", ".join(f"{m['modality']} {count(m['cnt'])}" for m in u["by_modality"][:4])
+        bullets = [f"{count(total)} studies are unread now" + (f", {total / s * 100:.1f} % of the period." if s else "."),
+                   f"Waiting: up to 24 hours {count(b['lt24'])}; 24 to 48 hours {count(b['h24_48'])}; "
+                   f"48 to 72 hours {count(b['h48_72'])}; more than 72 hours {count(b['gt72'])}.",
+                   f"By modality: {mods}."]
+        people = ", ".join(f"{p['assignee']} {count(p['cnt'])}" for p in u["by_assignee"][:4])
+        nobody = (u.get("not_assigned") or {}).get("cnt")
+        if people:
+            bullets.append(f"Assigned to: {people}" + (f"; {count(nobody)} to nobody." if nobody else "."))
+        elif nobody:
+            bullets.append("None is assigned to a radiologist.")
+        old = self.c("unread", "total", prev=True)
+        if old:
+            bullets.append(f"Still unread from the comparison period: {count(old)}.")
+        if b["gt72"] >= 10:
+            worst = sorted(u["by_modality"], key=lambda m: -m["gt72"])[:2]
+            self.act(2, f"{count(b['gt72'])} studies have waited more than 72 hours to be read.",
+                     "Most: " + ", ".join(f"{m['modality']} {count(m['gt72'])}" for m in worst if m["gt72"]) + ".")
+        self.add("Unread studies", bullets)
+
+    # ── emergency ──
+    def emergency(self):
+        e, pe = self.c("er"), self.c("er", prev=True, default={})
+        if e is None:
+            return
+        if not e["total"]:
+            if not self.on("tat"):           # the Reporting section says it otherwise
+                self.add("Emergency", ["No study carries an emergency patient class."])
+            return
+
+        def share(d, part, whole):
+            return round(num(d.get(part)) / num(d.get(whole)) * 100, 1) if num(d.get(whole)) else None
+        bullets = [f"{with_change(e['total'], pe.get('total'), noun='emergency studies')}: "
+                   f"{pts(share(e, 'total', 'all_studies'), share(pe, 'total', 'all_studies'))} of all studies.",
+                   "By modality: " + ", ".join(f"{m['modality']} {count(m['cnt'])}" for m in e["by_modality"][:4]) + "."]
+        if e["median_tat_min"] is not None:
+            other = e["non_er_median_tat_min"]
+            bullets.append(f"Median time from the first open to the final report: {dur(e['median_tat_min'])}"
+                           + (f", against {dur(other)} for the other studies." if other is not None else "."))
+        if e["timed"]:
+            now, before = share(e, "in_limit", "timed"), share(pe, "in_limit", "timed")
+            bullets.append(f"Final within {e['limit_min']} minutes: {count(e['in_limit'])} of {count(e['timed'])} "
+                           f"timed reports, {pts(now, before)}.")
+            if before is not None and before - now >= 10 and e["timed"] >= 20:
+                self.act(1, f"{now:g} % of emergency reports are final within {e['limit_min']} minutes, "
+                            f"from {before:g} %.")
+        self.add("Emergency", bullets)
+
     # ── radiologists ──
+    def performance(self):
+        """The bullets of the Radiologist performance block (RVU and addenda are in its table)."""
+        rows, prows = self.c("rad_perf", default=[]), self.c("rad_perf", prev=True, default=[])
+        if not rows:
+            return []
+        bullets = []
+        if not self.on("radiologists"):
+            bullets.append("Most reports: " + ", ".join(f"{r['radiologist']} {count(r['cnt'])}" for r in rows[:3]) + ".")
+        timed = sorted((r for r in rows if r["timed"] >= 20), key=lambda r: r["median_tat_min"])
+        if len(timed) >= 2:
+            bullets.append(f"Median from the first open to the final report, over radiologists with 20 timed reports: "
+                           f"from {dur(timed[0]['median_tat_min'])} ({timed[0]['radiologist']}) "
+                           f"to {dur(timed[-1]['median_tat_min'])} ({timed[-1]['radiologist']}).")
+        n, add = sum(r["cnt"] for r in rows), sum(r["addenda"] for r in rows)
+        pn, padd = sum(r["cnt"] for r in prows), sum(r["addenda"] for r in prows)
+        if add or padd:
+            bullets.append(f"{count(add)} of {count(n)} reports have an addendum: "
+                           f"{pts(round(add / n * 100, 1), round(padd / pn * 100, 1) if pn else None)}.")
+        return bullets
+
     def people(self):
         bullets = []
         if self.on("radiologists"):
@@ -318,6 +479,8 @@ class _Analysis:
                                  "Approvals still pending, or an absence.")
                 if more:
                     bullets.append(f"{more} more changed by 10 % or more.")
+        if self.on("rad_perf"):
+            bullets += self.performance()
         self.add("Radiologists", bullets)
 
     # ── orders ──
@@ -335,6 +498,26 @@ class _Analysis:
             self.act(4, f"{count(missing)} orders did not become a study ({change(missing, pmissing)}).",
                      "Check Report 27 for orders the PACS never received.")
         self.add("Orders", bullets)
+
+    def hl7_orders(self):
+        o, po = self.c("hl7_orders"), self.c("hl7_orders", prev=True, default={})
+        if o is None:
+            return
+        if not o["total"]:
+            self.add("Orders without a study", ["No HL7 order was due in this period"
+                     + (f": the feed starts on {dmy(o['feed_from'])}." if o["feed_from"] and not o["covered"] else ".")])
+            return
+        before = po if po.get("covered") else {}
+        ages = o["by_age"]
+        bullets = [f"{with_change(o['missing'], before.get('missing'))} of {count(o['total'])} HL7 orders have no study "
+                   f"in PACS ({o['missing'] / o['total'] * 100:.1f} %)."]
+        if o["missing"]:
+            bullets.append("By modality: " + ", ".join(f"{m['modality']} {count(m['cnt'])}" for m in o["by_modality"][:4]) + ".")
+            bullets.append(f"Due today {count(ages['today'])}; 1 to 2 days ago {count(ages['d1_2'])}; "
+                           f"3 to 7 days ago {count(ages['d3_7'])}; more than 7 days ago {count(ages['gt7'])}.")
+        if not o["covered"]:
+            bullets.append(f"HL7 orders reach RAYD since {dmy(o['feed_from'])}: the days before have none.")
+        self.add("Orders without a study", bullets)
 
     # ── storage ──
     def storage(self):
@@ -399,14 +582,22 @@ class _Analysis:
     def run(self):
         if self.on("volume", "kpis", "summary"):
             self.volume()
-        if self.on("referrers"):
+        if self.on("referrers", "ref_changes"):
             self.referrers()
+        if self.on("procedures"):
+            self.procedures()
         if self.on("tat"):
             self.reporting()
-        if self.on("radiologists"):
+        if self.on("unread"):
+            self.unread()
+        if self.on("er"):
+            self.emergency()
+        if self.on("radiologists", "rad_perf"):
             self.people()
         if self.on("orders"):
             self.orders()
+        if self.on("hl7_orders"):
+            self.hl7_orders()
         if self.on("storage"):
             self.storage()
         if self.on("demographics"):
