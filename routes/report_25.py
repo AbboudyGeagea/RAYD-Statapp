@@ -37,7 +37,8 @@ report_25_bp = Blueprint("report_25", __name__)
 # Radiologist tables live in Report 36; here they serve the addendum rate and coverage.
 from utils.radiologist_sql import (MOD_JOIN as _MJ25, ALIAS_JOIN as _PAM25, RAD_NAME as _RAD25,
                                    RAD_OK as _RAD25_OK, FINAL_IN_RANGE as _FINAL_IN_RANGE,
-                                   NOT_SR as _NOT_SR)
+                                   NOT_SR as _NOT_SR, REPORT_MOD_JOIN as _REPORT_MJ,
+                                   REPORT_ONCE as _REPORT_ONCE)
 
 def _load_shift_config():
     defaults = {'morning_start': 7, 'morning_end': 15,
@@ -382,7 +383,8 @@ def get_gold_standard_data(form_data):
         db.session.rollback()
 
     # Addendum rate by radiologist — same report-count rule as the
-    # Radiologists tab (finalization date, same name resolution).
+    # Radiologists tab (finalization date, same name resolution; a scanned-document study
+    # (OT) under its real modality, and once when its accession has a signed real study).
     addendum_data = {'overall_pct': 0.0, 'by_rad': []}
     try:
         add_rows = db.session.execute(text(f"""
@@ -391,8 +393,8 @@ def get_gold_standard_data(form_data):
                 COUNT(*) AS total,
                 SUM(CASE WHEN s.rep_has_addendum THEN 1 ELSE 0 END) AS addendum_count,
                 ROUND(SUM(CASE WHEN s.rep_has_addendum THEN 1 ELSE 0 END)::numeric / NULLIF(COUNT(*),0) * 100, 1) AS addendum_pct
-            FROM etl_didb_studies s {_MJ25} {_PAM25}
-            WHERE {_FINAL_IN_RANGE}
+            FROM etl_didb_studies s {_REPORT_MJ} {_PAM25}
+            WHERE {_FINAL_IN_RANGE} AND {_REPORT_ONCE}
               AND {_NOT_SR}
               {_sec_filters} {_RAD25_OK}
             GROUP BY 1
