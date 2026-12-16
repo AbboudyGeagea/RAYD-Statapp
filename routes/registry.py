@@ -14,15 +14,12 @@ import routes.report_23   # noqa: F401
 import routes.report_25   # noqa: F401
 import routes.report_27   # noqa: F401
 import routes.report_29   # noqa: F401
-import routes.report_30   # noqa: F401
 import routes.report_36   # noqa: F401
 from routes.report_registry import get_all_reports, get_report_ids
 from routes.api_controller   import api_bp
 from routes.hl7_orders       import hl7_orders_bp
 from routes.etl_gear_route   import etl_gear_bp
 from routes.report_ai        import report_ai_bp
-from routes.portal_bp        import portal_bp
-from routes.portal_admin     import portal_admin_bp
 from routes.super_report     import super_report_bp
 from routes.capacity_ladder  import capacity_ladder_bp
 from routes.live_feed        import live_feed_bp
@@ -32,15 +29,12 @@ from routes.er_dashboard     import er_bp
 from routes.oru_analytics    import oru_bp
 from routes.db_manager       import db_manager_bp
 from routes.referring_intel  import referring_intel_bp
-from routes.financial_config    import financial_config_bp
-from routes.financial_dashboard import financial_dashboard_bp
 from routes.groups_route        import groups_bp
 # Report Composer (ported from LAUMC) replaces Custom Reports: same licence key and page
 # permission ('custom_reports'), /reports/custom redirects to it. routes/custom_reports.py is
 # no longer registered.
 from routes.worklists           import worklists_bp
 from routes.email_server        import email_server_bp
-from routes.cd_print_log        import cd_print_bp
 from routes.health_bp           import health_bp
 from routes.resource_monitor    import resource_monitor_bp
 
@@ -58,17 +52,13 @@ DEFAULT_LICENSE = {
     "hl7_orders":      True,
     "oru_analytics":   True,   # Report Intelligence
     "custom_reports":  True,
-    "cd_print":        True,   # Patient CD Log
     "er_dashboard":    True,
     "capacity_ladder": True,
     "saved_reports":   True,
     "super_report":    True,
     "referring_intel": True,
     # ── Tier 3: Enterprise ───────────────────────────────────
-    "financial":       True,   # Revenue Intelligence
-    "scheduling":      True,
     "live_feed":       True,
-    "patient_portal":  True,
     "ai_report":       True,
     # ── Limits (0 = unlimited) ───────────────────────────────
     "max_users":              0,
@@ -82,8 +72,8 @@ DEFAULT_LICENSE = {
 #  Essential    — core operations: viewer dashboard, all reports, ETL,
 #                 user management, activity log, modality/procedure config
 #  Professional — + HL7 orders, report intelligence, custom reports,
-#                 patient CD log, ER dashboard, capacity ladder, saved reports
-#  Enterprise   — + revenue intelligence, scheduling, live AE status, patient portal
+#                 ER dashboard, capacity ladder, saved reports
+#  Enterprise   — + live AE status, AI report
 #
 TIER_PRESETS = {
     "essential": {
@@ -94,16 +84,12 @@ TIER_PRESETS = {
         "hl7_orders":      False,
         "oru_analytics":   False,
         "custom_reports":  False,
-        "cd_print":        False,
         "er_dashboard":    False,
         "capacity_ladder": False,
         "saved_reports":   False,
         "super_report":    False,
         "referring_intel": False,
-        "financial":       False,
-        "scheduling":      False,
         "live_feed":       False,
-        "patient_portal":  False,
         "ai_report":       False,
         "max_users":              0,
         "max_sessions":           0,
@@ -118,16 +104,12 @@ TIER_PRESETS = {
         "hl7_orders":      True,
         "oru_analytics":   True,
         "custom_reports":  True,
-        "cd_print":        True,
         "er_dashboard":    True,
         "capacity_ladder": True,
         "saved_reports":   True,
         "super_report":    True,
         "referring_intel": True,
-        "financial":       False,
-        "scheduling":      False,
         "live_feed":       False,
-        "patient_portal":  False,
         "ai_report":       False,
         "max_users":              0,
         "max_sessions":           0,
@@ -268,7 +250,6 @@ def register_blueprints(app):
     app.register_blueprint(preferences_bp)
     app.register_blueprint(docs_bp)
     app.register_blueprint(etl_gear_bp)
-    app.register_blueprint(financial_config_bp)   # admin config — always on
     app.register_blueprint(groups_bp)
     app.register_blueprint(email_server_bp)       # Administration > Email Server, admin only
 
@@ -292,7 +273,6 @@ def register_blueprints(app):
         'oru_analytics':   (oru_bp,              {}, [('/oru',                         'Report Intelligence')]),
         'custom_reports':  (worklists_bp,        {}, [('/report-composer',             'Report Composer'),
                                                       ('/reports/custom',              'Report Composer')]),
-        'cd_print':        (cd_print_bp,         {}, [('/cd-print-log',               'Patient CD Log')]),
         'er_dashboard':    (er_bp,               {}, [('/er',                          'ER Dashboard')]),
         'capacity_ladder': (capacity_ladder_bp,  {}, [('/viewer/capacity-ladder',      'Capacity Ladder')]),
         'saved_reports':   (saved_reports_bp,    {'url_prefix': '/saved'}, []),
@@ -300,7 +280,6 @@ def register_blueprints(app):
                                                       ('/viewer/super-report',         'Super Report')]),
         'referring_intel': (referring_intel_bp,  {}, [('/viewer/referring-intel',      'Referring Intel')]),
         # ── Tier 3: Enterprise ───────────────────────────────
-        'financial':       (financial_dashboard_bp, {}, [('/revenue',                  'Revenue Intelligence')]),
         'ai_report':       (report_ai_bp,        {}, [('/report/ai',                  'AI Report')]),
     }
     for feature, (bp, kwargs, fallbacks) in feature_map.items():
@@ -314,13 +293,8 @@ def register_blueprints(app):
             for url, display_name in fallbacks:
                 _register_not_licensed_route(app, url, display_name, tier)
 
-    # ── Patient Portal (Enterprise — license + config flag) ──────
-    if lic.get('patient_portal', False) and app.config.get("PATIENT_PORTAL_ENABLED", True):
-        app.register_blueprint(portal_bp)
-        app.register_blueprint(portal_admin_bp)
-        logger.info("  patient_portal: enabled")
-    else:
-        logger.info("  patient_portal: not licensed — skipped")
+    # Patient Portal, Patient CD Log / Report 30, Scheduling and Revenue Intelligence were
+    # removed from CHN (2026-12-16). Their tables stay in the database, unused.
 
     # ── Live AE Feed (Enterprise — license + config flag) ────────
     if lic.get('live_feed', False) and app.config.get("LIVE_FEED_ENABLED", True):
@@ -329,8 +303,7 @@ def register_blueprints(app):
     else:
         logger.info("  live_feed: not licensed — skipped")
 
-    # ── Scheduling (Enterprise — license only; route is in admin_bp) ─
-    logger.info(f"  scheduling: {'enabled' if lic.get('scheduling', False) else 'not licensed — sidebar hidden'}")
+
 
     # ── AI Alerts (always on — pure SQL anomaly detection) ────────
     from routes.ai_alerts import ai_alerts_bp
@@ -342,5 +315,4 @@ def register_blueprints(app):
     def inject_license():
         return {
             "license":              lic,
-            "portal_admin_enabled": "portal_admin" in app.blueprints,
         }

@@ -53,16 +53,12 @@ FEATURES = [
     ("hl7_orders",      "HL7 Orders"),
     ("oru_analytics",   "Report Intelligence (ORU)"),
     ("custom_reports",  "Custom Reports"),
-    ("cd_print",        "Patient CD Log"),
     ("er_dashboard",    "ER Dashboard"),
     ("capacity_ladder", "Capacity Ladder"),
     ("saved_reports",   "Saved Reports"),
     ("super_report",    "Super Report"),
     ("referring_intel", "Referring Intelligence"),
-    ("financial",       "Revenue Intelligence"),
-    ("scheduling",      "Scheduling"),
     ("live_feed",       "Live AE Status"),
-    ("patient_portal",  "Patient Portal"),
     ("ai_report",       "AI Report Analysis"),
 ]
 for key, label in FEATURES:
@@ -105,23 +101,19 @@ FEATURES = [
     ("hl7_orders",      "HL7 Orders"),
     ("oru_analytics",   "Report Intelligence (ORU)"),
     ("custom_reports",  "Custom Reports"),
-    ("cd_print",        "Patient CD Log"),
     ("er_dashboard",    "ER Dashboard"),
     ("capacity_ladder", "Capacity Ladder"),
     ("saved_reports",   "Saved Reports"),
     ("super_report",    "Super Report"),
     ("referring_intel", "Referring Intelligence"),
-    ("financial",       "Revenue Intelligence"),
-    ("scheduling",      "Scheduling"),
     ("live_feed",       "Live AE Status"),
-    ("patient_portal",  "Patient Portal"),
     ("ai_report",       "AI Report Analysis"),
 ]
 KEYS = [k for k, _ in FEATURES]
 
 PRESETS = {
     "essential": {k: k in ("export", "adapter_mapper") for k in KEYS},
-    "professional": {k: k not in ("financial","scheduling","live_feed","patient_portal","ai_report") for k in KEYS},
+    "professional": {k: k not in ("live_feed","ai_report") for k in KEYS},
     "enterprise": {k: True for k in KEYS},
 }
 

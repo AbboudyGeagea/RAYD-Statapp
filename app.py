@@ -151,7 +151,6 @@ def create_app():
         if demo_mode:
             cfg = dict(app.config)
             cfg['LIVE_FEED_ENABLED']       = True
-            cfg['PATIENT_PORTAL_ENABLED']  = True
 
         oracle_configured = False
         try:
@@ -293,7 +292,7 @@ def create_app():
     @app.before_request
     def check_auth():
         ep = request.endpoint or ''
-        if request.path.startswith('/static/') or ep.startswith('portal.') or ep in _AUTH_PASSTHROUGH or ep.startswith('auth.'):
+        if request.path.startswith('/static/') or ep in _AUTH_PASSTHROUGH or ep.startswith('auth.'):
             return
 
         if not current_user.is_authenticated:
@@ -573,18 +572,6 @@ def create_app():
             db.session.rollback()
             logger.warning(f"[Migration] hl7_orders workflow columns: {e}")
 
-    # --- MIGRATION: patient portal password_hash column ---
-    with app.app_context():
-        try:
-            db.session.execute(text("""
-                ALTER TABLE patient_portal_users
-                ADD COLUMN IF NOT EXISTS password_hash VARCHAR(256)
-            """))
-            db.session.commit()
-        except Exception as e:
-            db.session.rollback()
-            logger.warning(f"[Migration] patient_portal_users.password_hash: {e}")
-
     # --- MIGRATION: encrypt db_params passwords ---
     with app.app_context():
         try:
@@ -641,14 +628,12 @@ def create_app():
                 INSERT INTO permission_groups (name, description, permissions) VALUES
                 ('Administrators',  'Full system access',    :p_admin),
                 ('Radiologists',    'Reading physicians',    :p_rad),
-                ('Technicians',     'Imaging technicians',   :p_tec),
-                ('Finance',         'Finance team',          :p_fin)
+                ('Technicians',     'Imaging technicians',   :p_tec)
                 ON CONFLICT (name) DO NOTHING
             """), {
-                'p_admin': '{"can_export":true,"can_configure":true,"can_manage_users":true,"can_view_finance":true,"can_use_ai":true,"can_view_etl":true,"can_view_reports":["*"]}',
-                'p_rad':   '{"can_export":true,"can_configure":false,"can_manage_users":false,"can_view_finance":false,"can_use_ai":true,"can_view_etl":false,"can_view_reports":["*"]}',
-                'p_tec':   '{"can_export":false,"can_configure":false,"can_manage_users":false,"can_view_finance":false,"can_use_ai":false,"can_view_etl":false,"can_view_reports":["*"]}',
-                'p_fin':   '{"can_export":true,"can_configure":false,"can_manage_users":false,"can_view_finance":true,"can_use_ai":false,"can_view_etl":false,"can_view_reports":["*"]}',
+                'p_admin': '{"can_export":true,"can_configure":true,"can_manage_users":true,"can_use_ai":true,"can_view_etl":true,"can_view_reports":["*"]}',
+                'p_rad':   '{"can_export":true,"can_configure":false,"can_manage_users":false,"can_use_ai":true,"can_view_etl":false,"can_view_reports":["*"]}',
+                'p_tec':   '{"can_export":false,"can_configure":false,"can_manage_users":false,"can_use_ai":false,"can_view_etl":false,"can_view_reports":["*"]}',
             })
             db.session.commit()
         except Exception as e:
@@ -769,30 +754,6 @@ def create_app():
         minutes=1,
         id='adapter_etl_runner',
         name='Adapter ETL — per-mapping schedule',
-        replace_existing=True
-    )
-
-    def scheduled_cd_surf_etl():
-        with app.app_context():
-            try:
-                row = db.session.execute(text(
-                    "SELECT 1 FROM db_params WHERE UPPER(owner) = 'CDSURF' LIMIT 1"
-                )).fetchone()
-                if not row:
-                    return
-                from ETL_JOBS.etl_cd_surf import run_cd_surf_etl
-                logger.info(f"⏰ [CD Surf ETL] Starting: {datetime.now()}")
-                n = run_cd_surf_etl(db.engine)
-                logger.info(f"✅ [CD Surf ETL] Done — {n} records.")
-            except Exception as e:
-                logger.error(f"🛑 [CD Surf ETL] Failed: {e}", exc_info=True)
-
-    scheduler.add_job(
-        func=scheduled_cd_surf_etl,
-        trigger='interval',
-        hours=1,
-        id='cd_surf_etl',
-        name='CD Surf ETL — hourly sync',
         replace_existing=True
     )
 

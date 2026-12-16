@@ -20,11 +20,9 @@ Sidebar folder → module prefix mapping
   mapping        routes.mapping_controller
   live_feed      routes.live_feed
   hl7            routes.hl7_orders_route
-  portal         routes.portal
   oru            routes.oru_analytics, nlp_worker
   referring_intel routes.referring_intel
   ai             routes.ai_alerts
-  financial      routes.financial_dashboard
   auth           auth.*
   app            everything else (db, report_cache, …)
 """
@@ -53,22 +51,17 @@ _MODULE_FOLDER_MAP: dict = {
     "hl7_listener":                    "hl7",
     # AI
     "routes.ai_alerts":                "ai",
-    # Financial
-    "routes.financial_dashboard":      "financial",
     # Mapping / config
     "routes.mapping_controller":       "mapping",
     # Admin / user management
     "routes.admin":                    "admin",
     "routes.user_management":          "admin",
     "routes.activity_log":             "admin",
-    "routes.scheduling":               "admin",
     "routes.hl7_forward":              "admin",
     # DB Manager
     "routes.db_manager":               "db_manager",
     # Live feed
     "routes.live_feed":                "live_feed",
-    # Patient portal
-    "routes.portal":                   "portal",
     # Referring intel
     "routes.referring_intel":          "referring_intel",
     # ETL (prefix match catches all sub-modules)

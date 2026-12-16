@@ -394,13 +394,12 @@ echo "                    Unlimited users/sessions"
 echo ""
 echo "  2) Professional — Everything in Essential, plus:"
 echo "                    HL7 orders, report intelligence, custom reports,"
-echo "                    patient CD log, ER dashboard, capacity ladder,"
-echo "                    saved reports, referring intel"
+echo "                    ER dashboard, capacity ladder, saved reports,"
+echo "                    referring intel"
 echo "                    Unlimited users/sessions"
 echo ""
 echo "  3) Enterprise   — Everything in Professional, plus:"
-echo "                    Revenue intelligence, AI assistant + teaching center,"
-echo "                    scheduling, live AE status, patient portal"
+echo "                    AI assistant + teaching center, live AE status"
 echo "                    Unlimited users/sessions"
 echo ""
 echo "  4) Custom       — Start from Enterprise and toggle features manually"
@@ -417,9 +416,9 @@ case "$TIER_CHOICE" in
 esac
 
 # Tier presets inlined — no Flask/Python import needed on the host
-_JSON_ESS='{"tier":"essential","reports":[22,23,25,27,29,30],"export":true,"adapter_mapper":true,"hl7_orders":false,"oru_analytics":false,"custom_reports":false,"cd_print":false,"er_dashboard":false,"capacity_ladder":false,"saved_reports":false,"super_report":false,"referring_intel":false,"financial":false,"scheduling":false,"live_feed":false,"patient_portal":false,"ai_report":false,"max_users":0,"max_sessions":0,"expires":"","max_studies_per_report":0}'
-_JSON_PRO='{"tier":"professional","reports":[22,23,25,27,29,30],"export":true,"adapter_mapper":true,"hl7_orders":true,"oru_analytics":true,"custom_reports":true,"cd_print":true,"er_dashboard":true,"capacity_ladder":true,"saved_reports":true,"super_report":true,"referring_intel":true,"financial":false,"scheduling":false,"live_feed":false,"patient_portal":false,"ai_report":false,"max_users":0,"max_sessions":0,"expires":"","max_studies_per_report":0}'
-_JSON_ENT='{"tier":"enterprise","reports":[22,23,25,27,29,30],"export":true,"adapter_mapper":true,"hl7_orders":true,"oru_analytics":true,"custom_reports":true,"cd_print":true,"er_dashboard":true,"capacity_ladder":true,"saved_reports":true,"super_report":true,"referring_intel":true,"financial":true,"scheduling":true,"live_feed":true,"patient_portal":true,"ai_report":true,"max_users":0,"max_sessions":0,"expires":"","max_studies_per_report":0}'
+_JSON_ESS='{"tier":"essential","reports":[22,23,25,27,29,36],"export":true,"adapter_mapper":true,"hl7_orders":false,"oru_analytics":false,"custom_reports":false,"er_dashboard":false,"capacity_ladder":false,"saved_reports":false,"super_report":false,"referring_intel":false,"live_feed":false,"ai_report":false,"max_users":0,"max_sessions":0,"expires":"","max_studies_per_report":0}'
+_JSON_PRO='{"tier":"professional","reports":[22,23,25,27,29,36],"export":true,"adapter_mapper":true,"hl7_orders":true,"oru_analytics":true,"custom_reports":true,"er_dashboard":true,"capacity_ladder":true,"saved_reports":true,"super_report":true,"referring_intel":true,"live_feed":false,"ai_report":false,"max_users":0,"max_sessions":0,"expires":"","max_studies_per_report":0}'
+_JSON_ENT='{"tier":"enterprise","reports":[22,23,25,27,29,36],"export":true,"adapter_mapper":true,"hl7_orders":true,"oru_analytics":true,"custom_reports":true,"er_dashboard":true,"capacity_ladder":true,"saved_reports":true,"super_report":true,"referring_intel":true,"live_feed":true,"ai_report":true,"max_users":0,"max_sessions":0,"expires":"","max_studies_per_report":0}'
 
 case "$TIER_KEY" in
     essential)    LICENSE_JSON="$_JSON_ESS" ;;
@@ -434,7 +433,7 @@ if [[ "$TIER_KEY" == "custom" ]]; then
     echo "  $LICENSE_JSON" | python3 -m json.tool 2>/dev/null || echo "  $LICENSE_JSON"
     echo ""
 
-    read -r -p "  Licensed report IDs (comma-separated, e.g. 22,23,25,27,29,30): " CUSTOM_REPORTS
+    read -r -p "  Licensed report IDs (comma-separated, e.g. 22,23,25,27,29,36): " CUSTOM_REPORTS
     if [ -n "$CUSTOM_REPORTS" ]; then
         LICENSE_JSON=$(echo "$LICENSE_JSON" | python3 -c "
 import sys, json
@@ -487,7 +486,7 @@ print(json.dumps(d))
 
     echo ""
     echo "  Professional features:"
-    for feat in hl7_orders oru_analytics custom_reports cd_print er_dashboard capacity_ladder saved_reports referring_intel super_report; do
+    for feat in hl7_orders oru_analytics custom_reports er_dashboard capacity_ladder saved_reports referring_intel super_report; do
         CURRENT=$(echo "$LICENSE_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('$feat', False))")
         read -r -p "    Enable $feat? (current: $CURRENT) [y/n/Enter=keep]: " TOGGLE
         if [[ "${TOGGLE,,}" == "y" ]]; then
@@ -499,7 +498,7 @@ print(json.dumps(d))
 
     echo ""
     echo "  Enterprise features:"
-    for feat in financial scheduling live_feed patient_portal ai_report; do
+    for feat in live_feed ai_report; do
         CURRENT=$(echo "$LICENSE_JSON" | python3 -c "import sys,json; print(json.load(sys.stdin).get('$feat', False))")
         read -r -p "    Enable $feat? (current: $CURRENT) [y/n/Enter=keep]: " TOGGLE
         if [[ "${TOGGLE,,}" == "y" ]]; then

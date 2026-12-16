@@ -378,29 +378,9 @@ class UserPagePermission(db.Model):
     page_key = db.Column(String(50), nullable=False)   # e.g. 'live_feed', 'hl7_orders'
     is_enabled = db.Column(Boolean, default=True)
 
-class SchedulingEntry(db.Model):
-    __tablename__ = 'scheduling_entries'
-    id = db.Column(Integer, primary_key=True)
-    first_name = db.Column(Text, nullable=False)
-    middle_name = db.Column(Text, nullable=False)
-    last_name = db.Column(Text, nullable=False)
-    date_of_birth = db.Column(Date, nullable=False)
-    referring_physician = db.Column(Text, nullable=False)
-    patient_class = db.Column(String(10), nullable=False)
-    procedure_datetime = db.Column(DateTime, nullable=False)
-    modality_type = db.Column(String(50), nullable=False)
-    aetitle = db.Column(String(50), nullable=True)
-    procedures = db.Column(JSONB, nullable=False, server_default='[]')
-    third_party_approvals = db.Column(JSONB, nullable=False, server_default='[]')
-    cancelled = db.Column(Boolean, nullable=False, server_default='false')
-    cancelled_at = db.Column(DateTime, nullable=True)
-    cancelled_by = db.Column(String(100), nullable=True)
-    created_at = db.Column(DateTime, server_default=func.now())
-    updated_at = db.Column(DateTime, server_default=func.now(), onupdate=func.now())
-
 ALL_FEATURE_KEYS = [
-    'live_feed', 'hl7_orders', 'report_ai', 'oru', 'mapping', 'patient_portal', 'scheduling',
-    'financial', 'cd_print', 'referring_intel', 'custom_reports',
+    'live_feed', 'hl7_orders', 'report_ai', 'oru', 'mapping',
+    'referring_intel', 'custom_reports',
 ]
 
 # Default pages granted to each role at approval / role-change time.
@@ -408,9 +388,8 @@ ALL_FEATURE_KEYS = [
 ROLE_PAGE_DEFAULTS = {
     'viewer':  set(ALL_FEATURE_KEYS),
     'viewer2': set(ALL_FEATURE_KEYS),
-    'tec':       {'scheduling', 'live_feed', 'hl7_orders'},
-    'finance':   {'financial'},
-    'secretary': {'scheduling', 'live_feed'},
+    'tec':       {'live_feed', 'hl7_orders'},
+    'secretary': {'live_feed'},
 }
 
 def user_has_page(user, page_key):
@@ -567,81 +546,6 @@ class summary_storage_daily(db.Model):
     procedure_code = db.Column(String(255))
     total_gb = db.Column(Numeric(12, 4), default=0)
     study_count = db.Column(Integer, default=0)
-
-# ----------------------------------------------------------------
-# 7. PATIENT PORTAL TABLES  ← NEW
-# ----------------------------------------------------------------
-
-
-class PatientPortalUser(db.Model):
-    """
-    One record per patient MRN.
-    Upserted every time an ORM arrives for that patient.
-    Passwords are hashed. password_plain kept temporarily for migration,
-    new logins use password_hash.
-    """
-    __tablename__ = 'patient_portal_users'
-    id               = db.Column(Integer, primary_key=True)
-    mrn              = db.Column(String(50), nullable=False)
-    full_name        = db.Column(String(200))
-    phone            = db.Column(String(30))
-    accession_number = db.Column(String(100))
-    username         = db.Column(String(50), unique=True, nullable=False)  # = MRN
-    password_plain   = db.Column(String(20))                               # deprecated — migrate then drop
-    password_hash    = db.Column(String(256))
-    is_active        = db.Column(Boolean, default=True)
-    last_login       = db.Column(DateTime)
-    whatsapp_sent    = db.Column(Boolean, default=False)
-    whatsapp_sent_at = db.Column(DateTime)
-    created_at       = db.Column(DateTime, server_default=func.now())
-    updated_at       = db.Column(DateTime, server_default=func.now(), onupdate=func.now())
-
-    def __repr__(self):
-        return f"<PatientPortalUser mrn={self.mrn} name={self.full_name}>"
-
-
-class PortalConfig(db.Model):
-    """
-    Key-value store for per-site portal settings.
-    Editable via /admin/portal/config without redeploy.
-    """
-    __tablename__ = 'portal_config'
-    id           = db.Column(Integer, primary_key=True)
-    config_key   = db.Column(String(100), unique=True, nullable=False)
-    config_value = db.Column(Text)
-    description  = db.Column(String(255))
-    updated_at   = db.Column(DateTime, server_default=func.now(), onupdate=func.now())
-
-    def __repr__(self):
-        return f"<PortalConfig {self.config_key}>"
-
-# ----------------------------------------------------------------
-# ----------------------------------------------------------------
-# 8. FINANCIAL CONFIGURATION TABLES
-# ----------------------------------------------------------------
-
-class FinancialConfig(db.Model):
-    __tablename__ = 'financial_config'
-    id          = db.Column(Integer, primary_key=True)
-    entity_type = db.Column(String(20), nullable=False)
-    entity_id   = db.Column(Text)
-    usd_per_rvu = db.Column(Numeric(8, 4), nullable=False)
-    notes       = db.Column(Text)
-    created_at  = db.Column(DateTime, server_default=func.now())
-    updated_at  = db.Column(DateTime, server_default=func.now(), onupdate=func.now())
-
-class FinancialAuditLog(db.Model):
-    __tablename__ = 'financial_audit_log'
-    id          = db.Column(Integer, primary_key=True)
-    user_id     = db.Column(Integer)
-    user_name   = db.Column(Text)
-    action      = db.Column(Text, nullable=False)
-    entity_type = db.Column(Text)
-    entity_id   = db.Column(Text)
-    old_value   = db.Column(Numeric(8, 4))
-    new_value   = db.Column(Numeric(8, 4))
-    ip_address  = db.Column(Text)
-    created_at  = db.Column(DateTime, server_default=func.now())
 
 class TechFlagAck(db.Model):
     __tablename__        = 'tech_flag_acknowledgements'
