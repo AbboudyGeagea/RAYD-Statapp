@@ -1,7 +1,7 @@
 """
 tests/test_report_25_journey.py — Report 25's patient journey labels a resident and a radiologist
 from the PACS groups and the overrides (utils/pacs_roles.py), never from the RIS roles, which are
-over-granted: the RIS gives every resident a RAD key and some radiologists a RES key (operator,
+over-granted: the RIS gives most residents a RAD key and some radiologists a RES key (operator,
 2026-12-15, after "some radiologists appear as residents and some residents as radiologists").
 """
 from datetime import date, datetime

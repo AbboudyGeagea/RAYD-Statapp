@@ -1,15 +1,90 @@
 # LAUMC — To do
 
-Updated 2026-12-07. This file holds only what is still open. What was built is in the commit
+Updated 2026-12-16. This file holds only what is still open. What was built is in the commit
 messages, and the July version of this file (history, punch list round 2) is in git history.
 Companion docs: `LAUMC_SCOPE.md` (features), `LAUMC_RIS_TABLES.md` (RIS map),
 `LAUMC_OPEN_QUESTIONS.md` (vendor questions), `LAUMC_DATA_REQUEST.md` (discovery record).
 
 ---
 
-## Where we stopped (2026-12-07) — START HERE in a new session
+## Where we stopped (2026-12-16) — START HERE in a new session
 
-### Pending table (7 Dec evening) — every open point; end each reply with it, kept current
+The operator works in short rounds: answer first, one clear recommendation, exact copy-paste
+commands for the server, and **ask before deciding anything open**. Memory files hold the working
+rules. The 7 Dec table below is kept for its details; **this table replaces its statuses.**
+
+**Code:** branch LAUMC, everything pushed. Last code commits: `1700c26d` (Report 41, one tab a
+query), `999c215e` (patient journey roles), `ddacdfea` (Report 41 pager).
+**Production:** runs at least `1700c26d` (operator, 15 Dec: about 5 s instead of 140-288 s).
+Not confirmed there: `999c215e` and `ddacdfea`. No migration since 0195, so:
+`cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up -d rayd-app`
+(the code is copied into the image: `git pull` alone changes nothing). With migrations or NLP
+changes use `sudo bash update.sh LAUMC`.
+
+### Next, in this order
+
+| # | What | State |
+|---|------|-------|
+| 1 | Deploy `999c215e` + `ddacdfea`, look at both on screen | Operator. Report 41: 25 exams a page, buttons under the table (script checked in node, never seen in a browser). Report 25 > Patient Journey: an exam read by a resident shows RES on "Preliminary Report" |
+| 2 | Report 41's critical notes against the PACS, November | **Half done.** RAYD's copy: RH 3 notes on 2 studies (2 FOUND on type 114000, 1 REPORTED on type 114002), SJH 0. Waiting: the PACS side, `scripts/sql/critical_notes_check_oracle.sql` as it is (set to November). The hospital's own November test also gave 2 studies |
+| 3 | Grant Report 41 to its users | After 2. Per user and per site; nothing grants it automatically |
+| 4 | Speed of the next report | Waiting: which one feels slowest. Method in the memory file feedback_report_speed_method |
+
+### Done and checked on production (15 Dec)
+
+- The night's import: all 40 jobs SUCCESS; the three one-time catch-ups ran (`ris_pps_catchup_done`,
+  `critical_notes_classified`, `critical_flags_filled`). SITE_ROUTE_SJH's "no site, kept on RH" is a
+  standing count, not an error.
+- Roles (item "Roles" of 7 Dec): the PACS groups + overrides agree with the signatures of all 35
+  people who signed in 2026 (17 residents, none approves; 18 radiologists, all approve). The swap was
+  Report 25's patient journey reading the RIS roles; fixed in `999c215e`. Left as is: a resident whose
+  RIS key is not a reading role (one signs with a receptionist key) still reads by that RIS role in
+  the journey's care team; the preliminary report's line is right.
+- Report 41's "Resident" column is whoever signed Signed 1, so a radiologist who did it shows there.
+
+### To check on production (built before 15 Dec, deployed since)
+
+| # | What |
+|---|------|
+| 38-SJH | SJH's Report 38 shows its ER (HIS order from EM / ER / ED, -J); RH's ER count rises |
+| 2B | Rerun `scripts/sql/report36_vs_ris_signed.sql` for November; "(not approved)" was 154 |
+| 5B, 3C, 4B | On screen: dark filter values; Composer radiologists by name; Report 27's HIS tab |
+| ORU | Radiologists do "Check the Findings" (50 a finding), critical findings first |
+
+### Waiting on the operator
+
+| # | Question |
+|---|----------|
+| JIT | Postgres compiles big queries (4.4 s on Report 41, off there only). Off server-wide, measure other reports first, or leave it |
+| ORU | Critical rate 34.8 %, Pleural Effusion the largest finding (19,473): untick it, or show the rate without it |
+| 3A | Report Composer: which screen hurts most |
+| Users tab | "Filters not working": which page, which filter, what happens |
+| CT tie-out | Report 22 CT October: the two Excel files; BAY85CT stays CT? |
+| 44 | PDF per report: SJH logo, the curehealthtech line, which reports after the Super Report |
+| D3 | Read `docs/LAUMC_SUPPORT_GUIDE_PART5.md` |
+| Backups | Old dumps in /opt/rayd/backups are the operator's to delete (`sudo du -sh /opt/rayd/backups` first) |
+
+### Waiting on others, or parked
+
+17 R2I (595 missing CMs, ORC-9 empty: RIS side); 35 Report AI forecasts (verdict ~18 Dec); 20 and 30
+CRN go-live and amended reports (on hold); Intermedic support handover (set aside 7 Dec).
+
+### Traps met this week
+
+- `create_app()` in `python -` inside rayd_service starts the scheduler, the ETL and a second HL7
+  listener. Put `sys.argv = ["app.py", "-m"]` before it.
+- Local data is too small for Postgres to plan in parallel: a fast local bench proved nothing about
+  production. Time it there (`sudo docker logs rayd_service --since 10m 2>&1 | grep "Report 41"`).
+- Not in git, leave alone: `.claude/settings.local.json`, `scripts/sql/pacs_first_open_finder.sql`
+  (the operator's accession in it), two documents, a PACS JSON and `rayd_trends.tgz`.
+- The local etl_db holds test rows: audit events with `log_dbid < 0`, about 30 critical notes and two
+  studies flagged 'TEST'. Figures there are not real.
+
+---
+
+## Where we stopped (2026-12-07)
+
+### Pending table (7 Dec evening) — kept for its details; current statuses are in the section above
 
 | # | Item | Status / next step |
 |---|------|--------------------|

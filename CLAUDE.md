@@ -77,7 +77,7 @@ routes/
   report_25.py                  — shift & device utilization (its four turnaround copies went to
                                    Report 36 on 2026-11-23, item 14c: a note links there). Patient
                                    journey: resident / radiologist from the PACS groups + overrides
-                                   (utils/pacs_roles), never the RIS role (every resident holds a
+                                   (utils/pacs_roles), never the RIS role (most residents hold a
                                    RAD key, 2026-12-15, tests/test_report_25_journey.py)
   report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
                                    2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
@@ -134,7 +134,8 @@ routes/
                                    NOT extended back, operator 2026-12-14: volume): earlier exams
                                    blank there and not measured. Sources read once, set-based (no
                                    per-study LATERAL), streamed (server-side cursor; xlsx in
-                                   constant_memory), page keeps 500 rows a type. Round 2
+                                   constant_memory), page keeps 500 rows a type, shown 25 at a
+                                   time (pager, browser only, 2026-12-16). Round 2
                                    (2026-12-14, migration 0195): "First open by", "Sticky note by",
                                    "First open after signed 1 by" (alias map, else login as a name,
                                    Former staff masked in code); Excel durations are real [h]:mm

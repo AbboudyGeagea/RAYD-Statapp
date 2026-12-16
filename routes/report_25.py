@@ -70,7 +70,7 @@ _CARE_TEAM_ORDER = ['REC', 'CLERK', 'NUR', 'TEC', 'RES', 'RAD', 'ATT', 'VRAD',
                     'TRA', 'DOC', 'CON', 'SPEC', 'CARD', 'PHYS', 'RADAD', 'RISAdmin']
 
 # The RIS roles of a reader, which the patient journey relabels from the PACS groups and the
-# overrides (utils/pacs_roles.py): the RIS gives every resident a RAD key (2026-12-15).
+# overrides (utils/pacs_roles.py): the RIS gives most residents a RAD key (2026-12-15).
 READING_CODES = frozenset({'RES', 'RAD', 'ATT', 'VRAD'})
 READING_LABEL = {'RES': 'Resident', 'RAD': 'Radiologist'}
 
@@ -1603,7 +1603,7 @@ def patient_journey_api():
         # same person once per PPS.
         #
         # Resident or radiologist is NOT the RIS role (operator 2026-12-15): the RIS gives
-        # every resident a RAD key and some radiologists a RES key (over-granted, see
+        # most residents a RAD key and some radiologists a RES key (over-granted, see
         # utils/pacs_roles.py), so the journey showed residents as radiologists and the
         # reverse. A reading role (READING_CODES) is relabelled from the PACS groups and the
         # overrides (_pacs_role), as Reports 36, 38 and 41; a person the PACS does not know
@@ -1765,7 +1765,7 @@ def patient_journey_api():
             # but no role. Prelim and transcription had no attribution at all before;
             # prelim is typically the resident, the distinction the customer asked for.
             # Who signed the preliminary report in PACS, with the PACS role (a radiologist
-            # may sign it himself); else the care team's resident; else the raw signer.
+            # may sign it too); else the care team's resident; else the raw signer.
             _prelim_login = study.get('rep_prelim_signed_by')
             _prelim_role = _pacs_role(_prelim_login)
             if _prelim_role:
