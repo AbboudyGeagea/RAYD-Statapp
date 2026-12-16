@@ -1,9 +1,13 @@
+{# The turnaround page: Report 36's tabs (BY RADIOLOGIST) and Report 41's (BY EXAM), one page since
+   2026-12-16 (operator: fewer cards in Clinical KPIs). Two permissions still: each group shows only
+   to whoever may open its report (routes/report_36.turnaround_page); /viewer/36 and /viewer/41 both
+   draw this page. A filter that only one group reads carries data-group and shows with it. #}
 {% from '_report_filter_panel.html' import filter_panel_head, filter_panel, report_presets %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>RAYD PRO | Radiologist TAT &amp; Reporting Analytics</title>
+    <title>RAYD PRO | Reporting Turnaround &amp; Radiologist TAT</title>
     <script src="{{ url_for('static', filename='js/tailwind.js') }}"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
@@ -57,6 +61,31 @@
         }
         .export-png-btn:hover { color: #60a5fa; border-color: #60a5fa; }
         .export-pdf-btn:hover { color: #f87171; border-color: #f87171; }
+        /* A dropdown drawn while its group of tabs is closed measured 0 and stayed a sliver */
+        .rfp .select2-container { width: 100% !important; }
+        body.light main > header .text-white { color: #1a202c !important; }
+        /* Report 41's exam tabs (templates/_report_41_exams.html) */
+        .r41 { --accent:#60a5fa; }
+        .r41 .card { background:#232b28; border:1px solid #28332e; border-radius:1.25rem; }
+        .r41 .kpi-card { background:#232b28; border:1px solid #28332e; border-radius:1rem; padding:1rem 1.25rem; }
+        .r41 .kpi-label { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.1em; color:#64748b; margin-bottom:0.25rem; }
+        .r41 .kpi-value { font-size:1.5rem; font-weight:900; color:#fff; line-height:1.2; }
+        .r41 .kpi-sub { font-size:10px; color:#64748b; margin-top:0.25rem; }
+        .r41 .section-title { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.15em; color:#60a5fa; margin-bottom:0.75rem; }
+        .r41 th { white-space:nowrap; font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; padding:0.45rem 0.55rem; text-align:left; }
+        .r41 td { padding:0.4rem 0.55rem; font-size:12px; vertical-align:top; white-space:nowrap; }
+        .r41 tbody tr { border-top:1px solid #28332e; }
+        .r41 .yes { color:#34d399; font-weight:800; } .r41 .no { color:#f87171; font-weight:800; } .r41 .grey { color:#94a3b8; font-weight:800; }
+        .r41 .tab-xl { background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.4rem 0.9rem; border-radius:0.75rem; font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:0.06em; white-space:nowrap; }
+        .r41 .tab-xl:disabled { opacity:0.4; cursor:default; pointer-events:none; }
+        .r41 .tab-xl:hover { color:#e2e8f0; border-color:#60a5fa; }
+        .xl-btn { width:100%; margin-top:0.5rem; background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.6rem 0; border-radius:0.9rem; font-weight:900; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; }
+        .xl-btn:hover { color:#e2e8f0; border-color:#60a5fa; }
+        body.light .r41 .card, body.light .r41 .kpi-card { background:#ffffff; border-color:#e2e8f0; }
+        body.light .r41 .kpi-value, body.light .r41 .text-white { color:#1a202c!important; }
+        body.light .r41 .text-slate-400 { color:#4a5568!important; }
+        body.light .r41 tbody tr { border-color:#e2e8f0; }
+        body.light .r41 .tab-xl, body.light .xl-btn { background:#fff; border-color:#e2e8f0; color:#475569; }
         @media print {
             aside, header button, form button[type=submit], .card-desc, nav { display: none !important; }
             body { overflow: visible !important; background: #fff !important; color: #000 !important; }
@@ -73,14 +102,22 @@
     <div class="flex flex-1 overflow-hidden">
 
     {% call filter_panel(display_start, display_end, filters) %}
-    {{ report_presets(36) }}
+    {% if exam_tabs %}
+    <div class="rfp-block" data-group="exams" aria-label="Excel downloads" hidden>
+        <span class="rfp-label">Excel, one file per tab</span>
+        {% for key, label in exam_tabs %}
+        <button type="button" class="xl-btn" onclick="rfpExport('{{ url_for('report_41.export_xlsx', category=key) }}')">
+            <i class="bi bi-download" aria-hidden="true"></i> {{ label }}{% if key != 'critical' %} patients{% endif %}
+        </button>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {{ report_presets(presets_id) }}
     {% endcall %}
 
     <main class="flex-1 flex flex-col overflow-hidden">
         <header class="h-20 border-b border-[#28332e] flex items-center justify-between px-10 bg-[#181f1c]/95 backdrop-blur-xl z-10 shrink-0">
-            <p class="text-sm font-black text-white uppercase tracking-widest">Radiologist TAT &amp; Reporting Analytics</p>
-            <p class="text-xs text-zinc-500">ER studies are left out here: their turnaround, per radiologist too, is on
-                <a href="/viewer/38" class="text-[#60a5fa] hover:underline">Report 38, the ER dashboard</a>.</p>
+            <p class="text-sm font-black text-white uppercase tracking-widest">Reporting Turnaround &amp; Radiologist TAT</p>
         </header>
 
         <div class="flex-1 overflow-y-auto p-8" style="overflow-x:hidden">{# a chart's hidden tooltip, parked past the edge, gave the page a sideways scrollbar #}
@@ -88,7 +125,10 @@
                loading is slow"): /report/36/part/<name> with the left panel's current values,
                rendered from the partial named in data-part-template, cached five minutes per part. #}
             <style>
-                .r36-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:20px; }
+                .r36-groups { display:flex; flex-direction:column; gap:14px; margin-bottom:20px; }
+                .r36-group-name { font-size:10px; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:.08em; margin-bottom:6px; }
+                .r36-group-name span { font-weight:500; text-transform:none; letter-spacing:0; }
+                .r36-tabs { display:flex; flex-wrap:wrap; gap:6px; }
                 .r36-tab { padding:8px 16px; border-radius:10px; border:1px solid #28332e; background:#181f1c; color:#94a3b8; font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; cursor:pointer; }
                 .r36-tab[aria-selected="true"] { background:rgba(96,165,250,.15); border-color:#60a5fa; color:#60a5fa; }
                 .r36-loading { display:flex; align-items:center; justify-content:center; gap:10px; padding:80px 0; color:#64748b; font-size:13px; }
@@ -110,20 +150,39 @@
                 body.light .r36-tab { background:#fff; border-color:#e2e8f0; }
             </style>
 
-            <div class="r36-tabs" role="tablist" aria-label="Report 36 views">
-                <button class="r36-tab" role="tab" data-tab="radiologists" aria-selected="false">Radiologists</button>
-                <button class="r36-tab" role="tab" data-tab="residents" aria-selected="false">Residents</button>
-                <button class="r36-tab" role="tab" data-tab="bands" aria-selected="false">Time bands</button>
-                <button class="r36-tab" role="tab" data-tab="compare" aria-selected="false">TAT comparison: RIS · PACS · reading</button>
-                <button class="r36-tab" role="tab" data-tab="modality" aria-selected="false">Modality &amp; wait</button>
-                <button class="r36-tab" role="tab" data-tab="workload" aria-selected="false">Workload, technicians &amp; cadence</button>
-                <button class="r36-tab" role="tab" data-tab="unread" aria-selected="false">Waiting to be read</button>
-                <button class="r36-tab" role="tab" data-tab="critical" aria-selected="false">Critical results</button>
+            <div class="r36-groups">
+                {% if reader_tabs %}
+                <div>
+                <p class="r36-group-name">By radiologist <span>· ER studies are left out of these tabs: their turnaround, per radiologist too, is on
+                    <a href="/viewer/38" class="text-[#60a5fa] hover:underline">Report 38, the ER dashboard</a></span></p>
+                <div class="r36-tabs" role="tablist" aria-label="By radiologist">
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="radiologists" aria-selected="false">Radiologists</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="residents" aria-selected="false">Residents</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="bands" aria-selected="false">Time bands</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="compare" aria-selected="false">TAT comparison: RIS · PACS · reading</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="modality" aria-selected="false">Modality &amp; wait</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="workload" aria-selected="false">Workload, technicians &amp; cadence</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="unread" aria-selected="false">Waiting to be read</button>
+                    <button class="r36-tab" role="tab" data-tab-group="readers" data-tab="critical" aria-selected="false">Critical findings</button>
+                </div>
+                </div>
+                {% endif %}
+                {% if exam_tabs %}
+                <div>
+                <p class="r36-group-name">By exam <span>· every exam of the period with its times, against the hospital's limits; Urgent is the ER</span></p>
+                <div class="r36-tabs" role="tablist" aria-label="By exam">
+                    {% for key, label in exam_tabs %}
+                    <button class="r36-tab" role="tab" data-tab-group="exams" data-tab="exam-{{ key }}" aria-selected="false">{{ label }}<span data-count="{{ key }}"></span></button>
+                    {% endfor %}
+                </div>
+                </div>
+                {% endif %}
             </div>
             <div id="r36-hint" class="glass-card text-center py-10 text-zinc-500">
                 <i class="bi bi-hand-index-thumb text-3xl block opacity-40 mb-2"></i>
                 Press a tab: it loads on its own, with the dates and filters on the left.
             </div>
+            {% if reader_tabs %}
             <div class="r36-part" id="r36-part-radiologists" role="tabpanel" data-part-template="_report_36_radiologists.html" hidden></div>
             <div class="r36-part" id="r36-part-residents" role="tabpanel" data-part-template="_report_36_residents.html" hidden></div>
             <div class="r36-part" id="r36-part-bands" role="tabpanel" data-part-template="_report_36_bands.html" hidden></div>
@@ -132,8 +191,49 @@
             <div class="r36-part" id="r36-part-workload" role="tabpanel" data-part-template="_report_36_workload.html" hidden></div>
             <div class="r36-part" id="r36-part-unread" role="tabpanel" data-part-template="_report_36_unread.html" hidden></div>
             <div class="r36-part" id="r36-part-critical" role="tabpanel" data-part-template="_report_36_critical.html" hidden></div>
+            {% endif %}
+            {% for key, label in exam_tabs %}
+            <div class="r36-part" id="r36-part-exam-{{ key }}" role="tabpanel" data-part-url="/report/41/part/{{ key }}" data-part-template="_report_41_exams.html" hidden></div>
+            {% endfor %}
 
             <script>
+            // ── Report 41's exam tabs: what a tab brought with it, and the Exams table's pages ──
+            window.R41 = (function () {
+                // Called when a tab's HTML is in: the exams per patient type on the tabs, and the
+                // modalities and units of the period offered in the left panel.
+                function arrived(el) {
+                    const box = el.querySelector('.r41[data-exam]');
+                    if (!box) return;
+                    const {counts, options} = JSON.parse(box.dataset.exam);
+                    Object.entries(counts).forEach(([key, n]) => {
+                        const c = document.querySelector(`[data-count="${key}"]`);
+                        if (c) c.textContent = ` (${Number(n).toLocaleString('en-US')})`;
+                    });
+                    Object.entries(options).forEach(([name, values]) => {
+                        const select = document.getElementById('rfp-' + name);
+                        if (!select) return;
+                        const have = new Set([...select.options].map(o => o.value));
+                        values.filter(v => !have.has(v)).forEach(v => select.add(new Option(v, v)));
+                        if (window.$) $(select).trigger('change.select2');
+                    });
+                }
+                // Turns the table the button belongs to; its rows are already in the page
+                function page(button, where) {
+                    const box = button.closest('.r41'), part = k => box.querySelector(`[data-r41="${k}"]`);
+                    const size = Number(box.dataset.pageRows), rows = part('rows').rows, last = Math.ceil(rows.length / size);
+                    const now = Number(box.dataset.page || 1);
+                    const to = Math.min(Math.max({first: 1, prev: now - 1, next: now + 1, last}[where], 1), last);
+                    const from = (to - 1) * size, end = Math.min(from + size, rows.length);
+                    box.dataset.page = to;
+                    for (let i = 0; i < rows.length; i++) rows[i].hidden = i < from || i >= end;
+                    part('range').textContent = `${from + 1}–${end} of ${rows.length}`;
+                    part('page').textContent = `Page ${to} of ${last}`;
+                    part('first').disabled = part('prev').disabled = to === 1;
+                    part('next').disabled = part('last').disabled = to === last;
+                }
+                return {arrived, page};
+            })();
+
             // ── Report 36's shared pieces: the median-TAT heatmap cards, and the tab loader ──
             window.R36 = (function () {
                 const cards = {};
@@ -235,10 +335,16 @@
                 // filters the left panel holds at that moment (operator 2026-11-19), and again
                 // when they have changed since ──
                 const GENERATED = {{ 'true' if run_report else 'false' }};
-                function currentQuery() {
+                const groupOf = name => { const b = document.querySelector(`.r36-tab[data-tab="${name}"]`); return b ? b.dataset.tabGroup : ''; };
+                function currentQuery(group) {
                     const form = document.getElementById('mainForm');
                     if (!form) return location.search;
-                    const q = new URLSearchParams(new FormData(form)).toString();
+                    const values = new FormData(form);
+                    // a filter only the other group of tabs reads is not sent, so changing it reloads nothing here
+                    form.querySelectorAll('[data-group]').forEach(box => {
+                        if (box.dataset.group !== group) box.querySelectorAll('[name]').forEach(i => values.delete(i.name));
+                    });
+                    const q = new URLSearchParams(values).toString();
                     return q ? '?' + q : '';
                 }
                 function runScripts(el) {
@@ -273,27 +379,38 @@
                 }
                 function load(name, force) {
                     const el = document.getElementById('r36-part-' + name);
-                    const q = currentQuery();
+                    const q = currentQuery(groupOf(name));
                     if (!el || (el.dataset.state === 'loading' && el.dataset.query === q)) return;
                     if (!force && el.dataset.state === 'done' && el.dataset.query === q) return;   // same filters: as it was
                     el.dataset.state = 'loading';
                     el.dataset.query = q;
                     el.innerHTML = '<div class="r36-loading"><span class="spin"></span> Loading…</div>';
-                    fetch('/report/36/part/' + name + q, {headers: {'Accept': 'text/html'}, credentials: 'same-origin'})
+                    fetch((el.dataset.partUrl || '/report/36/part/' + name) + q, {headers: {'Accept': 'text/html'}, credentials: 'same-origin'})
                         .then(r => { if (r.status === 401) { location.reload(); throw new Error('signed out'); }
-                                     if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+                                     // a plain sentence from the server (a period before go-live), else the status
+                                     if (!r.ok) return ((r.headers.get('Content-Type') || '').startsWith('text/plain') ? r.text() : Promise.resolve('HTTP ' + r.status))
+                                         .then(why => { throw new Error(why); });
+                                     return r.text(); })
                         .then(html => {
                             if (el.dataset.query !== q) return;                  // filters changed meanwhile
                             el.innerHTML = html; el.dataset.state = 'done'; runScripts(el);
+                            if (window.R41) R41.arrived(el);
                         })
                         .catch(e => {
+                            if (el.dataset.query !== q) return;                  // a newer load is running
                             el.dataset.state = '';
-                            el.innerHTML = `<div class="glass-card text-center py-10 text-zinc-500">This part could not be loaded (${e.message}).
+                            el.innerHTML = `<div class="glass-card text-center py-10 text-zinc-500">This part could not be loaded (<span></span>).
                                 <button class="r36-mini-btn" style="margin-left:8px" onclick="R36.load('${name}', true)">Try again</button></div>`;
+                            el.querySelector('span').textContent = e.message;
                         });
+                }
+                // the left panel shows the filters and downloads the open tab's group reads
+                function showGroup(group) {
+                    document.querySelectorAll('[data-group]').forEach(box => { box.hidden = box.dataset.group !== group; });
                 }
                 function show(name) {
                     document.getElementById('r36-hint').hidden = true;
+                    showGroup(groupOf(name));
                     document.querySelectorAll('.r36-part').forEach(p => { p.hidden = p.id !== 'r36-part-' + name; });
                     document.querySelectorAll('.r36-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
                     load(name);
@@ -306,14 +423,17 @@
                     try { history.replaceState(null, '', location.pathname + location.search + '#' + name); } catch (e) {}
                 }
                 document.querySelectorAll('.r36-tab').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
-                // After Generate: the tab in the address, else the last one used, else Radiologists.
+                // The tab in the address; after Generate also the last one used, else the first.
                 // Opened without dates: the tabs wait for a press.
+                const START = {{ start_tab | tojson }}, FIRST = {{ first_tab | tojson }};
                 const known = n => !!(n && document.getElementById('r36-part-' + n));
                 const inAddress = location.hash.slice(1);
                 let remembered = null;
                 try { remembered = localStorage.getItem('r36.tab'); } catch (e) { remembered = null; }
+                showGroup(groupOf(FIRST));
                 if (known(inAddress)) show(inAddress);
-                else if (GENERATED) show(known(remembered) ? remembered : 'radiologists');
+                else if (known(START)) show(START);
+                else if (GENERATED) show(known(remembered) ? remembered : FIRST);
                 return {card, cards, load, show, heatmapOption};
             })();
             </script>

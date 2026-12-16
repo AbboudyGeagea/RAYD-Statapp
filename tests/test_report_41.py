@@ -11,6 +11,9 @@ durations as hours:minutes in Excel; and a fourth tab, the critical results (the
 scripts/sql/critical_results_simple_oracle.sql on RAYD's copies).
 """
 import io
+import json
+import os
+import re
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -216,27 +219,131 @@ def test_a_study_without_times_has_blank_minutes(app, sql):
 
 # ── the page and the files ────────────────────────────────────────────────────
 
-def test_the_page_runs_on_generate_and_shows_three_types(client, sql):
+def part(client, tab, **query):
+    """One exam tab, as the page fetches it."""
+    r = client.get(f'/report/41/part/{tab}', headers=ADMIN, query_string={**PERIOD, **query})
+    assert r.status_code == 200, r.get_data(as_text=True)[:400]
+    return r.get_data(as_text=True)
+
+
+def brought(html):
+    """What a tab brings for the page: the counts on the tabs, the dropdowns' values."""
+    raw = re.search(r"data-exam='([^']*)'", html).group(1)
+    return json.loads(raw)
+
+
+def test_the_page_opens_without_a_query_and_each_tab_loads_alone(client, sql, monkeypatch):
     exam(sql, 7, 'I', signed=200, approved=900, opens=[(20, 'res.one@ad', 'open')])
-    page = client.get('/report/41', headers=ADMIN).get_data(as_text=True)
-    assert 'press <strong class="text-white">Generate</strong>' in page
-    for key in ('urgent', 'in', 'out', 'critical'):         # every tab shown before Generate
-        assert f'data-tab="{key}"' in page
-    r = client.get('/report/41', headers=ADMIN, query_string=PERIOD)
-    assert r.status_code == 200
-    page = r.get_data(as_text=True)
-    assert 'could not be loaded' not in page
-    assert 'id="r41-urgent"' in page and 'id="r41-in"' not in page      # the first tab only
-    assert f'ACC{BASE + 7}' not in page
-    assert 'IN <span class="text-slate-500">(1)</span>' in page          # the other types' counts
-    for key in ('urgent', 'in', 'out'):
+    with monkeypatch.context() as mp:
+        mp.setattr(tat, 'build', lambda *a, **k: pytest.fail('the page queried'))
+        page = client.get('/report/41', headers=ADMIN).get_data(as_text=True)
+        chosen = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'in'}).get_data(as_text=True)
+    for key in ('urgent', 'in', 'out', 'critical'):
+        assert f'data-tab="exam-{key}"' in page and f'data-part-url="/report/41/part/{key}"' in page
         assert f"/report/41/export.xlsx?category={key}" in page
-    page = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'in'}).get_data(as_text=True)
-    assert 'id="r41-in"' in page and 'id="r41-urgent"' not in page
-    assert f'ACC{BASE + 7}' in page and 'MRN7' in page
-    assert 'name="tab" id="rfp-hidden-tab" value="in"' in page           # Generate stays on the tab
-    assert client.get('/report/41', headers=ADMIN,
-                      query_string={**PERIOD, 'tab': 'nope'}).status_code == 400
+    assert 'START = null' in page and 'FIRST = "exam-urgent"' in page
+    assert 'START = "exam-in"' in chosen                                 # an old bookmark's tab
+    assert client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'nope'}).status_code == 400
+
+    html = part(client, 'urgent')
+    assert 'id="r41-urgent"' in html and f'ACC{BASE + 7}' not in html
+    assert brought(html)['counts'] == {'urgent': 0, 'in': 1, 'out': 0}    # the other types' counts
+    html = part(client, 'in')
+    assert 'id="r41-in"' in html and 'id="r41-urgent"' not in html
+    assert f'ACC{BASE + 7}' in html and 'MRN7' in html
+    assert '<html' not in html and '<script' not in html                  # a fragment
+    assert client.get('/report/41/part/nope', headers=ADMIN, query_string=PERIOD).status_code == 404
+
+
+def test_a_tab_is_filtered_and_brings_the_units_and_modalities(client, sql):
+    exam(sql, 12, 'I')
+    html = part(client, 'in')
+    options = brought(html)['options']
+    assert options['modality'] == ['CT'] and len(options['unit']) == 1
+    unit = options['unit'][0]
+    acc = f'ACC{BASE + 12}'
+    assert acc in html
+    assert acc in part(client, 'in', unit=unit, unit_enabled='on', modality='ct ', mod_enabled='on')
+    assert acc not in part(client, 'in', unit='Another unit', unit_enabled='on')
+    assert acc not in part(client, 'in', modality='MR', mod_enabled='on')
+    assert acc in part(client, 'in', modality='MR')                       # its tick is off
+    assert acc in part(client, 'in', patient_class='O', class_enabled='on')   # the other group's filter
+
+
+def test_a_refused_or_failed_tab_says_so_in_a_sentence(client, sql, go_live, monkeypatch):
+    r = client.get('/report/41/part/in', headers=ADMIN,
+                   query_string={'start_date': '2018-12-31', 'end_date': '2026-10-31'})
+    assert r.status_code == 400 and r.mimetype == 'text/plain' and 'go-live, 01/01/2019' in r.get_data(as_text=True)
+
+    def broken(*a, **k):
+        raise RuntimeError('relation "secret" does not exist')
+    monkeypatch.setattr(tat, 'build', broken)
+    r = client.get('/report/41/part/in', headers=ADMIN, query_string=PERIOD)
+    assert r.status_code == 500 and r.mimetype == 'text/plain' and 'secret' not in r.get_data(as_text=True)
+
+
+# ── one page with Report 36 (operator 2026-12-16) ─────────────────────────────
+
+def _grant(sql, uid, *reports):
+    for rid in (36, 41):
+        grant_report(sql, uid, rid, rid in reports)
+
+
+def test_each_group_of_tabs_needs_its_own_report(client, sql):
+    """The exam tabs list MRNs: Report 36's access does not open them, nor the other way round."""
+    readers, exams = ('data-tab="radiologists"', 'data-tab="critical"'), ('data-tab="exam-in"', '/report/41/')
+    h = {'X-Test-Uid': str(GRANTED)}
+
+    _grant(sql, GRANTED, 36)
+    page = client.get('/report/36', headers=h).get_data(as_text=True)
+    assert all(x in page for x in readers) and not any(x in page for x in exams)
+    assert 'name="unit"' not in page and 'data-report="36"' in page
+    assert client.get('/report/41', headers=h).status_code == 403
+    assert client.get('/report/41/part/in', headers=h, query_string=PERIOD).status_code == 403
+
+    _grant(sql, GRANTED, 41)
+    page = client.get('/report/41', headers=h).get_data(as_text=True)
+    assert all(x in page for x in exams) and not any(x in page for x in readers)
+    assert 'name="unit" multiple' in page and 'name="patient_class"' not in page and 'data-report="41"' in page
+    assert client.get('/report/36', headers=h).status_code == 403
+    assert client.get('/report/36/part/residents', headers=h, query_string=PERIOD).status_code == 403
+
+    _grant(sql, GRANTED, 36, 41)
+    for url in ('/report/36', '/report/41'):
+        page = client.get(url, headers=h).get_data(as_text=True)
+        assert all(x in page for x in readers + exams), url
+        assert 'data-report="36"' in page
+
+
+def test_one_card_for_the_two_reports(client, sql):
+    h = {'X-Test-Uid': str(GRANTED)}
+    for reports, shown, hidden in (((36, 41), 36, 41), ((36,), 36, 41), ((41,), 41, 36)):
+        _grant(sql, GRANTED, *reports)
+        page = client.get('/viewer/dashboard', headers=h).get_data(as_text=True)
+        assert page.count(f'data-report-id="{shown}"') == 1 and f'data-report-id="{hidden}"' not in page, reports
+
+
+def test_the_filters_show_with_the_tabs_that_read_them(client):
+    page = client.get('/report/36', headers=ADMIN).get_data(as_text=True)
+    groups = {re.search(r'name="(\w+)" multiple', box).group(1): g for g, box in
+              re.findall(r'<div class="rfp-f"(?: data-group="(\w+)")?>(.*?)</select>', page, re.S)}
+    assert groups == {'patient_class': 'readers', 'modality': '', 'aetitle': 'readers',
+                      'patient_location': 'readers', 'unit': 'exams'}
+    assert '>Critical findings<' in page and '>Critical notes<' in page and '>Critical results<' not in page
+
+
+def test_an_unlicensed_report_leaves_its_tabs_out(app, client, monkeypatch):
+    """An unlicensed report has no routes (routes/registry.py): the page must still draw."""
+    monkeypatch.setattr(app, 'blueprints', {k: v for k, v in app.blueprints.items() if k != 'report_41'})
+    page = client.get('/report/36', headers=ADMIN)
+    assert page.status_code == 200 and 'data-tab="exam-' not in page.get_data(as_text=True)
+
+
+@pytest.mark.parametrize('url', ['/report/36', '/report/36/part/residents'])
+@pytest.mark.parametrize('bad', ['05/10/2026', '${alert(1)}'])
+def test_report_36_refuses_a_date_that_is_not_one(client, url, bad):
+    r = client.get(url, headers=ADMIN, query_string={**PERIOD, 'end_date': bad})
+    assert r.status_code == 400
 
 
 def test_one_workbook_per_patient_type(client, sql):
@@ -277,7 +384,7 @@ def test_any_period_from_go_live_and_not_before(client, sql, go_live):
     assert client.post('/report/41/export.xlsx?category=in', data=before, headers=ADMIN).status_code == 400
     page = client.get('/report/41', query_string=since, headers=ADMIN)
     assert page.status_code == 200
-    assert 'r41SinceGoLive' not in page.get_data(as_text=True)     # the button was removed (operator 2026-12-14)
+    part(client, 'in', **since)
     assert client.post('/report/41/export.xlsx?category=in', data=since, headers=ADMIN).status_code == 200
 
 
@@ -314,7 +421,7 @@ def test_first_open_is_known_from_the_copy_never_before_2026(app, client, sql):
     assert mz['signed_to_approved']['measured'] == 2
     note = ('First open and first open after Signed 1 come from the PACS audit trail; the oldest '
             'data is 06-Oct-2026. Before that date these columns are blank.')
-    page = client.get('/report/41', query_string=PERIOD, headers=ADMIN).get_data(as_text=True)
+    page = part(client, 'urgent')
     assert page.count(note) == 2                     # the open tab's header, and the definitions
     from openpyxl import load_workbook
     r = client.post('/report/41/export.xlsx?category=in', data=PERIOD, headers=ADMIN)
@@ -343,14 +450,28 @@ def test_only_a_user_granted_report_41_opens_it(client, sql):
     for uid, expected in ((GRANTED, 200), (REFUSED, 403)):
         h = {'X-Test-Uid': str(uid)}
         assert client.get('/report/41', headers=h).status_code == expected
+        assert client.get('/report/41/part/in', headers=h, query_string=PERIOD).status_code == expected
         assert client.post('/report/41/export.xlsx?category=in', data=PERIOD, headers=h).status_code == expected
 
 
-def test_the_migration_registers_the_report(app):
+def test_the_migrations_register_the_report_and_move_its_star(app, sql):
     from db import db
-    with app.app_context():
-        name = db.session.execute(text("SELECT report_name FROM report_template WHERE report_id = 41")).scalar()
-    assert name == 'Report Turnaround by Patient Type'
+
+    def one(statement):
+        with app.app_context():
+            return db.session.execute(text(statement)).scalar()
+    assert one("SELECT report_name FROM report_template WHERE report_id = 41") \
+        == 'Reporting Turnaround: By Exam (patient lists)'             # 0194, renamed by 0196
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'migrations', '0196_turnaround_one_card.sql')
+    script = open(path, encoding='utf-8').read()
+    grant_report(sql, GRANTED, 41, True)                               # makes the account
+    for before, after in (('[22, 41]', [22, 41, 36]), ('[36, 41]', [36, 41]), ('[22]', [22]),
+                          ('[]', []), ('not json', None), ('[41', None)):
+        sql("UPDATE users SET favorites = :f WHERE id = :u", f=before, u=GRANTED)
+        sql(script)
+        now = one(f"SELECT favorites FROM users WHERE id = {GRANTED}")
+        assert (now == before) if after is None else (json.loads(now) == after), before
 
 
 # ── who: the three name columns ───────────────────────────────────────────────
@@ -576,29 +697,25 @@ def test_the_patient_type_workbook_reads_hours_and_minutes(client, sql):
 def test_each_tab_has_its_own_download_and_the_critical_tab(client, sql):
     acc = exam(sql, 72, 'I', opens=[(5, 'res.one@ad', 'open')])
     crit(sql, 72, 20)
-    page = client.get('/report/41', headers=ADMIN, query_string=PERIOD).get_data(as_text=True)
-    for key in ('urgent', 'in', 'out', 'critical'):                       # left panel
-        assert f"/report/41/export.xlsx?category={key}" in page
-    assert page.count('Download Excel') == 1                              # the open tab's
-    page = client.get('/report/41', headers=ADMIN,
-                      query_string={**PERIOD, 'tab': 'critical'}).get_data(as_text=True)
-    assert 'data-tab="critical"' in page and 'id="r41-critical"' in page
-    assert page.count("/report/41/export.xlsx?category=critical") == 2    # left panel + the tab
-    assert page.count('Download Excel') == 1
-    pane = page[page.index('id="r41-critical"'):]
-    assert acc in pane and 'class="yes"' in pane
+    html = part(client, 'in')
+    assert html.count('Download Excel') == 1 and '/report/41/export.xlsx?category=in' in html
+    html = part(client, 'critical')
+    assert 'id="r41-critical"' in html and html.count('Download Excel') == 1
+    assert html.count('/report/41/export.xlsx?category=critical') == 1
+    assert acc in html and 'class="yes"' in html
+    assert brought(html)['counts'] == {}                                  # leaves the tabs' counts alone
 
 
 def test_the_exams_table_turns_pages_of_25(client, sql):
-    """Every row is in the page, 25 shown at a time (operator 2026-12-16); no pager under 26."""
+    """Every row is in the tab, 25 shown at a time (operator 2026-12-16); no pager under 26."""
     for n in range(100, 130):
         exam(sql, n, 'I')
-    page = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'in'}).get_data(as_text=True)
-    table = page[page.index('<tbody id="r41-rows">'):]
+    html = part(client, 'in')
+    table = html[html.index('<tbody data-r41="rows">'):]
     table = table[:table.index('</tbody>')]
     assert table.count('<tr') == 30 and table.count('<tr hidden>') == 5
-    assert '1–25 of 30' in page and 'Page 1 of 2' in page
-    assert page.index('id="r41-next"') < page.index('What each column is')
+    assert '1–25 of 30' in html and 'Page 1 of 2' in html and 'data-page-rows="25"' in html
+    assert html.index('data-r41="next"') < html.index('What each column is')
     exam(sql, 130, 'O')
-    page = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'out'}).get_data(as_text=True)
-    assert 'id="r41-rows"' in page and 'id="r41-next"' not in page
+    html = part(client, 'out')
+    assert 'data-r41="rows"' in html and 'data-r41="next"' not in html

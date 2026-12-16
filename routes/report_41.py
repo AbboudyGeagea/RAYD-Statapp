@@ -6,11 +6,14 @@ for Urgent, IN and OUT patients at RH, against its limits, as three separate Exc
 each column is: utils/report_41.py.
 
 A report like every other (CLAUDE.md rule 8): catalogue row and licence entry from migration
-0194, registered below (which gates every route on the report, rule 11), opened at /viewer/41,
-the shared left panel.
+0194, registered below (which gates every route on the report, rule 11). Its tabs are the "By
+exam" group of the turnaround page it shares with Report 36 since 2026-12-16 (operator: fewer
+cards in Clinical KPIs; routes/report_36.turnaround_page): whoever has both reports sees one card
+and both groups, whoever has only this one opens /viewer/41 and sees only these tabs.
 
     /report/41                              the page, for the filters in the address (any period
                                             from go-live to today; opens on the current year)
+    /report/41/part/<tab>                   one tab (urgent, in, out, critical), fetched by the page
     /report/41/export.xlsx?category=<key>   POST, one tab's workbook (urgent, in, out, critical)
 """
 import logging
@@ -18,6 +21,7 @@ from datetime import date
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request
 from flask_login import current_user, login_required
+from werkzeug.exceptions import HTTPException
 
 from db import db
 from utils import report_41 as tat
@@ -69,19 +73,6 @@ def _read_filters():
     return start, end, chosen
 
 
-def _panel_filters(summary):
-    fresh = not request.values
-    panel = []
-    for field, name, toggle, label in tat.FILTERS:
-        selected = [v for v in request.values.getlist(name) if v]
-        offered = list(summary['options'][field]) if summary else []
-        offered += [v for v in selected if v not in offered]
-        panel.append({'name': name, 'toggle': toggle, 'label': label,
-                      'values': [(v, v) for v in offered], 'selected': selected,
-                      'enabled': fresh or request.values.get(toggle) == 'on'})
-    return panel
-
-
 def _site_label():
     return site_code(served_site_id()) or 'this site'
 
@@ -89,41 +80,48 @@ def _site_label():
 @report_41_bp.route('/report/41')
 @login_required
 def report_41():
-    """Runs only when the panel's Generate sends the dates, like Report 40: a year of exams is a
-    real query, not something to run on opening."""
+    """The turnaround page, shared with Report 36 (routes/report_36.turnaround_page), for a card, a
+    bookmark or an account that opens this report. ?tab=in opens that tab, as before the merge."""
+    from routes.report_36 import turnaround_page
     _require_access()
-    start, end, chosen = _read_filters()
-    tab = request.values.get('tab') or tat.CATEGORIES[0][0]
-    if tab not in tat.EXPORT_LABEL:
+    start, end, _ = _read_filters()
+    tab = request.values.get('tab')
+    if tab and tab not in tat.EXPORT_LABEL:
         abort(400, 'Unknown tab')
-    run = bool(request.values.get('start_date'))
-    rows, summary, failed = None, None, False
-    if run:
-        from utils.audit import log_event
-        log_event('report_run', category='report', resource_type='report_41',
-                  detail={'from': start.isoformat(), 'to': end.isoformat(), 'tab': tab,
-                          'filters': {k: sorted(v) for k, v in chosen.items()}})
-        try:
-            rows, summary = tat.build(start, end, tab, chosen)
-        except Exception:
-            db.session.rollback()
-            logger.exception('Report 41 failed')
-            failed = True
-    shown = []
-    if rows is not None:
-        shown = [[tat.cell(r, field, kind) for _, field, kind in summary['tab']['columns']]
-                 for r in rows[:tat.ROWS_ON_PAGE]]
-    return render_template('report_41.html', start=start.isoformat(), end=end.isoformat(),
-                           tab=tab, tabs=tat.EXPORTS,
-                           summary=summary, shown=shown, run_report=run, failed=failed,
-                           filters=_panel_filters(summary), rows_on_page=tat.ROWS_ON_PAGE,
-                           definitions=tat.definitions(summary['open_known_from'] if summary else None),
-                           open_note=tat.open_note(summary['open_known_from']) if summary else None,
-                           critical_note=tat.critical_note(summary['open_known_from']) if summary else None,
-                           critical_definitions=(tat.definitions(summary['open_known_from'], tat.CRITICAL)[:4]
-                                                 if summary else []),
-                           categories=tat.EXPORTS,
-                           site=_site_label())
+    return turnaround_page(start.isoformat(), end.isoformat(), start_tab=f'exam-{tab}' if tab else None,
+                           first_tab=f'exam-{tat.PAGE_TABS[0][0]}')
+
+
+@report_41_bp.route('/report/41/part/<tab>')
+@login_required
+def report_41_part(tab):
+    """One exam tab, as the HTML fragment the page puts in place: one query (operator
+    2026-12-15: one tab a query), run when the tab is pressed or after Generate. A refusal is a
+    plain sentence, which the page shows."""
+    _require_access()
+    if tab not in tat.EXPORT_LABEL:
+        abort(404)
+    try:
+        start, end, chosen = _read_filters()
+    except HTTPException as e:
+        return Response(e.description, e.code, mimetype='text/plain')
+    from utils.audit import log_event
+    log_event('report_run', category='report', resource_type='report_41',
+              detail={'from': start.isoformat(), 'to': end.isoformat(), 'tab': tab,
+                      'filters': {k: sorted(v) for k, v in chosen.items()}})
+    try:
+        rows, summary = tat.build(start, end, tab, chosen)
+    except Exception:
+        db.session.rollback()
+        logger.exception('Report 41 failed')
+        return Response('the server could not read the exams', 500, mimetype='text/plain')
+    shown = [[tat.cell(r, field, kind) for _, field, kind in summary['tab']['columns']]
+             for r in rows[:tat.ROWS_ON_PAGE]]
+    known = summary['open_known_from']
+    return render_template('_report_41_exams.html', tab=tab, summary=summary, shown=shown,
+                           rows_on_page=tat.ROWS_ON_PAGE, definitions=tat.definitions(known),
+                           open_note=tat.open_note(known), critical_note=tat.critical_note(known),
+                           critical_definitions=tat.definitions(known, tat.CRITICAL)[:4])
 
 
 @report_41_bp.route('/report/41/export.xlsx', methods=['POST'])

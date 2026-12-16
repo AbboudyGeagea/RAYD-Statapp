@@ -418,7 +418,7 @@ function render(d) {
     srWetReads(cur.resident_wetreads || {});
     // Patient schedule lead time (Report 40's figures)
     srLeadTime(cur.lead_time, prev.lead_time, d);
-    // Critical results turnaround (Report 36's "Critical results" tab)
+    // Critical results turnaround (Report 36's "Critical findings" tab)
     srCriticalTat(cur.critical_tat, prev.critical_tat);
     // Findings in reports (the NLP's labels per study)
     srFindings(cur.findings, prev.findings);
@@ -497,7 +497,7 @@ function srCriticalTat(c, pc) {
         : '<p class="text-slate-600 text-xs">No critical study in this period.</p>';
     el.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-6"><div>${left}</div><div>${right}</div></div>
         <p class="text-[9px] text-slate-600 mt-3">From RIS exam done (else PACS arrival). Critical = a finding ticked critical on the ORU page,
-        read from the report text by the NLP (not checked by a person). ER included. Details: Report 36 → Critical results, Report 38 for the ER.</p>`;
+        read from the report text by the NLP (not checked by a person). ER included. Details: Report 36 → Critical findings, Report 38 for the ER.</p>`;
 }
 
 // ── Patient schedule lead time (Report 40's definitions) ──────────

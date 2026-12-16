@@ -38,6 +38,9 @@ def viewer_dashboard():
     granted = granted_report_ids(current_user)
     if granted is not None:
         reports = [r for r in reports if r.report_id in granted]
+    # Reports 36 and 41 are one page (2026-12-16): one card, 36's; 41's shows to whoever has only it
+    if any(r.report_id == 36 for r in reports):
+        reports = [r for r in reports if r.report_id != 41]
 
     return render_template('viewer_dashboard.html', reports=reports, is_admin=is_admin)
 

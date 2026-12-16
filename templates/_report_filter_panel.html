@@ -19,6 +19,8 @@
       enabled   whether the tick is on
       mode_name optional: the parameter of an Include / Exclude choice (Report 22's f_mod_mode)
       mode      'include' or 'exclude', the choice now
+      group     optional: the group of tabs that reads it, as data-group; the page shows and hides
+                it with its tabs (the turnaround page, report_36.html)
   A dropdown left empty can be filled by the page itself; data-selected keeps the choice.
   utils/report_filters.panel_filters() builds the standard four (class, modality, AE title,
   patient location).
@@ -108,7 +110,7 @@
         </div>
         {{ after_dates }}
         {% for f in filters %}
-        <div class="rfp-f{% if f.mode == 'exclude' %} rfp-excl{% endif %}">
+        <div class="rfp-f{% if f.mode == 'exclude' %} rfp-excl{% endif %}"{% if f.group %} data-group="{{ f.group }}"{% endif %}>
             {% if f.mode_name %}
             <div class="flex items-center justify-between gap-2">
                 <label class="rfp-label" for="rfp-{{ f.name }}">{{ f.label }}</label>

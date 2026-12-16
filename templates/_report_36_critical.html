@@ -1,4 +1,4 @@
-{# Report 36, tab "Critical results" (loaded alone, 2026-12-13): how fast studies whose report holds
+{# Report 36, tab "Critical findings" ("Critical results" until 2026-12-16; loaded alone, 2026-12-13): how fast studies whose report holds
    a finding ticked critical (ORU page, Manage Keywords) are reported, next to every other reported
    study (utils/critical_tat.build). The left panel's dates and filters apply; ER is on Report 38. #}
 {% from '_report_36_macros.html' import info, hours %}
@@ -9,6 +9,7 @@
                 RIS exam done (else when the images reached PACS); the <b>first result</b> is the preliminary
                 report (wet read) or the final one, whichever came first. ER studies are on Report 38.
                 The findings are read from the report text by the NLP: no one checked them report by report.
+                Critical <b>notes</b> written in PACS and their 30-minute rule are another list: By exam, Critical notes.
             </p>
             {% if not c %}
             <div class="glass-card text-center py-10 text-zinc-500">This tab could not be worked out; try again in a few minutes.</div>

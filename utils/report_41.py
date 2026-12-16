@@ -121,6 +121,9 @@ CRITICAL_LABEL = 'Critical results'
 # Every Excel file the page offers: one per patient type, and the critical results.
 EXPORTS = CATEGORIES + ((CRITICAL, CRITICAL_LABEL),)
 EXPORT_LABEL = dict(EXPORTS)
+# The tabs on the page. "Critical notes" there, because the same page holds Report 36's critical
+# findings (read from the report text); the Excel file keeps the name the hospital gave it.
+PAGE_TABS = CATEGORIES + ((CRITICAL, 'Critical notes'),)
 STICKY = '113000'          # DIDB_STUDY_DATA.ATTRIBUTES of a sticky note (etl_sticky_notes)
 CRITICAL_WINDOW_MIN = 30
 
@@ -759,8 +762,22 @@ FILTERS = (('modality', 'modality', 'mod_enabled', 'Modality'),
            ('unit', 'unit', 'unit_enabled', 'Unit'))
 
 
-def _kept(r, chosen):
-    return all(str(r.get(f)) in v for f, v in chosen.items())
+# Unit as the shared panel draws it (report_filters.panel_filters specs); Modality is the panel's own
+UNIT_FILTER = {'unit': ('unit_enabled', 'Unit', None)}
+
+
+def _norm(value):
+    """A picked value or a row's, compared as Report 36 compares them (UPPER, TRIM): the panel
+    offers the device map's modalities trimmed."""
+    return str(value).strip().upper()
+
+
+def _wanted(chosen):
+    return {k: {_norm(x) for x in v} for k, v in (chosen or {}).items() if v}
+
+
+def _kept(r, wanted):
+    return all(_norm(r.get(f)) in v for f, v in wanted.items())
 
 
 def build(start, end, tab, chosen=None):
@@ -770,7 +787,7 @@ def build(start, end, tab, chosen=None):
 
     summary: {'tab': the tab's figures, 'counts': {type: exams of the period} (patient-type tabs,
     before the filters), 'unclassified', 'open_known_from', 'options'}."""
-    chosen = {k: set(v) for k, v in (chosen or {}).items() if v}
+    wanted = _wanted(chosen)
     started = time.perf_counter()
     known_from = open_known_from()
     shown = []
@@ -789,7 +806,7 @@ def build(start, end, tab, chosen=None):
         for field in options:
             if r.get(field):
                 options[field].add(str(r[field]))
-        if not _kept(r, chosen):
+        if not _kept(r, wanted):
             continue
         tally.add(r)
         if len(shown) < ROWS_ON_PAGE:
@@ -1107,6 +1124,7 @@ def workbook(category, start, end, chosen, site_label):
     file (xlsxwriter's constant_memory mode writes each row to a temporary file as it goes), so a
     whole history fits."""
     chosen = {k: set(v) for k, v in (chosen or {}).items() if v}
+    wanted = _wanted(chosen)
     known_from = open_known_from()
     out = io.BytesIO()
     wb = xlsxwriter.Workbook(out, {'constant_memory': True, **XLSX_TEXT_SAFE})
@@ -1121,7 +1139,7 @@ def workbook(category, start, end, chosen, site_label):
         def rows():
             for row in _stream_critical(start, end):
                 r = shape_critical(row, known_from)
-                if _kept(r, chosen):
+                if _kept(r, wanted):
                     tally.add(r)
                     yield r
 
@@ -1138,7 +1156,7 @@ def workbook(category, start, end, chosen, site_label):
         def rows():
             for row in _stream(start, end, category)[0]:
                 r = shape(row, known_from)
-                if r is None or r['category'] != category or not _kept(r, chosen):
+                if r is None or r['category'] != category or not _kept(r, wanted):
                     continue
                 tally.add(r)
                 yield r

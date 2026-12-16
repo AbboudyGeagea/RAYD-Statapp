@@ -403,7 +403,7 @@ class _Analysis:
                          "Admin > CRN > Report lists them.")
         self.add("Critical result notifications", bullets)
 
-    # ── critical results turnaround (Report 36's "Critical results" tab, 2026-12-13) ──
+    # ── critical results turnaround (Report 36's "Critical findings" tab, 2026-12-13) ──
     def critical_turnaround(self):
         ct, pct_ = self.c("critical_tat", default={}) or {}, self.c("critical_tat", prev=True, default={}) or {}
         if not ct.get("reported") or not ct.get("critical_labels"):
@@ -435,7 +435,7 @@ class _Analysis:
         if (num(crit) or 0) >= 10 and cf is not None and of is not None and cf >= of:
             self.act(2, f"Critical studies are not reported faster than the others (first result, median "
                         f"{hours(cf)} against {hours(of)}).",
-                     "Report 36 → Critical results shows which findings wait.")
+                     "Report 36 → Critical findings shows which findings wait.")
         self.add("Critical results turnaround", bullets)
 
     # ── findings in reports (utils/report_findings.py, 2026-12-13) ──

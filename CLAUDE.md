@@ -79,7 +79,15 @@ routes/
                                    journey: resident / radiologist from the PACS groups + overrides
                                    (utils/pacs_roles), never the RIS role (most residents hold a
                                    RAD key, 2026-12-15, tests/test_report_25_journey.py)
-  report_36.py                  — Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
+  report_36.py                  — ONE PAGE WITH REPORT 41 since 2026-12-16 (operator: fewer cards in
+                                   Clinical KPIs; migration 0196): turnaround_page() draws it at
+                                   /report/36 and /report/41, tab groups "By radiologist" (36) and
+                                   "By exam" (41). Still two reports for access and licence (41 lists
+                                   MRNs): a group shows only to whoever may open its report; one card,
+                                   36's, 41's only for an account without 36. A filter one group reads
+                                   has group= (data-group) and shows with its tabs. Approvals: PACS
+                                   audit trail in 36, RIS in 41, on purpose.
+                                   Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
                                    2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
                                    report_filters.er_study_sql = Report 38's rule: PACS location ER
                                    / emergency class, OR a HIS order from EM, ER or ED, -J at SJH,
@@ -96,7 +104,8 @@ routes/
                                    text, via std_worklist_exam_done's pps_key), counted per name; the
                                    columns named ASSIGNRAD* / ASSIGNED_RADIOLOGIST are empty or dead
                                    (scripts/sql/assigned_radiologist_oracle.sql).
-                                   Tab "Critical results" (2026-12-13, utils/critical_tat.py):
+                                   Tab "Critical findings" (2026-12-13, "Critical results" until
+                                   2026-12-16, utils/critical_tat.py):
                                    studies whose ORU affirms a finding ticked critical
                                    (hl7_oru_analysis.is_critical) vs every other reported study,
                                    from RIS exam done (else PACS arrival) to the first result
@@ -122,7 +131,10 @@ routes/
                                    order creation on the RIS (etl_orders.order_created_at) to the
                                    appointment, by every rpt.exams dimension + ordering department;
                                    cancelled, scheduled more than once; utils/schedule_lead_time.py
-  report_41.py                  — Report 41, report turnaround by patient type (2026-12-14, migration
+  report_41.py                  — its tabs are the "By exam" group of Report 36's page (above):
+                                   /report/41/part/<tab>, templates/_report_41_exams.html; the fourth
+                                   is "Critical notes" on the page, "Critical results" in Excel.
+                                   Report 41, report turnaround by patient type (2026-12-14, migration
                                    0194): RH exams Urgent (Report 38's ER rule) / IN (class I) / OUT
                                    (class O), exam done, arrival, first open (audit), sticky note,
                                    Signed 1 + resident and Approved + radiologist (RIS std_reports,

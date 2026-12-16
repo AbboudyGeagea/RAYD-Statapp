@@ -14,20 +14,22 @@ commands for the server, and **ask before deciding anything open**. Memory files
 rules. The 7 Dec table below is kept for its details; **this table replaces its statuses.**
 
 **Code:** branch LAUMC, everything pushed. Last code commits: `1700c26d` (Report 41, one tab a
-query), `999c215e` (patient journey roles), `ddacdfea` (Report 41 pager).
+query), `999c215e` (patient journey roles), `ddacdfea` (Report 41 pager), then Reports 36 and 41 in
+one page (migration 0196).
 **Production:** runs at least `1700c26d` (operator, 15 Dec: about 5 s instead of 140-288 s).
-Not confirmed there: `999c215e` and `ddacdfea`. No migration since 0195, so:
-`cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up -d rayd-app`
-(the code is copied into the image: `git pull` alone changes nothing). With migrations or NLP
-changes use `sudo bash update.sh LAUMC`.
+Not confirmed there: `999c215e`, `ddacdfea` and the one page. Migration 0196 is new, so deploy with
+`cd /opt/rayd && sudo bash update.sh LAUMC`. (Without a migration or an NLP change:
+`cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up -d rayd-app`;
+the code is copied into the image: `git pull` alone changes nothing.)
 
 ### Next, in this order
 
 | # | What | State |
 |---|------|-------|
-| 1 | Deploy `999c215e` + `ddacdfea`, look at both on screen | Operator. Report 41: 25 exams a page, buttons under the table (script checked in node, never seen in a browser). Report 25 > Patient Journey: an exam read by a resident shows RES on "Preliminary Report" |
+| 1 | Deploy, look on screen | Operator. **Reports 36 and 41 are one page, one card** (operator 16 Dec, "option B"): tabs "By radiologist" and "By exam", 8 cards left in Clinical KPIs; seen in a browser on the laptop with October's sample. Report 25 > Patient Journey: an exam read by a resident shows RES on "Preliminary Report" |
 | 2 | Report 41's critical notes against the PACS, November | **Half done.** RAYD's copy: RH 3 notes on 2 studies (2 FOUND on type 114000, 1 REPORTED on type 114002), SJH 0. Waiting: the PACS side, `scripts/sql/critical_notes_check_oracle.sql` as it is (set to November). The hospital's own November test also gave 2 studies |
-| 3 | Grant Report 41 to its users | After 2. Per user and per site; nothing grants it automatically |
+| 3 | Grant Report 41 to its users | After 2. Per user and per site; nothing grants it automatically. On the users page it is now "Reporting Turnaround: By Exam (patient lists)"; without it the one page shows no exam tab |
+| 3b | Not decided: Reports 37 and 38 on one card; Report 40 sits under IT Systems ("Monitor System"), Clinical KPIs fits better | Operator, offered 16 Dec |
 | 4 | Speed of the next report | Waiting: which one feels slowest. Method in the memory file feedback_report_speed_method |
 
 ### Done and checked on production (15 Dec)

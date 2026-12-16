@@ -3,6 +3,13 @@ routes/report_36.py
 --------------------
 Report 36 — Radiology Reporting Analytics.
 
+ONE PAGE WITH REPORT 41 since 2026-12-16 (operator: fewer cards in Clinical KPIs). This module's
+tabs are the page's "By radiologist" group, routes/report_41.py's its "By exam" group (Urgent /
+IN / OUT / Critical notes). turnaround_page() draws the page for both. They stay two reports
+where it matters: each group needs its own report's access (the exam tabs list MRNs and
+accession numbers; this module's tabs hold no patient list), its own licence entry, its own
+definitions (approvals from the PACS audit trail here, from the RIS there; ER left out here).
+
 Split out of Report 25's "Radiologists" tab (tab-clinical) 2026-07-31 (operator
 instruction): originally KPI Detailed Reading, Resident vs Radiologist TAT, Patient
 Wait Time (Scheduled -> Arrived), Technician Efficiency (Arrived -> Exam Done),
@@ -37,8 +44,8 @@ Register in registry.py:
 import logging
 import pandas as pd
 from datetime import date, datetime
-from flask import Blueprint, render_template, request
-from flask_login import login_required
+from flask import Blueprint, abort, current_app, render_template, request
+from flask_login import current_user, login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
 from utils.site_db import served_site_id   # the site this database serves (item 13a)
@@ -639,7 +646,6 @@ def part_context(name, form_data):
     if name == 'residents':
         return {'res_rad_tat': _cached('resrad', form_data, lambda: get_resident_radiologist_tat(form_data))}
     if name == 'bands':
-        from flask_login import current_user
         from utils import tat_bands
         from utils.roles import can
         return {'bands_data': _bands(form_data), 'bands_default': tat_bands.load_bands(),
@@ -677,17 +683,57 @@ def part_context(name, form_data):
 
 
 def _require_access():
-    from flask import abort
-    from flask_login import current_user
     from utils.roles import can_open_report
     if not can_open_report(current_user, 36):
         abort(403)
+
+
+def _check_dates():
+    """A date that is not one is a 400 (rule 11): the page writes both into its script."""
+    for name in ('start_date', 'end_date'):
+        value = request.values.get(name)
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                abort(400, 'Dates must look like 2026-11-05')
+
+
+def turnaround_page(start, end, start_tab=None, first_tab='radiologists'):
+    """The page Reports 36 and 41 share: the tabs of the reports the account may open, no query.
+
+    start_tab opens at once; first_tab is the one Generate opens when none was used before. A
+    filter only one group reads is marked with the group and shown with its tabs. The presets
+    are Report 36's, or Report 41's for an account that has only that one."""
+    from utils.report_41 import PAGE_TABS, UNIT_FILTER
+    from utils.roles import can_open_report
+    # an unlicensed report has no routes (routes/registry.py): its tabs are not drawn
+    readers = 'report_36' in current_app.blueprints and can_open_report(current_user, 36)
+    exams = 'report_41' in current_app.blueprints and can_open_report(current_user, 41)
+    filters = panel_filters(request.values, names=None if readers else ('modality',))
+    for f in filters:
+        if f['name'] != 'modality':
+            f['group'] = 'readers'
+    if exams:
+        # its values are the units of the period's exams: each exam tab brings them along
+        filters += [{**f, 'group': 'exams'}
+                    for f in panel_filters(request.values, specs=UNIT_FILTER)]
+    if not readers:
+        first_tab = f'exam-{PAGE_TABS[0][0]}'
+    return render_template(
+        "report_36.html",
+        filters=filters, display_start=start, display_end=end,
+        run_report='start_date' in request.values,
+        reader_tabs=readers, exam_tabs=PAGE_TABS if exams else (),
+        start_tab=start_tab, first_tab=first_tab, presets_id=36 if readers else 41,
+    )
 
 
 @report_36_bp.route("/report/36", methods=["GET", "POST"])
 @login_required
 def report_36():
     _require_access()
+    _check_dates()
     run_report = 'start_date' in request.values
     go_live = get_report_start_date()
     display_start = request.values.get('start_date') or (go_live.strftime("%Y-%m-%d") if go_live else "2024-01-01")
@@ -696,22 +742,17 @@ def report_36():
         from utils.audit import log_event
         log_event('report_run', category='report', resource_type='report_36',
                   detail={'from': request.values.get('start_date'), 'to': request.values.get('end_date')})
-    return render_template(
-        "report_36.html",
-        filters=panel_filters(request.values),
-        display_start=display_start, display_end=display_end,
-        run_report=run_report,
-    )
+    return turnaround_page(display_start, display_end)
 
 
 @report_36_bp.route("/report/36/part/<name>")
 @login_required
 def report_36_part(name):
     """One tab of Report 36, as an HTML fragment the page puts in place."""
-    from flask import abort
     _require_access()
     if name not in PARTS:
         abort(404)
+    _check_dates()
     from utils.audit import log_event
     log_event('report_run', category='report', resource_type='report_36',
               detail={'part': name, 'from': request.values.get('start_date'), 'to': request.values.get('end_date')})
@@ -723,8 +764,7 @@ def report_36_part(name):
 def report_36_save_bands():
     """The time bands everyone starts with on the "Time bands" tab, one stage at a time
     (settings capability, item 14a)."""
-    from flask import abort, jsonify
-    from flask_login import current_user
+    from flask import jsonify
     from utils import tat_bands
     from utils.roles import can
     _require_access()
