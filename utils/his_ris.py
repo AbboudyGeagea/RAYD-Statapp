@@ -437,9 +437,22 @@ def _breakdown(cases, key):
     return {'rows': rows[:BREAKDOWN_ROWS], 'total': len(rows)}
 
 
-def build(start, end, site_id):
+# The left panel's filters (operator 2026-12-16): parameter -> what it compares, as the breakdown
+# and the Excel show it.
+FILTER_FIELDS = {'his_room': 'room', 'his_location': 'location', 'his_class': 'patient_class'}
+
+
+def _kept(case, chosen):
+    norm = lambda v: str(v or '').strip().upper()
+    return all(norm(case[field]) in {norm(v) for v in chosen[name]}
+               for name, field in FILTER_FIELDS.items() if chosen.get(name))
+
+
+def build(start, end, site_id, chosen=None):
     """(cases, summary) for the HIS orders placed from start to end (dates, both included) at
-    site_id. Cases of another site are left out; those whose site is unknown are only counted."""
+    site_id, of the values chosen ({FILTER_FIELDS name: values}). Cases of another site are left
+    out; those whose site is unknown are only counted. The RIS orders with no HIS order, and the
+    unknown ones, are counted for the whole hospital: no filter reads them."""
     apps = his_apps()
     params = {'start': start, 'end': end + timedelta(days=1), 'apps': apps}
     his = [dict(r) for r in db.session.execute(text(_HIS_SQL), params).mappings().all()]
@@ -467,7 +480,7 @@ def build(start, end, site_id):
         else:
             c['room'], c['room_from'] = room_of(c, rooms)
         c['room_how'] = ROOM_HOW[c['room_from']]
-    here = [c for c in every if site_id is None or c['site_id'] == site_id]
+    here = [c for c in every if (site_id is None or c['site_id'] == site_id) and _kept(c, chosen or {})]
     cases = [c for c in here if c['billed']]                  # billed = an NW message
     not_billed = len(here) - len(cases)
     unknown_site = sum(1 for c in every if c['site_id'] is None and c['billed']) if site_id is not None else 0

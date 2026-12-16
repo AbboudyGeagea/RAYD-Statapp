@@ -1,3 +1,4 @@
+{% from '_report_filter_panel.html' import filter_panel_head, filter_panel %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -13,7 +14,6 @@
     <script src="https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap-icons.css') }}">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.min.css">
     <style>
         body { font-family: 'Inter', sans-serif; background: #181f1c; color: #e2e8f0; height: 100vh; overflow: hidden; }
         body { transition: background 0.2s, color 0.2s; }
@@ -85,6 +85,7 @@
         }
     </style>
     <script src="{{ url_for('static', filename='js/chart-explanations.js') }}" defer></script>
+    {{ filter_panel_head() }}
 </head>
 <body class="flex flex-col">
 
@@ -92,85 +93,41 @@
 
     <div class="flex flex-1 overflow-hidden">
 
-        <!-- Sidebar -->
-        <aside class="w-64 bg-[#1a2420] border-r border-[#28332e] flex flex-col p-5 overflow-y-auto flex-shrink-0 custom-scrollbar gap-6">
-            <form method="GET" class="space-y-5">
-                <input type="hidden" name="tab" value="{{ tab or 'ris' }}">
-                <!-- Primary range -->
-                <div>
-                    <label class="font-black text-[#60a5fa] uppercase block mb-2 tracking-widest">Audit Timeline</label>
-                    <input type="date" name="start_date" class="input-dark mb-2" value="{{ display_start }}">
-                    <input type="date" name="end_date" class="input-dark" value="{{ display_end }}">
-                </div>
-
-
-                <button type="submit" style="background:#60a5fa; color:#0a1628; font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:0.08em; border-radius:10px; padding:12px; width:100%; border:none; cursor:pointer; transition:filter 0.15s;" onmouseover="this.style.filter='brightness(1.1)'" onmouseout="this.style.filter=''">
-                    Run Analysis
-                </button>
-            </form>
-
-            {% if run_report and tab == 'his' and his %}
-            <div class="border-t border-[#28332e] pt-5 space-y-3">
-                <label class="font-black text-slate-500 uppercase block tracking-widest">Export Data</label>
-                <form method="POST" action="{{ url_for('report_27.export_his_ris') }}">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token is defined else '' }}">
-                    <input type="hidden" name="start_date" value="{{ display_start }}">
-                    <input type="hidden" name="end_date" value="{{ display_end }}">
-                    <button type="submit" class="btn-csv"><i class="bi bi-download"></i> HIS vs RIS Excel</button>
-                </form>
-                <p class="text-[11px] text-slate-600 italic leading-relaxed">
-                    One row per HIS order placed in the range: its last HIS message, outcome, RIS order, accession,
-                    registration and exam done times. Patient ID, no names.
-                </p>
-            </div>
-            {% endif %}
-
-            <!-- CSV Export — shown only after report runs -->
-            {% if run_report and data and tab != 'his' %}
-            <div class="border-t border-[#28332e] pt-5 space-y-3">
-                <label class="font-black text-slate-500 uppercase block tracking-widest">Export Data</label>
-                <form method="POST" action="{{ url_for('report_27.export_report_27') }}">
-                    <input type="hidden" name="start_date" value="{{ display_start }}">
-                    <input type="hidden" name="end_date" value="{{ display_end }}">
-                    <button type="submit" class="btn-csv">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
-                                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
-                        </svg>
-                        Download CSV
-                    </button>
-                </form>
-                <p class="text-[11px] text-slate-600 italic leading-relaxed">
-                    Exports all order rows for the Audit Timeline range — includes order status, procedure codes, scheduled time, study match, age, and AE title.
-                </p>
-
-                <form method="POST" action="{{ url_for('report_27.export_cancelled_exams') }}">
-                    <input type="hidden" name="start_date" value="{{ display_start }}">
-                    <input type="hidden" name="end_date" value="{{ display_end }}">
-                    <button type="submit" class="btn-csv">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
-                                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
-                        </svg>
-                        Cancelled Exams CSV
-                    </button>
-                </form>
-                <p class="text-[11px] text-slate-600 italic leading-relaxed">
-                    The exams behind the <strong class="text-slate-500">Cancelled</strong> bar, from the RIS —
-                    one row per cancelled exam with its exact RIS status ("Cancelled by Patient",
-                    "Cancelled Duplicate", …), MRN, procedure, how much notice was given, and whether a
-                    PACS study exists anyway. Discontinued orders are included and labelled, matching the
-                    chart. No patient names — the RIS extract never carries them.
-                </p>
-            </div>
-            {% endif %}
-        </aside>
+        {# The shared panel (rule 8, 2026-12-16): it had its own, with the dates only. The downloads
+           send the panel as it stands, filters included. #}
+        {% call filter_panel(display_start, display_end, filters, hidden={'tab': tab or 'ris'}) %}
+        {% if run_report and tab == 'his' and his %}
+        <div class="rfp-block">
+            <button type="button" class="btn-csv" onclick="rfpExport('{{ url_for('report_27.export_his_ris') }}')"><i class="bi bi-download"></i> HIS vs RIS Excel</button>
+            <p class="text-[11px] text-slate-600 italic leading-relaxed mt-3">
+                One row per HIS order placed in the range, for the filters above: its last HIS message, outcome,
+                RIS order, accession, registration and exam done times. Patient ID, no names.
+            </p>
+        </div>
+        {% endif %}
+        {% if run_report and data and tab != 'his' %}
+        <div class="rfp-block">
+            <button type="button" class="btn-csv" onclick="rfpExport('{{ url_for('report_27.export_report_27') }}')"><i class="bi bi-download"></i> Download CSV</button>
+            <p class="text-[11px] text-slate-600 italic leading-relaxed mt-3 mb-4">
+                Every order of the dates and filters above: order status, procedure codes, scheduled time, study match, age and AE title.
+            </p>
+            <button type="button" class="btn-csv" onclick="rfpExport('{{ url_for('report_27.export_cancelled_exams') }}')"><i class="bi bi-download"></i> Cancelled Exams CSV</button>
+            <p class="text-[11px] text-slate-600 italic leading-relaxed mt-3">
+                The exams behind the <strong class="text-slate-500">Cancelled</strong> bar, from the RIS —
+                one row per cancelled exam with its exact RIS status ("Cancelled by Patient",
+                "Cancelled Duplicate", …), MRN, procedure, how much notice was given, and whether a
+                PACS study exists anyway. Discontinued orders are included and labelled, matching the
+                chart. No patient names — the RIS extract never carries them.
+            </p>
+        </div>
+        {% endif %}
+        {% endcall %}
 
         <!-- Main content -->
         <main class="flex-1 overflow-y-auto p-6 bg-[#181f1c] custom-scrollbar space-y-6">
             <nav class="flex gap-8 border-b border-[#28332e]" aria-label="Report 27 views">
                 {#- The dates only fill the form (d_start / d_end): a tab opens empty and runs on
-                    Run Analysis, like every report (operator, 2026-11-19). -#}
+                    Generate, like every report (operator, 2026-11-19). -#}
                 <a class="tab-btn {{ 'active' if tab != 'his' }}" {% if tab != 'his' %}aria-current="page"{% endif %}
                    href="{{ url_for('report_27.report_27', d_start=display_start, d_end=display_end) }}">
                     <i class="bi bi-hdd-network"></i> RIS orders vs PACS</a>
@@ -529,7 +486,7 @@
 
             {% else %}
             <div class="h-full flex items-center justify-center text-slate-700 font-black text-4xl uppercase tracking-[0.2em]">
-                {% if run_report %}No RIS order in this range{% else %}Select Analysis Range{% endif %}
+                {% if run_report %}No RIS order in this range{% if filtered %} with these filters{% endif %}{% else %}Select Analysis Range{% endif %}
             </div>
             {% endif %}
         </main>
@@ -846,18 +803,6 @@
         }
 
     </script>
-<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-    flatpickr('input[type="date"]', {
-        dateFormat: 'Y-m-d',
-        altInput:   true,
-        altFormat:  'd/m/Y',
-        allowInput: true,
-        disableMobile: true
-    });
-});
-</script>
     {% include '_footer.html' %}
 </body>
 </html>

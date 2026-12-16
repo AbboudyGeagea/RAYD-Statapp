@@ -685,6 +685,12 @@ const ChartExplanations = {
       valueMeaning: 'Same rules as the resident table: every signature counts for whoever made it, the clock starts at the RIS exam done or the PACS arrival (the toggle), role from the PACS groups and the administrator’s corrections. Hours.',
       interpretation: 'A radiologist whose median is close to the residents’ is often approving straight after the resident; a much higher one may be reading cases without a resident first.'
     },
+    'r36-people': {
+      title: 'Turnaround per person',
+      purpose: 'One row per person: how many signatures, and how long after the exam was done.',
+      valueMeaning: 'Signatures = first (preliminary) signatures and last compositions measured with the clock chosen above the table (RIS exam done or PACS arrival). Median and average in hours; the last three columns are the share of the signatures made within 3 hours, between 3 and 5, and after 5.',
+      interpretation: 'Pick one or more names at the top of the tab to see only them here, in the chart below and, for radiologists, in the reading time list. The department figures do not change with the names picked.'
+    },
     'r36-modality': {
       title: 'Modality TAT — Median TAT',
       purpose: 'Department-wide median time to signature per modality and patient class, all signers together.',

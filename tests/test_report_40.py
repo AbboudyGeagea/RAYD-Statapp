@@ -120,6 +120,21 @@ def test_the_page_does_not_run_until_generate(client, monkeypatch):
         assert r.status_code == 200, r.get_data(as_text=True)[:400]
         page = r.get_data(as_text=True)
         assert 'press <strong class="text-white">Generate</strong>' in page and 'could not be loaded' not in page
+        # the filters are there before Generate (operator, 2026-12-16), filled by the browser
+        assert 'filters appear once' not in page
+        for name, key in (('modality', 'exam_modalities'), ('patient_class', 'exam_classes'), ('room', 'exam_rooms'),
+                          ('department', 'exam_departments'), ('priority', 'exam_priorities')):
+            assert f'<select id="rfp-{name}" name="{name}" multiple' in page and f'data-filter-key="{key}"' in page
+
+
+def test_the_filters_offer_their_values_before_generate(client, october):
+    """The browser asks for this page's lists only, and the report itself does not run."""
+    keys = 'exam_modalities,exam_classes,exam_rooms,exam_departments,exam_priorities,nonsense'
+    got = client.get('/api/filter-options', headers=ADMIN, query_string={'keys': keys}).get_json()
+    assert {'CT', 'MR'} <= set(got['exam_modalities']) and 'SR' not in got['exam_modalities']
+    assert 'Emergency room B1' in got['exam_departments'] and got['exam_departments'][-1] == lead.UNKNOWN
+    assert 'nonsense' not in got and 'technicians' not in got
+    assert 'exam_rooms' not in client.get('/api/filter-options', headers=ADMIN).get_json()
 
 
 def test_report_40_is_in_the_catalogue_and_the_licence():

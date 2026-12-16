@@ -4,7 +4,8 @@
 {% macro band_bar(bands) %}<div class="r36-bands">{% for b in bands %}{% if b.pct %}<span class="r36-band b{{ loop.index }}" style="width:{{ b.pct }}%" title="{{ b.label }}: {{ b.n }} ({{ b.pct }} %)">{% if b.pct >= 8 %}{{ '%.0f' | format(b.pct) }}%{% endif %}</span>{% endif %}{% endfor %}</div>{% endmacro %}
 {# One median-TAT heatmap card, drawn by R36.card() in report_36.html: its anchor switch (RIS exam
    done / PACS insert time), the chart, an empty note and CSV / PNG buttons. #}
-{% macro heatmap_card(prefix, title, color, note_key, empty_text, min_h=320) %}
+{# between: HTML under the anchor switch, above the chart (the per-person table it also drives). #}
+{% macro heatmap_card(prefix, title, color, note_key, empty_text, min_h=320, between='') %}
 <div class="flex items-center gap-2 mb-3">
     <span class="text-[9px] font-black text-zinc-500 uppercase tracking-widest">Exam Done Anchor:</span>
     <div style="display:inline-flex;border:1px solid #3f3f46;border-radius:6px;overflow:hidden;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;">
@@ -14,6 +15,7 @@
             style="padding:4px 12px;background:transparent;color:#71717a;border:none;cursor:pointer;">PACS End Time Calculation</button>
     </div>
 </div>
+{{ between }}
 <div class="glass-card">
     <div class="chart-card-header">
         <span class="chart-card-title" style="color:{{ color }};">{{ title }}<i class="bi bi-info-circle chart-info-icon" data-explain="{{ note_key }}" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
@@ -26,6 +28,30 @@
     <div id="{{ prefix }}-empty" class="hidden text-center py-8 text-zinc-600">
         <i class="bi bi-clock-history text-3xl block opacity-30 mb-2"></i>
         <p class="text-xs italic">{{ empty_text }}</p>
+    </div>
+</div>
+{% endmacro %}
+{# The tab's own name filter (operator 2026-12-16: "inside each end-user can filter specific rad,
+   res"): pick one or more people, and every list and chart of the tab that is per person keeps
+   only them. R36.people() in report_36.html fills it and draws the table; nothing is reloaded. #}
+{% macro people_picker(prefix, label, all_text, note='') %}
+<div class="r36-pick" role="group" aria-label="{{ label }}">
+    <label for="{{ prefix }}-pick">{{ label }}</label>
+    <select id="{{ prefix }}-pick" multiple data-placeholder="{{ all_text }}"></select>
+    <button type="button" class="r36-mini-btn" id="{{ prefix }}-pick-all" hidden>Show all</button>
+</div>
+{% if note %}<p class="text-xs text-zinc-500" style="margin:-10px 0 16px 14px;" id="{{ prefix }}-pick-note" hidden>{{ note }}</p>{% endif %}
+{% endmacro %}
+{% macro people_table(prefix, title, color, who, note_key) %}
+<div class="glass-card mb-6">
+    <div class="chart-card-header">
+        <span class="chart-card-title" style="color:{{ color }};">{{ title }}{{ info(note_key, 'this table') }}</span>
+    </div>
+    <div style="max-height:420px;overflow-y:auto;">
+        <table class="r36-tbl">
+            <thead><tr><th>{{ who }}</th><th>Signatures</th><th>Median</th><th>Average</th><th>0–3 h</th><th>3–5 h</th><th>Over 5 h</th></tr></thead>
+            <tbody id="{{ prefix }}-people"></tbody>
+        </table>
     </div>
 </div>
 {% endmacro %}

@@ -124,7 +124,7 @@ _RES_RAD_TAT_SQL_TEMPLATE = """
     SELECT
         COALESCE(role, '__unclassified__') AS role,
         SPLIT_PART(signer, '@', 1) AS resident_name,
-        modality, patient_class_bucket,
+        modality, patient_class_bucket, GROUPING(modality) = 1 AS whole_person,
         COUNT(*) FILTER (WHERE tat_hours_ris IS NOT NULL) AS n_ris,
         ROUND((AVG(tat_hours_ris) FILTER (WHERE tat_hours_ris IS NOT NULL))::numeric, 2) AS avg_tat_h_ris,
         ROUND((PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY tat_hours_ris) FILTER (WHERE tat_hours_ris IS NOT NULL))::numeric, 2) AS median_tat_h_ris,
@@ -138,18 +138,31 @@ _RES_RAD_TAT_SQL_TEMPLATE = """
         COUNT(*) FILTER (WHERE tat_hours_pacs > 3 AND tat_hours_pacs <= 5)   AS bucket_3_5h_pacs,
         COUNT(*) FILTER (WHERE tat_hours_pacs > 5)                          AS bucket_5h_plus_pacs
     FROM classified
-    GROUP BY role, resident_name, modality, patient_class_bucket
+    -- the second set is one row per person, for the table: a median does not add up from cells
+    GROUP BY GROUPING SETS ((role, resident_name, modality, patient_class_bucket), (role, resident_name))
     ORDER BY role, resident_name, modality, patient_class_bucket
 """
 
 
-def _split_dual_anchor_role_rows(rows, anchor):
+def _people_names(rows):
+    """{login as the rows hold it: the person's name}, as the KPI card above names them
+    (physician_alias_map, else the login read as a name), so one name filter finds both."""
+    from utils.physician_aliases import get_alias_dict
+    from utils.sticky_notes import person_name
+    curated = {}
+    for alias, name in get_alias_dict().items():
+        curated.setdefault(alias.split('@')[0].strip().upper(), name)
+    return {login: person_name(curated.get(login), login) for login in {r['resident_name'] for r in rows}}
+
+
+def _split_dual_anchor_role_rows(rows, anchor, names=None):
     """Project the merged RIS+PACS query's rows into the single-anchor shape the
     template expects, dropping rows where this anchor had zero qualifying events --
     matches the pre-merge behavior of never emitting an empty (role, resident,
     modality, class) group."""
     suffix = f"_{anchor}"
-    result = {"residents": [], "radiologists": [], "unclassified_count": 0}
+    result = {"residents": [], "radiologists": [], "unclassified_count": 0,
+              "people": {"residents": [], "radiologists": []}}
     for r in rows:
         row = dict(r)
         n = row[f"n{suffix}"]
@@ -158,6 +171,7 @@ def _split_dual_anchor_role_rows(rows, anchor):
         role = row["role"]
         projected = {
             "resident_name": row["resident_name"],
+            "person": (names or {}).get(row["resident_name"]) or row["resident_name"],
             "modality": row["modality"],
             "patient_class_bucket": row["patient_class_bucket"],
             "n": n,
@@ -167,6 +181,10 @@ def _split_dual_anchor_role_rows(rows, anchor):
             "bucket_3_5h": row[f"bucket_3_5h{suffix}"],
             "bucket_5h_plus": row[f"bucket_5h_plus{suffix}"],
         }
+        if row["whole_person"]:
+            if role in result["people"]:
+                result["people"][role].append(projected)
+            continue
         if role == "radiologists":
             result["radiologists"].append(projected)
         elif role == "residents":
@@ -218,7 +236,9 @@ def get_resident_radiologist_tat(form_data):
     see utils/report_filters.sidebar_filters.
 
     Returns {"ris": {...}, "pacs": {...}}, each shaped {"residents": [...], "radiologists":
-    [...], "unclassified_count": N}.
+    [...], "unclassified_count": N, "people": {"residents": [...], "radiologists": [...]}}: the
+    rows are per person, modality and patient class; "people" holds one row per person, for the
+    table the reader filters by name (operator 2026-12-16).
     """
     params, filter_clause, _start, _end = _sidebar_filters(form_data)
     sql = _RES_RAD_TAT_SQL_TEMPLATE.format(filter_clause=filter_clause,
@@ -229,9 +249,10 @@ def get_resident_radiologist_tat(form_data):
     except Exception:
         logger.exception("Failed to compute resident/radiologist TAT")
         db.session.rollback()
+    names = _people_names(rows)
     return {
-        "ris": _split_dual_anchor_role_rows(rows, "ris"),
-        "pacs": _split_dual_anchor_role_rows(rows, "pacs"),
+        "ris": _split_dual_anchor_role_rows(rows, "ris", names),
+        "pacs": _split_dual_anchor_role_rows(rows, "pacs", names),
     }
 
 

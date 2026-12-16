@@ -92,7 +92,9 @@ routes/
                                    MRNs): a group shows only to whoever may open its report; one card,
                                    36's, 41's only for an account without 36. A filter one group reads
                                    has group= (data-group) and shows with its tabs. Approvals: PACS
-                                   audit trail in 36, RIS in 41, on purpose.
+                                   audit trail in 36, RIS in 41, on purpose. Radiologists and Residents
+                                   tabs: a name filter of their own (R36.people, browser only, 2026-12-16)
+                                   over the per-person table, the chart and the KPI card's list.
                                    Report 36, Radiologist TAT & Reporting Analytics: every TAT (operator
                                    2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
                                    report_filters.er_study_sql = Report 38's rule: PACS location ER
@@ -133,7 +135,10 @@ routes/
                                    (hl7_orders, MSH-3 in settings his_sending_apps, default SAP_P)
                                    matched to etl_orders by HIS order number; hospital from the RIS
                                    issuer, else the HIS location; reads every site's RIS orders to
-                                   decide, then keeps the served site
+                                   decide, then keeps the served site. Filters (2026-12-16): Modality and
+                                   RIS Room on the RIS tab (_order_filter: the study's device, else the
+                                   booked one; both sides of the agreement), Room / HIS location / class
+                                   on the HIS tab (his_ris.FILTER_FIELDS); exports take the same
   report_40.py                  — Report 40, Patient Schedule Lead Time (item 21, migration 0167):
                                    order creation on the RIS (etl_orders.order_created_at) to the
                                    appointment, by every rpt.exams dimension + ordering department;
@@ -535,9 +540,11 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
    `/viewer/NN`. Its left filter panel is `templates/_report_filter_panel.html` (dates shown
    dd/mm/yyyy by flatpickr like every date box, yyyy-mm-dd sent; tests/test_report_filter_panel.py,
    multi-select dropdowns each with an "Apply filter" tick named like `sidebar_filters` reads
-   them, one **Generate** button; optional hidden fields, Excel button posting with the CSRF
+   them, one **Generate** button; values only one report needs are a key of
+   `report_cache.EXTRA_OPTIONS`, read by the browser, so filters show before Generate and the report
+   does not run; optional hidden fields, Excel button posting with the CSRF
    token, Include/Exclude per filter). `utils/report_filters.panel_filters()` builds the
-   dropdowns. The device dropdown lists RIS rooms (2026-12-07): `picked()` turns a room into its AE titles. Reports 22, 25, 34, 35, 36, 37, 38 and the Super Report use it (2026-11-14,
+   dropdowns. The device dropdown lists RIS rooms (2026-12-07): `picked()` turns a room into its AE titles. Reports 22, 25, 27, 34, 35, 36, 37, 38, 40 and the Super Report use it (2026-11-14,
    `tests/test_report_filter_panel.py`), and Report 38, the ER dashboard. The ORU tab (`/oru`)
    stays a standalone page (operator, 2026-11-14), and so does Report AI (`/report/ai`,
    operator, 2026-11-18).

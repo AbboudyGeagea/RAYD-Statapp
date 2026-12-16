@@ -18,9 +18,12 @@ REPORTS = {
                    None),                          # its CSV button shows once there is data
     '/report/25': (FOUR, '/report/25/export'),
     '/report/34': (FOUR, None),                    # its download shows once there is data
-    '/report/35': ((('modality', 'mod_enabled'),), '/report/35/export'),
+    '/report/27': ((('modality', 'mod_enabled'), ('aetitle', 'ae_enabled')), None),   # downloads once there is data
+    '/report/35': (FOUR + (('technician', 'tech_enabled'),), '/report/35/export'),
     '/report/36': (FOUR, None),
     '/report/38': ((('modality', 'mod_enabled'),), None),
+    '/report/40': ((('modality', 'mod_enabled'), ('patient_class', 'class_enabled'), ('department', 'dept_enabled'),
+                    ('room', 'room_enabled'), ('priority', 'priority_enabled')), '/report/40/export.xlsx'),
 }
 
 

@@ -289,3 +289,26 @@ def test_an_exam_done_and_cancelled_on_the_ris_is_said(rooms, client):
     page = client.get('/report/27', headers={'X-Test-Role': 'administrator'}, query_string={
         'tab': 'his', 'start_date': '2026-11-18', 'end_date': '2026-11-19'}).get_data(as_text=True)
     assert 'also have an exam-done time on the RIS' in page
+
+
+def test_the_his_tab_filters_by_room_location_and_class(client, feeds):
+    """Operator, 2026-12-16: filters on Report 27. The figures, the list and the Excel keep the
+    picked values; the RIS orders with no HIS order stay the whole hospital's, and say so."""
+    import io
+    from openpyxl import load_workbook
+
+    def numbers(**query):
+        r = client.post('/report/27/export-his-ris', headers=ADMIN, data={**PERIOD, **query})
+        sheet = load_workbook(io.BytesIO(r.data)).active
+        return [sheet.cell(row=i, column=1).value for i in range(6, sheet.max_row + 1)]
+    assert numbers(his_location='ward9', his_loc_enabled='on') == ['0019400013']
+    assert numbers(his_room='CT128 ER', his_room_enabled='on') == ['0019400001']
+    assert len(numbers(his_class='O', his_class_enabled='on')) == 7 and numbers(his_class='I', his_class_enabled='on') == []
+    assert len(numbers(his_location='WARD9')) == 7                        # its tick is off
+    page = client.get('/report/27', headers=ADMIN, query_string={
+        **PERIOD, 'tab': 'his', 'his_location': 'WARD9', 'his_loc_enabled': 'on'}).get_data(as_text=True)
+    assert '0019400013' in page and '0019400004' not in page and 'the whole hospital, without the filters' in page
+    assert page.count('name="room" value=') == 1 and '<input type="hidden" name="his_location" value="WARD9">' in page
+    got = client.get('/api/filter-options', headers=ADMIN,
+                     query_string={'keys': 'his_rooms,his_locations,his_classes'}).get_json()
+    assert 'CT128 ER' in got['his_rooms'] and 'WARD9' in got['his_locations'] and 'O' in got['his_classes']

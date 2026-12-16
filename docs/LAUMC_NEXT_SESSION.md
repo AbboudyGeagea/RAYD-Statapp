@@ -15,7 +15,8 @@ rules. The 7 Dec table below is kept for its details; **this table replaces its 
 
 **Code:** branch LAUMC, everything pushed. Last code commits: Reports 36 and 41 in one page
 (`dbd92145`, migration 0196), then Reports 37 and 38 on one card, Report 40 in Clinical KPIs, and the
-journey's final report (0197), then SJH's late notes and signatures (0198).
+journey's final report (0197), then SJH's late notes and signatures (0198), then the filters of
+Reports 27, 35, 36 and 40 (no migration).
 **Production:** runs `dbd92145` (operator, 16 Dec: both databases on 0196, health all OK, disk 51 %).
 The commits after it wait: `cd /opt/rayd && sudo bash update.sh LAUMC`. (Without a migration or an
 NLP change: `cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up
@@ -33,8 +34,22 @@ NLP change: `cd /opt/rayd && git pull && sudo docker compose build rayd-app && s
 
 | Question | Why |
 |----------|-----|
-| **Which reports need more filters, and which filter on each?** | 16 Dec: "needs some fixes in some reports (we need to add some filters)". Nothing built until then |
 | **Six of the 10 HIS orders missing on the RIS belong to one visit on 19 Nov: a test patient?** | If so, add it to BRAYN's placeholder list and it leaves every report |
+
+### Filters added (operator, 16 Dec), to look at after the deploy
+
+- **Report 27.** On the shared panel now. RIS tab: Modality, RIS Room (the two facts both systems hold,
+  so RIS against PACS stays like for like: no class or department). HIS tab: Room, HIS location,
+  Patient class; "RIS orders, no HIS order" stays the whole hospital's and says so. Downloads follow.
+- **Report 35.** Technician, RIS Room, Patient class, Patient location next to Modality. Overlaps are
+  still worked out against every exam; a technician is still compared with the whole team.
+- **Report 36.** Radiologists and Residents tabs: a name filter on top and a new table, one row per
+  person; nothing reloads. The department figures do not change with the names.
+- **Report 40.** The filters are there before Generate; the note is gone.
+- Found on the way: the dropdowns' values were never kept (stored under the wrong name), so every page
+  and every picked room read them again. Kept five minutes now.
+- Priority on Report 40 offers only "Not recorded" in the October sample: the RIS steps carry no
+  priority key. Check on production before removing it.
 
 ### Measured on production, 16 Dec
 

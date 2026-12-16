@@ -165,9 +165,10 @@ def get_filter_options(db) -> dict:
     from sqlalchemy import text
     from utils.report_filters import rh_device_sql
 
-    key = f"{_FILTER_KEY}:s{_site()}"
+    cache_key = f"{_FILTER_KEY}:s{_site()}"
     with _lock:
-        entry = _store.get(key)
+        entry = _store.get(cache_key)
+    failed = False
 
     if entry and (time.time() - entry["ts"]) < _FILTER_TTL:
         return entry["data"]
@@ -221,6 +222,7 @@ def get_filter_options(db) -> dict:
         except Exception as exc:
             logger.error("filter_options[%s] failed: %s", key, exc)
             db.session.rollback()
+            failed = True
 
     # AE title -> RIS station/room name, for dropdowns to show a friendlier label
     # while still filtering on the raw aetitle value (additive -- doesn't touch
@@ -244,6 +246,7 @@ def get_filter_options(db) -> dict:
     except Exception as exc:
         logger.error("filter_options[aetitle_labels] failed: %s", exc)
         db.session.rollback()
+        failed = True
 
     # RIS rooms, for the left panel's device filter (operator 2026-12-07, item 5A: "switch
     # aetitle to RIS Room Name"): one entry per room, the room's RIS name; a picked room stands
@@ -255,10 +258,94 @@ def get_filter_options(db) -> dict:
     except Exception as exc:
         logger.error("filter_options[rooms] failed: %s", exc)
         db.session.rollback()
+        failed = True
 
-    with _lock:
-        _store[key] = {"data": data, "ts": time.time()}
+    # Stored under the key it is read with. Until 2026-12-16 it went under the last query's name,
+    # so nothing was ever found again and every page and every picked room read it all anew.
+    # A list that could not be read is not kept: the next page tries again.
+    if not failed:
+        with _lock:
+            _store[cache_key] = {"data": data, "ts": time.time()}
     return data
+
+
+# ── Values one report's dropdowns need and the others do not ───────────────
+# Asked for by name (/api/filter-options?keys=a,b: the keys of the page's own dropdowns), so a
+# page pays only for its own. Each is (the report it belongs to: only who may open that report is
+# answered; SQL; values added at the end). They list what can be
+# picked before the report has run, from the lookups and the year's orders, never from the
+# report itself (operator 2026-12-16: "filters are not appearing before user press generate").
+_EXTRA_TTL = 1800   # seconds
+_NOT_RECORDED = 'Not recorded'          # schedule_lead_time.UNKNOWN, his_ris.UNKNOWN
+
+_YEAR_OF_ORDERS = "scheduled_datetime >= CURRENT_DATE - INTERVAL '12 months'"
+_ROOM_OF = "COALESCE(NULLIF(BTRIM(m.station_name), ''), NULLIF(BTRIM(m.room_name), ''))"   # as rpt.exams names it
+
+EXTRA_OPTIONS = {
+    # Report 40, as rpt.exams words them
+    'exam_modalities': (40,
+        "SELECT v FROM (SELECT DISTINCT BTRIM(m.modality) AS v FROM aetitle_modality_map m"
+        f" WHERE m.site_id = rayd_served_site_id() OR rayd_served_site_id() IS NULL"
+        f" UNION SELECT DISTINCT BTRIM(o.modality) FROM etl_orders o WHERE {_YEAR_OF_ORDERS}) x"
+        " WHERE v <> '' AND v <> 'SR' ORDER BY v", ()),
+    'exam_classes': (40,
+        "SELECT DISTINCT BTRIM(patient_class) AS v FROM etl_didb_studies"
+        " WHERE BTRIM(patient_class) <> '' ORDER BY v", (_NOT_RECORDED,)),
+    'exam_rooms': (40,
+        f"SELECT DISTINCT {_ROOM_OF} AS v FROM aetitle_modality_map m"
+        f" WHERE {_ROOM_OF} IS NOT NULL AND m.modality IS DISTINCT FROM 'SR'"
+        " AND (m.site_id = rayd_served_site_id() OR rayd_served_site_id() IS NULL) ORDER BY v", (_NOT_RECORDED,)),
+    'exam_departments': (40,
+        "SELECT DISTINCT COALESCE(NULLIF(BTRIM(org.name), ''), NULLIF(BTRIM(org.code), '')) AS v"
+        " FROM std_ordering_organizations org WHERE COALESCE(BTRIM(org.name), BTRIM(org.code), '') <> ''"
+        " AND org.ordering_organization_key IN (SELECT o.ordering_organization_key FROM etl_orders o"
+        f" WHERE o.{_YEAR_OF_ORDERS}) ORDER BY v", (_NOT_RECORDED,)),
+    'exam_priorities': (40,
+        "SELECT DISTINCT COALESCE(NULLIF(BTRIM(p.description), ''), NULLIF(BTRIM(p.code), '')) AS v"
+        " FROM std_procedure_priorities p WHERE p.priority_key IN (SELECT priority_key FROM std_pps)"
+        " AND COALESCE(BTRIM(p.description), BTRIM(p.code), '') <> '' ORDER BY v", (_NOT_RECORDED,)),
+    # Report 35: the technologists who performed this site's exams, named as its query names them
+    'technicians': (35,
+        "SELECT DISTINCT COALESCE(NULLIF(BTRIM(CONCAT(r.first_name, ' ', r.last_name)), ''), r.common_name) AS v"
+        " FROM std_resources_ris r WHERE r.role_code = 'TEC' AND r.resource_id_key IN"
+        " (SELECT ppr.resource_id_key FROM std_pps_person_reference ppr JOIN std_pps p ON p.pps_key = ppr.pps_key)"
+        " ORDER BY v", ()),
+    # Report 27, HIS orders vs RIS: rooms as utils/his_ris.py names them, and what the HIS writes
+    'his_rooms': (27,
+        "SELECT DISTINCT COALESCE(NULLIF(BTRIM(m.station_name), ''), UPPER(BTRIM(m.aetitle))) AS v"
+        " FROM aetitle_modality_map m WHERE m.ris_modality_key IS NOT NULL AND COALESCE(m.active, TRUE)"
+        " AND (m.site_id = rayd_served_site_id() OR rayd_served_site_id() IS NULL) ORDER BY v",
+        ('Room not decided', 'No room in the RIS lookup')),
+    'his_locations': (27,
+        "SELECT DISTINCT BTRIM(h.patient_location) AS v FROM public.hl7_orders h"
+        " WHERE BTRIM(h.patient_location, ' ^') <> '' ORDER BY v", (_NOT_RECORDED,)),
+    'his_classes': (27,
+        "SELECT DISTINCT BTRIM(h.patient_class) AS v FROM public.hl7_orders h"
+        " WHERE BTRIM(h.patient_class, ' ^') <> '' ORDER BY v", (_NOT_RECORDED,)),
+}
+
+
+def get_extra_options(db, keys) -> dict:
+    """{key: [values]} for the names of EXTRA_OPTIONS in keys; a name it does not know is left
+    out. Each is cached on its own for half an hour, per site and per "Former staff" setting."""
+    from sqlalchemy import text
+    out = {}
+    for name in keys:
+        if name not in EXTRA_OPTIONS:
+            continue
+        values = cache_get(f'options-{name}', {})
+        if values is None:
+            _report, sql, tail = EXTRA_OPTIONS[name]
+            try:
+                found = [r[0] for r in db.session.execute(text(sql)) if r[0]]
+                values = found + [v for v in tail if v not in found]
+                cache_put(f'options-{name}', {}, values, ttl=_EXTRA_TTL)
+            except Exception:
+                logger.exception("filter_options[%s] failed", name)
+                db.session.rollback()
+                values = []
+        out[name] = values
+    return out
 
 
 # Room name: the RIS's name of the device's room (the RIS row of its room code), else its own

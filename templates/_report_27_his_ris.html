@@ -39,7 +39,7 @@
 </p>
 
 {% if k.orders == 0 %}
-<div class="data-card p-6 text-sm text-slate-400">No HIS order was placed in this range{% if his.feed_start %} (the feed began {{ his.feed_start.strftime('%Y-%m-%d') }}){% endif %}.</div>
+<div class="data-card p-6 text-sm text-slate-400">No HIS order was placed in this range{% if filtered %} with these filters{% endif %}{% if his.feed_start %} (the feed began {{ his.feed_start.strftime('%Y-%m-%d') }}){% endif %}.</div>
 {% else %}
 
 <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
@@ -52,7 +52,7 @@
     <div class="hr-kpi"><p class="l">HIS → exam done{{ info('r27-his-kpi-to-done') }}</p><p class="v">{{ num(k.median_to_done_h, ' h') }}</p><p class="s">median</p></div>
     <div class="hr-kpi"><p class="l">RIS orders, no HIS order{{ info('r27-his-kpi-ris-only') }}</p>
         <p class="v">{{ '{:,}'.format((his.ris_only.no_his_number + his.ris_only.not_sent) if his.ris_only else 0) }}</p>
-        <p class="s">{% if his.ris_only %}{{ his.ris_only.no_his_number }} with no HIS number, {{ his.ris_only.not_sent }} the HIS never sent, of {{ '{:,}'.format(his.ris_only.created) }} created{% else %}no HIS feed yet{% endif %}</p></div>
+        <p class="s">{% if his.ris_only %}{{ his.ris_only.no_his_number }} with no HIS number, {{ his.ris_only.not_sent }} the HIS never sent, of {{ '{:,}'.format(his.ris_only.created) }} created{% if filtered %}; the whole hospital, without the filters{% endif %}{% else %}no HIS feed yet{% endif %}</p></div>
 </div>
 
 {% if his.unknown_site or k.several_ris or his.site_from_location or his.site_from_his or his.not_billed %}
@@ -147,6 +147,10 @@
                         <input type="hidden" name="start_date" value="{{ display_start }}">
                         <input type="hidden" name="end_date" value="{{ display_end }}">
                         <input type="hidden" name="room" value="{{ r.value }}">
+                        {% for f in filters if f.enabled and f.selected %}
+                        <input type="hidden" name="{{ f.toggle }}" value="on">
+                        {% for v in f.selected %}<input type="hidden" name="{{ f.name }}" value="{{ v }}">{% endfor %}
+                        {% endfor %}
                         <button type="submit" class="text-[#60a5fa] hover:text-white" title="Download {{ r.value }}'s orders as Excel"
                                 aria-label="Download {{ r.value }}'s orders as Excel"><i class="bi bi-file-earmark-excel"></i></button>
                     </form>

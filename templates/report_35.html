@@ -70,6 +70,9 @@
         </div>
         {% else %}
 
+        {% if leaves_out_undone %}
+        <p class="text-xs text-zinc-500 mb-4">With a technician, patient class or patient location picked, most exams never marked done are left out: an exam that was not performed has no technician, and no class or location until PACS has it.</p>
+        {% endif %}
         <div id="tech-tab-body" class="space-y-8">
             {% set tech_data = data.tech_data %}
             {% include '_tech_tab.html' %}

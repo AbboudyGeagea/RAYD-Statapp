@@ -1,11 +1,12 @@
 import pandas as pd
 import numpy as np
 from datetime import date, datetime, timedelta
-from flask import Blueprint, render_template, request, Response
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, Response
 from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
-from utils.report_filters import study_site_sql
+from utils.report_filters import PANEL_FILTERS, check_dates, panel_filters, picked, picked_sql, study_site_sql
+from utils.safe_export import attachment, csv_frame
 from utils.ae_display import ae_label_join_sql
 from utils.site_db import served_site_id   # the site this database serves (item 13a)
 
@@ -17,6 +18,46 @@ report_27_bp = Blueprint("report_27", __name__)
 # part-finished month never looks like an incident. Measured against the real approval
 # TAT, p95 sits comfortably under two weeks at LAUMC.
 _MATURATION_DAYS = 14
+
+# The left panel (operator 2026-12-16: "is there any filter we can add on report 27"). The RIS
+# tab: Modality and RIS Room, the two facts both systems hold, so the RIS-PACS comparison stays a
+# like-for-like one (a class or a department exists on one side only).
+_PANEL = {"modality": PANEL_FILTERS["modality"], "aetitle": PANEL_FILTERS["aetitle"]}
+# The HIS tab: what its breakdown shows. Own names: the two tabs' rooms are worded differently.
+_HIS_PANEL = {
+    "his_room":     ("his_room_enabled",  "Room",          "his_rooms"),
+    "his_location": ("his_loc_enabled",   "HIS location",  "his_locations"),
+    "his_class":    ("his_class_enabled", "Patient class", "his_classes"),
+}
+
+# An order's modality and device, as the report counts them: its PACS study's device when it has
+# one, else what the RIS booked. Needs o = etl_orders, s = its study, amod = the study's device.
+_ORDER_MODALITY = ("UPPER(COALESCE(NULLIF(TRIM(amod.modality), ''), NULLIF(TRIM(o.modality), ''), "
+                   "NULLIF(TRIM(s.study_modality), ''), 'Unknown'))")
+_ORDER_DEVICE = "UPPER(TRIM(COALESCE(NULLIF(TRIM(s.storing_ae), ''), o.booked_ae_title)))"
+_STUDY_JOIN = "LEFT JOIN etl_didb_studies s ON s.study_db_uid::TEXT = o.study_db_uid::TEXT"
+_AMOD_JOIN = """LEFT JOIN LATERAL (
+            SELECT m0.modality FROM aetitle_modality_map m0
+            WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.storing_ae))
+            ORDER BY m0.id LIMIT 1
+        ) amod ON TRUE"""
+
+
+def _chosen(values, panel):
+    """{parameter: picked values} of the ticked filters; a picked RIS room is its AE titles."""
+    return {name: picked(values, name) for name, (toggle, _label, _key) in panel.items()
+            if values.get(toggle) == "on" and picked(values, name)}
+
+
+def _order_filter(chosen):
+    """(SQL, parameters) keeping the orders of the picked modalities and rooms; '' with none."""
+    clause, params = "", {}
+    for name, column in (("modality", _ORDER_MODALITY), ("aetitle", _ORDER_DEVICE)):
+        if (chosen or {}).get(name):
+            clause += f" AND {column} IN {picked_sql('pick_' + name)}"
+            params['pick_' + name] = chosen[name]
+    return clause, params
+
 
 # RIS status_key for "Approved" (worklist_status_map / RIS STATUS table, key 160).
 _RIS_APPROVED_KEY = 160
@@ -105,7 +146,7 @@ def _has_status_key():
         return False
 
 
-def _build_system_agreement(start, end):
+def _build_system_agreement(start, end, chosen=None):
     """Monthly RIS-vs-PACS reported-volume agreement.
 
     THE UNIT PROBLEM THIS SOLVES. The RIS counts scheduled procedure STEPS; PACS counts
@@ -137,6 +178,16 @@ def _build_system_agreement(start, end):
         ris_site  = "AND o.site_id = :site_id"
         pacs_site = f"AND {study_site_sql('site_id')}"
 
+    # the same modalities and rooms on both sides; the joins are needed only then
+    ris_pick, picks = _order_filter(chosen)
+    params.update(picks)
+    ris_joins = f"{_STUDY_JOIN}\n            {_AMOD_JOIN}" if ris_pick else ""
+    pacs_pick = ""
+    if "pick_modality" in picks:
+        pacs_pick += f" AND UPPER(TRIM(COALESCE(m.modality, s.study_modality))) IN {picked_sql('pick_modality')}"
+    if "pick_aetitle" in picks:
+        pacs_pick += f" AND UPPER(TRIM(s.storing_ae)) IN {picked_sql('pick_aetitle')}"
+
     exact = _has_status_key()
     ris_approved = (f"o.status_key = {_RIS_APPROVED_KEY}" if exact
                     else "UPPER(TRIM(COALESCE(o.order_status, ''))) = 'CM'")
@@ -148,10 +199,11 @@ def _build_system_agreement(start, end):
                    COUNT(DISTINCT COALESCE(o.linked_id::text, 'S' || o.order_dbid::text))
                        AS ris_studies
             FROM etl_orders o
+            {ris_joins}
             WHERE o.scheduled_datetime >= :start
               AND o.scheduled_datetime <  (CAST(:end AS DATE) + 1)
               AND {ris_approved}
-              {ris_site}
+              {ris_site}{ris_pick}
             GROUP BY 1
         ),
         pacs AS (
@@ -170,7 +222,7 @@ def _build_system_agreement(start, end):
             ) m ON TRUE
             WHERE s.study_date BETWEEN :start AND :end
               AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')
-              {pacs_site}
+              {pacs_site}{pacs_pick}
             GROUP BY 1
         )
         SELECT COALESCE(r.ym, p.ym)            AS ym,
@@ -231,7 +283,9 @@ def _build_system_agreement(start, end):
     }
 
 
-def get_report_data(start, end):
+def get_report_data(start, end, chosen=None):
+    """One row per RIS order scheduled in the dates, of the picked modalities and rooms."""
+    pick, picks = _order_filter(chosen)
     # The duration-map join is LATERAL / LIMIT 1 rather than the obvious
     # "ON m.procedure_code = s.procedure_code OR m.procedure_code = o.proc_id".
     # procedure_code is UNIQUE, so each side of that OR matched at most one row --
@@ -269,8 +323,7 @@ def get_report_data(start, end):
             COALESCE(ps.started_at, st.started_at) AS started_at,
             -- the modality, for the peak hours (operator, 2026-11-20): the device's (map, rule 3)
             -- when the order has its PACS study, else the RIS order's own, else the study's
-            UPPER(COALESCE(NULLIF(TRIM(amod.modality), ''), NULLIF(TRIM(o.modality), ''),
-                           NULLIF(TRIM(s.study_modality), ''), 'Unknown')) AS modality,
+            {_ORDER_MODALITY} AS modality,
             s.procedure_code,
             p.birth_date,
             p.gender_code AS sex,
@@ -284,8 +337,7 @@ def get_report_data(start, end):
         FROM etl_orders o
         LEFT JOIN worklist_status_map wsm
             ON wsm.status_key = o.status_key
-        LEFT JOIN etl_didb_studies s
-            ON s.study_db_uid::TEXT = o.study_db_uid::TEXT
+        {_STUDY_JOIN}
         LEFT JOIN std_patients_ris p
             ON p.patient_person_key = CASE WHEN o.patient_dbid ~ '^[0-9]+$'
                                             THEN o.patient_dbid::BIGINT END
@@ -298,11 +350,7 @@ def get_report_data(start, end):
         ) m ON TRUE
         {ae_label_join_sql('s.storing_ae')}
         -- one map row per study whatever the case of the AE (the map's UNIQUE is on the raw title)
-        LEFT JOIN LATERAL (
-            SELECT m0.modality FROM aetitle_modality_map m0
-            WHERE UPPER(TRIM(m0.aetitle)) = UPPER(TRIM(s.storing_ae))
-            ORDER BY m0.id LIMIT 1
-        ) amod ON TRUE
+        {_AMOD_JOIN}
         -- The performed step's start (operator, 2026-11-16). worklist_status_history,
         -- the first source, is filled from HL7 orders, and none reach LAUMC: on production
         -- it held no row at all (census of 2026-11-15), so the red line was 0. The step is
@@ -322,9 +370,9 @@ def get_report_data(start, end):
             WHERE h.site_worklist_key = o.order_dbid AND h.stage = 'in_progress'
         ) st ON TRUE
         WHERE o.scheduled_datetime >= :start
-          AND o.scheduled_datetime <  (CAST(:end AS DATE) + INTERVAL '1 day')
+          AND o.scheduled_datetime <  (CAST(:end AS DATE) + INTERVAL '1 day'){pick}
     """)
-    res = db.session.execute(sql, {"start": start, "end": end}).fetchall()
+    res = db.session.execute(sql, {"start": start, "end": end, **picks}).fetchall()
     df = pd.DataFrame(res)
     
     if not df.empty:
@@ -427,6 +475,7 @@ def _busiest_days(df, start, end):
 @report_27_bp.route("/report/27", methods=["GET", "POST"])
 @login_required
 def report_27():
+    check_dates(request.values, ("start_date", "end_date", "d_start", "d_end"))
     today = date.today()
     go_live = get_report_start_date() or date(2025, 1, 1)
 
@@ -441,13 +490,16 @@ def report_27():
     # Item 1 (2026-11-18): the second tab, HIS orders vs RIS (utils/his_ris.py). Built only
     # when opened, so the RIS tab costs what it did.
     tab = 'his' if request.values.get('tab') == 'his' else 'ris'
+    panel = _HIS_PANEL if tab == 'his' else _PANEL
+    chosen = _chosen(request.values, panel)
+    filters = panel_filters(request.values, specs=panel)
     if tab == 'his':
         his = None
         if run_report:
             try:
                 from utils import his_ris
                 _cases, his = his_ris.build(date.fromisoformat(start_a), date.fromisoformat(end_a),
-                                            served_site_id())
+                                            served_site_id(), chosen)
             except Exception:
                 db.session.rollback()
                 import logging
@@ -456,22 +508,25 @@ def report_27():
         from utils.his_ris import DIMENSIONS as his_dimensions, UNKNOWN, NO_ROOM, UNDECIDED_ROOM
         return render_template("report_27.html", data={}, run_report=run_report, tab=tab, his=his,
                                his_dimensions=his_dimensions, his_muted=(UNKNOWN, NO_ROOM, UNDECIDED_ROOM),
-                               display_start=start_a, display_end=end_a)
+                               display_start=start_a, display_end=end_a, filters=filters, filtered=bool(chosen))
 
     if run_report:
-        df_a = get_report_data(start_a, end_a)
+        df_a = get_report_data(start_a, end_a, chosen)
 
-        mo_sql = text("""
+        mo_pick, mo_picks = _order_filter(chosen)
+        mo_joins = f"{_STUDY_JOIN}\n                {_AMOD_JOIN}" if mo_pick else ""
+        mo_sql = text(f"""
             WITH mo_groups AS (
                 SELECT
-                    patient_dbid,
-                    proc_id,
-                    DATE(scheduled_datetime) AS sched_date,
+                    o.patient_dbid,
+                    o.proc_id,
+                    DATE(o.scheduled_datetime) AS sched_date,
                     COUNT(*) AS cnt
-                FROM etl_orders
-                WHERE scheduled_datetime >= :start
-                  AND scheduled_datetime <  (CAST(:end AS DATE) + INTERVAL '1 day')
-                GROUP BY patient_dbid, proc_id, DATE(scheduled_datetime)
+                FROM etl_orders o
+                {mo_joins}
+                WHERE o.scheduled_datetime >= :start
+                  AND o.scheduled_datetime <  (CAST(:end AS DATE) + INTERVAL '1 day'){mo_pick}
+                GROUP BY o.patient_dbid, o.proc_id, DATE(o.scheduled_datetime)
                 HAVING COUNT(*) > 1
             )
             SELECT
@@ -481,14 +536,14 @@ def report_27():
             FROM mo_groups
         """)
         try:
-            data['agreement'] = _build_system_agreement(start_a, end_a)
+            data['agreement'] = _build_system_agreement(start_a, end_a, chosen)
         except Exception as e:
             db.session.rollback()
             logger_msg = f"Report 27 system-agreement section failed: {e}"
             print(logger_msg)
             data['agreement'] = None
 
-        mo_row = db.session.execute(mo_sql, {"start": start_a, "end": end_a}).fetchone()
+        mo_row = db.session.execute(mo_sql, {"start": start_a, "end": end_a, **mo_picks}).fetchone()
         data['multi_order'] = {
             "orders":   int(mo_row.total_flagged_orders or 0),
             "groups":   int(mo_row.flagged_groups       or 0),
@@ -577,28 +632,42 @@ def report_27():
     if run_report and 'audit' not in data:
         data = {}
     return render_template("report_27.html", data=data, run_report=run_report, tab=tab, his=None,
-                           display_start=start_a, display_end=end_a)
+                           display_start=start_a, display_end=end_a, filters=filters, filtered=bool(chosen))
+
+
+def _export_period():
+    """(start, end) of a download, both given and both dates, after the licence (rule 11)."""
+    from routes.registry import check_license_limit
+    ok, msg = check_license_limit(current_app, 'export')
+    if not ok:
+        response = jsonify({"error": msg})
+        response.status_code = 403
+        abort(response)
+    check_dates(request.values)
+    start, end = request.values.get("start_date"), request.values.get("end_date")
+    if not start or not end:
+        abort(400, "Choose the dates first")
+    return start, end
 
 
 @report_27_bp.route("/report/27/export-his-ris", methods=["POST"])
 @login_required
 def export_his_ris():
     """The HIS vs RIS tab as an Excel workbook: one row per HIS order, no patient names."""
-    from flask import abort
     from flask_login import current_user
     from utils import his_ris
     from utils.roles import can_open_report
     from utils.site_db import site_code
     if not can_open_report(current_user, 27):
         abort(403)
-    start = date.fromisoformat(request.values.get("start_date"))
-    end = date.fromisoformat(request.values.get("end_date"))
+    start, end = (date.fromisoformat(d) for d in _export_period())
+    chosen = _chosen(request.values, _HIS_PANEL)
     room = (request.values.get("room") or '').strip() or None      # one room's orders (19 Nov)
-    cases, summary = his_ris.build(start, end, served_site_id())
+    cases, summary = his_ris.build(start, end, served_site_id(), chosen)
     data = his_ris.workbook(start, end, cases, summary, site_code(served_site_id()) or 'this site', room=room)
     from utils.audit import log_event
     log_event('report_export', category='report', resource_type='report_27_his_ris',
-              detail={'from': start.isoformat(), 'to': end.isoformat(), 'room': room,
+              detail={'from': start.isoformat(), 'to': end.isoformat(), 'room': room, 'filters': chosen,
                       'rows': sum(1 for c in cases if room is None or c['room'] == room)})
     import re
     tag = ('_' + re.sub(r'[^A-Za-z0-9]+', '_', room).strip('_')[:40]) if room else ''
@@ -733,7 +802,7 @@ def _status_key_column_exists():
         return False
 
 
-def get_cancelled_exams(start, end):
+def get_cancelled_exams(start, end, chosen=None):
     """Cancelled / discontinued RIS orders in [start, end], one row per exam step.
 
     Returns a DataFrame with _CANCELLED_EXPORT_COLUMNS' keys. Date-filtered on
@@ -792,6 +861,7 @@ def get_cancelled_exams(start, end):
         stage_sql = "NULL::TEXT"
         predicate = _CANCELLED_PREDICATE_FALLBACK
 
+    pick, picks = _order_filter(chosen)
     sql = text(f"""
         SELECT
             o.scheduled_datetime,
@@ -820,7 +890,8 @@ def get_cancelled_exams(start, end):
             o.linked_id
         FROM etl_orders o
         {status_joins}{cancel_join}
-        LEFT JOIN etl_didb_studies    s   ON s.study_db_uid::TEXT = o.study_db_uid::TEXT
+        {_STUDY_JOIN}
+        {_AMOD_JOIN if pick else ''}
         LEFT JOIN std_patients_ris    p
             ON p.patient_person_key = CASE WHEN o.patient_dbid ~ '^[0-9]+$'
                                            THEN o.patient_dbid::BIGINT END
@@ -853,10 +924,10 @@ def get_cancelled_exams(start, end):
         LEFT JOIN sites site ON site.id = o.site_id
         WHERE o.scheduled_datetime >= :start
           AND o.scheduled_datetime <  (CAST(:end AS DATE) + INTERVAL '1 day')
-          AND {predicate}
+          AND {predicate}{pick}
         ORDER BY o.scheduled_datetime, o.accession_number
     """)
-    df = pd.DataFrame(db.session.execute(sql, {"start": start, "end": end}).mappings().all())
+    df = pd.DataFrame(db.session.execute(sql, {"start": start, "end": end, **picks}).mappings().all())
     if df.empty:
         return pd.DataFrame(columns=[k for k, _ in _CANCELLED_EXPORT_COLUMNS])
 
@@ -901,43 +972,33 @@ def get_cancelled_exams(start, end):
 @report_27_bp.route("/report/27/export-cancelled", methods=["POST"])
 @login_required
 def export_cancelled_exams():
-    from flask import current_app, jsonify
-    from routes.registry import check_license_limit
-    ok, msg = check_license_limit(current_app, 'export')
-    if not ok:
-        return jsonify({"error": msg}), 403
-
-    start = request.form.get("start_date")
-    end = request.form.get("end_date")
+    start, end = _export_period()
+    chosen = _chosen(request.values, _PANEL)
 
     from utils.audit import log_event
     log_event('report_export', category='report', resource_type='report_27_cancelled',
-              detail={'from': start, 'to': end})
+              detail={'from': start, 'to': end, 'filters': chosen})
 
-    df = get_cancelled_exams(start, end)
+    df = get_cancelled_exams(start, end, chosen)
     df.columns = [label for _, label in _CANCELLED_EXPORT_COLUMNS]
-
-    return Response(
-        df.to_csv(index=False),
-        mimetype="text/csv",
-        headers={"Content-disposition":
-                 f"attachment; filename=Cancelled_Exams_{start}_to_{end}.csv"},
-    )
+    return _csv(df, f"Cancelled_Exams_{start}_to_{end}.csv")
 
 
 @report_27_bp.route("/report/27/export", methods=["POST"])
 @login_required
 def export_report_27():
-    from flask import current_app, jsonify
-    from routes.registry import check_license_limit
-    ok, msg = check_license_limit(current_app, 'export')
-    if not ok:
-        return jsonify({"error": msg}), 403
-    start = request.form.get("start_date")
-    end = request.form.get("end_date")
-    df = get_report_data(start, end)
-    return Response(df.to_csv(index=False), mimetype="text/csv",
-                    headers={"Content-disposition": f"attachment; filename=Audit_Export_{start}.csv"})
+    start, end = _export_period()
+    chosen = _chosen(request.values, _PANEL)
+    from utils.audit import log_event
+    log_event('report_export', category='report', resource_type='report_27',
+              detail={'from': start, 'to': end, 'filters': chosen})
+    return _csv(get_report_data(start, end, chosen), f"Audit_Export_{start}.csv")
+
+
+def _csv(df, filename):
+    """A frame as a CSV download whose text cells stay text (utils/safe_export.py)."""
+    return Response(csv_frame(df).to_csv(index=False), mimetype="text/csv",
+                    headers={"Content-Disposition": attachment(filename)})
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report

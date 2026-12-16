@@ -14,7 +14,7 @@ A report like every other (CLAUDE.md rule 8): catalogue row and licence entry fr
 import logging
 from datetime import date
 
-from flask import Blueprint, Response, abort, render_template, request
+from flask import Blueprint, Response, abort, current_app, render_template, request
 from flask_login import current_user, login_required
 
 from db import db
@@ -55,14 +55,24 @@ def _read_filters():
     return start, end, chosen
 
 
+# Each dropdown's values before the report has run (routes/report_cache.EXTRA_OPTIONS).
+OPTION_KEYS = {'modality': 'exam_modalities', 'patient_class': 'exam_classes', 'room': 'exam_rooms',
+               'department': 'exam_departments', 'priority': 'exam_priorities'}
+
+
 def _panel_filters(summary):
+    """The dropdowns, there from the start (operator 2026-12-16): the browser fills them from
+    /api/filter-options without running the report. After Generate the period's own values come
+    first, most exams first."""
     fresh = not request.values
     panel = []
     for field, name, toggle, label in lead.FILTERS:
-        offered = [str(v) for v in summary['options'][field]]
-        panel.append({'name': name, 'toggle': toggle, 'label': label,
+        chosen = [v for v in request.values.getlist(name) if v]
+        offered = [str(v) for v in summary['options'][field]] if summary else []
+        offered += [v for v in chosen if v not in offered]
+        panel.append({'name': name, 'toggle': toggle, 'label': label, 'key': OPTION_KEYS[field],
                       'values': [(v, v) for v in offered],
-                      'selected': [v for v in request.values.getlist(name) if v],
+                      'selected': chosen,
                       'enabled': fresh or request.values.get(toggle) == 'on'})
     return panel
 
@@ -93,7 +103,7 @@ def report_40():
             failed = True
     return render_template('report_40.html', start=start.isoformat(), end=end.isoformat(),
                            summary=summary, run_report=run, failed=failed,
-                           filters=_panel_filters(summary) if summary else [],
+                           filters=_panel_filters(summary),
                            dimensions=lead.DIMENSIONS, weekdays=lead.WEEKDAYS,
                            ahead_days=lead.AHEAD_DAYS, unknown=lead.UNKNOWN,
                            breakdown_rows=lead.BREAKDOWN_ROWS, site=_site_label())
@@ -103,6 +113,10 @@ def report_40():
 @login_required
 def export_xlsx():
     _require_access()
+    from routes.registry import check_license_limit
+    ok, msg = check_license_limit(current_app, 'export')
+    if not ok:
+        abort(403, msg)
     start, end, chosen = _read_filters()
     cases, summary = lead.build(start, end, chosen)
     data = lead.workbook(start, end, cases, summary, _site_label())

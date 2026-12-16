@@ -1,17 +1,20 @@
 {# Report 36, tab Residents (loaded alone): the residents' median TAT (exam done -> signature). #}
-{% from '_report_36_macros.html' import heatmap_card %}
+{% from '_report_36_macros.html' import info, heatmap_card, people_picker, people_table %}
 
+            {{ people_picker('r36-res', 'Residents shown', 'All residents: pick one or more names') }}
             <p class="section-desc">
                 Residents' TAT (exam-done to signature) per resident, per modality, per patient class. Role comes
                 from real PACS reading-permission group membership: every signed event (prelim and final) is
                 attributed to whoever actually signed it. Same colour scale as the radiologists' tab.
             </p>
-            {{ heatmap_card('r36-res', 'Residents — Median TAT (h)', '#34d399', 'r36-residents', 'No resident TAT data for this anchor/range.', 400) }}
+            {{ heatmap_card('r36-res', 'Residents — Median TAT (h)', '#34d399', 'r36-residents', 'No resident TAT data for this anchor/range.', 400,
+                            between=people_table('r36-res', 'Residents: turnaround per person', '#34d399', 'Resident', 'r36-people')) }}
             <script>
             (function () {
                 const D = {{ (res_rad_tat or {}) | tojson }};
                 const roles = a => [...((D[a] || {}).residents || []), ...((D[a] || {}).radiologists || [])];
-                R36.card('r36-res', {mode: 'byPerson', minH: 400, name: 'residents',
-                                     rows: a => (D[a] || {}).residents || [], scale: roles});
+                const people = R36.people('r36-res', {all: a => ((D[a] || {}).people || {}).residents || []});
+                R36.card('r36-res', {mode: 'byPerson', minH: 400, name: 'residents', scale: roles,
+                                     rows: a => people.keep((D[a] || {}).residents || []), after: people.draw});
             })();
             </script>

@@ -37,6 +37,15 @@ def csv_row(values):
     return [csv_cell(v) for v in values]
 
 
+def csv_frame(df):
+    """A copy of a pandas frame for to_csv(), its text cells through csv_cell."""
+    out = df.copy()
+    for col in out.columns:
+        if out[col].dtype.kind == 'O':
+            out[col] = out[col].map(csv_cell)
+    return out
+
+
 def safe_filename(name, default='export'):
     cleaned = _UNSAFE_NAME.sub('_', str(name or '')).strip('._')[:120]
     return cleaned or default

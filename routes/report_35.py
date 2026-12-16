@@ -64,14 +64,40 @@ from sqlalchemy import text
 from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put, cache_invalidate
 from utils.site_db import served_site_id   # the site this database serves (item 13a)
-from utils.report_filters import panel_filters, picked, picked_sql
+from utils.report_filters import PANEL_FILTERS, check_dates, panel_filters, picked, picked_sql
 from utils import tat_sla
+from utils.safe_export import csv_frame
 
 logger = logging.getLogger("report_35")
 
 report_35_bp = Blueprint("report_35", __name__)
 
 _REPORT_ID = 35
+
+# The left panel (operator 2026-12-16: "is there any filter we can add"): the usual four and the
+# technologist, whose names come from routes/report_cache.EXTRA_OPTIONS.
+_PANEL = {
+    "modality":         PANEL_FILTERS["modality"],
+    "technician":       ("tech_enabled", "Technician", "technicians"),
+    "aetitle":          PANEL_FILTERS["aetitle"],
+    "patient_class":    PANEL_FILTERS["patient_class"],
+    "patient_location": PANEL_FILTERS["patient_location"],
+}
+# Kept in Python, on these columns: an overlap and the ER exams behind a late one are between an
+# exam and every other exam of its modality, whoever did them, so those are worked out first.
+_ROW_FILTERS = {"technician": "done_by", "aetitle": "device",
+                "patient_class": "patient_class", "patient_location": "patient_location"}
+
+
+def _rows_kept(df, form_data, names):
+    """Boolean mask of the rows every ticked filter in names keeps, compared as picked_sql does."""
+    keep = pd.Series(True, index=df.index)
+    for name in names:
+        chosen = picked(form_data, name) if form_data.get(_PANEL[name][0]) == "on" else []
+        if chosen:
+            wanted = {v.strip(' ').upper() for v in chosen}
+            keep &= df[_ROW_FILTERS[name]].fillna('').astype(str).str.strip(' ').str.upper().isin(wanted)
+    return keep
 
 # Default PACS-vs-RIS exam-done significance threshold (minutes) when a modality has no
 # 'pacs_ris_diff_threshold:<MODALITY>' override in `settings` -- see get_technician_tat_data().
@@ -247,6 +273,7 @@ def get_technician_tat_data(form_data):
                     -- fallback for procedures the catalog has never been named.
                     COALESCE(NULLIF(TRIM(pdm.procedure_name), ''), pps.procedure_code) AS procedure_display,
                     s.patient_class, s.patient_location,
+                    COALESCE(s.storing_ae, pps.performing_ae_title) AS device,
                     tr.tech_name AS done_by,
                     sc.scheduled_at, ar.arrived_at, ed.exam_done_at,
                     pps.start_datetime AS scan_start_at,
@@ -281,7 +308,7 @@ def get_technician_tat_data(form_data):
                 WHERE COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'BMD')
             )
             SELECT accession_number, modality, procedure_code, procedure_display, done_by,
-                   patient_class, patient_location,
+                   patient_class, patient_location, device,
                    scheduled_at, arrived_at, exam_done_at, scan_start_at, scanner_done_at,
                    pacs_insert_time, proc_duration, priority_code, priority_desc
             FROM base
@@ -385,6 +412,15 @@ def get_technician_tat_data(form_data):
                 _overlap_mask[-1] = False  # np.roll wraps the last row's "next" to row 0 -- not a real neighbor
             overlap_accessions = set(_acc_arr[_overlap_mask])
             _lap("overlap detection", overlaps=len(overlap_accessions))
+
+            # The panel's other filters, now that overlaps and the ER index saw every exam.
+            # peers = the same rows without the technician filter: the department average a
+            # technician is compared with stays the department's, not their own.
+            peers = completed[_rows_kept(completed, form_data, [n for n in _ROW_FILTERS if n != "technician"])]
+            completed = completed[_rows_kept(completed, form_data, _ROW_FILTERS)].reset_index(drop=True)
+            pending = pending[_rows_kept(pending, form_data, _ROW_FILTERS)].reset_index(drop=True)
+            tdf = tdf[_rows_kept(tdf, form_data, _ROW_FILTERS)]
+            _lap("panel filters", kept=len(tdf))
 
             # Flags computed as numpy boolean arrays over the whole `completed` frame at
             # once, instead of a per-row .iterrows() loop -- iterrows() reconstructs a
@@ -541,15 +577,16 @@ def get_technician_tat_data(form_data):
 
             # Dept averages computed first so per-tech delta can reference them
             # TAT > 24h (1440 min) outliers are excluded from dept-level stats
-            all_tats = completed['tat_min'].dropna()
-            normal_dept_tats = all_tats[all_tats <= 1440]
-            dept_avg = dept_median = None
-            if len(normal_dept_tats):
-                dept_avg    = round(float(normal_dept_tats.mean()),   1)
-                dept_median = round(float(normal_dept_tats.median()), 1)
-                tech_data['summary']['avg_tat']      = dept_avg
-                tech_data['summary']['median_tat']   = dept_median
-                tech_data['summary']['dept_insight'] = _skew_insight(dept_avg, dept_median)
+            def _normal(df):
+                tats = df['tat_min'].dropna()
+                return tats[tats <= 1440]
+            shown_tats, dept_tats = _normal(completed), _normal(peers)
+            dept_avg = round(float(dept_tats.mean()), 1) if len(dept_tats) else None
+            if len(shown_tats):
+                shown_avg, shown_median = round(float(shown_tats.mean()), 1), round(float(shown_tats.median()), 1)
+                tech_data['summary']['avg_tat']      = shown_avg
+                tech_data['summary']['median_tat']   = shown_median
+                tech_data['summary']['dept_insight'] = _skew_insight(shown_avg, shown_median)
             _lap("dept averages")
 
             # Per-tech modality breakdown (pure pandas, no extra query)
@@ -700,14 +737,18 @@ def get_technician_tat_data(form_data):
 @report_35_bp.route("/report/35", methods=["GET", "POST"])
 @login_required
 def report_35():
+    check_dates(request.values)
     run_report = 'start_date' in request.values
 
     go_live = get_report_start_date()
     display_start = go_live.strftime("%Y-%m-%d") if go_live else "2024-01-01"
     display_end   = date.today().strftime("%Y-%m-%d")
 
-    # the shared left panel (templates/_report_filter_panel.html): modality only
-    filters = panel_filters(request.values, ("modality",))
+    # the shared left panel (templates/_report_filter_panel.html)
+    filters = panel_filters(request.values, specs=_PANEL)
+    # An exam never performed has no technologist, and no class or location until PACS has it
+    leaves_out_undone = any(f['enabled'] and f['selected'] for f in filters
+                            if f['name'] in ('technician', 'patient_class', 'patient_location'))
 
     data = None
     if run_report:
@@ -725,6 +766,7 @@ def report_35():
         display_end=display_end,
         run_report=run_report,
         filters=filters,
+        leaves_out_undone=leaves_out_undone,
     )
 
 
@@ -779,6 +821,7 @@ def export_report_35():
     ok, msg = check_license_limit(current_app, 'export')
     if not ok:
         return jsonify({"error": msg}), 403
+    check_dates(request.values)
 
     bg = get_technician_tat_data(request.values)
     tech = bg.get('tech_data', {})
@@ -801,7 +844,7 @@ def export_report_35():
         return "No data", 400
 
     output = io.BytesIO()
-    pd.concat(sections, ignore_index=True).to_csv(output, index=False)
+    csv_frame(pd.concat(sections, ignore_index=True)).to_csv(output, index=False)
     output.seek(0)
     return send_file(output, mimetype='text/csv', as_attachment=True,
                      download_name=f"RAYD_Technician_TAT_{date.today()}.csv")

@@ -177,6 +177,18 @@ def panel_filters(form_data, names=None, specs=PANEL_FILTERS, modes=False):
     return out
 
 
+def check_dates(values, names=("start_date", "end_date")):
+    """A date that is not one is a 400, never a 500 or a silent empty page (rule 11)."""
+    from flask import abort
+    for name in names:
+        value = values.get(name)
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                abort(400, "Dates must look like 2026-11-05")
+
+
 def sidebar_filters(form_data, exclude_er=False):
     """
     exclude_er=True leaves out ER studies (er_study_sql; Report 36, item 2D).

@@ -160,7 +160,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const selects = document.querySelectorAll('select[data-filter-key]');
     if (!selects.length) return;
 
-    fetch('/api/filter-options')
+    const keys = [...new Set([...selects].map(s => s.dataset.filterKey))].join(',');
+    fetch('/api/filter-options?keys=' + encodeURIComponent(keys))
         .then(r => r.json())
         .then(opts => {
             const aetitleLabels = opts.aetitle_labels || {};
@@ -192,7 +193,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     // re-init so it picks up the newly added option elements.
                     if ($(sel).data('select2')) $(sel).select2('destroy');
                     $(sel).select2();
-                    const validSel = selected.filter(v => values.includes(v));
+                    const validSel = selected.filter(v => values.includes(v) || current.includes(v));
                     if (validSel.length) $(sel).val(validSel).trigger('change');
                 } else {
                     // Plain <select>: mark previously chosen values as selected.
