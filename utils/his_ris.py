@@ -483,6 +483,8 @@ def build(start, end, site_id):
         'cancels': [{'key': k, 'label': label, 'orders': sum(c['cancel'] == k for c in cases)} for k, label in CANCELS],
         'cancel_his': sum(1 for c in cases if c['control'] == 'CA'),
         'cancel_ris': sum(1 for c in cases if c['cancel'] in ('both', 'ris_only')),
+        # cancelled on the RIS with an exam-done time there: 'Done' among the outcomes
+        'cancel_ris_done': sum(1 for c in cases if c['cancel'] == 'ris_only' and c['outcome'] == 'done'),
         'breakdowns': {k: _breakdown(cases, k) for k, _ in DIMENSIONS},
         'not_on_ris': [c for c in cases if c['outcome'] == 'not_on_ris'][:200],
         'unknown_site': unknown_site, 'not_billed': not_billed,

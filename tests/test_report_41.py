@@ -285,7 +285,7 @@ def test_a_refused_or_failed_tab_says_so_in_a_sentence(client, sql, go_live, mon
 # ── one page with Report 36 (operator 2026-12-16) ─────────────────────────────
 
 def _grant(sql, uid, *reports):
-    for rid in (36, 41):
+    for rid in (36, 37, 38, 40, 41):
         grant_report(sql, uid, rid, rid in reports)
 
 
@@ -321,6 +321,40 @@ def test_one_card_for_the_two_reports(client, sql):
         _grant(sql, GRANTED, *reports)
         page = client.get('/viewer/dashboard', headers=h).get_data(as_text=True)
         assert page.count(f'data-report-id="{shown}"') == 1 and f'data-report-id="{hidden}"' not in page, reports
+
+
+def test_the_er_dashboard_and_urgent_emergent_share_one_card(client, sql):
+    """16 Dec 2026: one card, a button for each report the account may open."""
+    h = {'X-Test-Uid': str(GRANTED)}
+    for reports, card in (((37, 38), 38), ((38,), 38), ((37,), 37)):
+        _grant(sql, GRANTED, *reports)
+        page = client.get('/viewer/dashboard', headers=h).get_data(as_text=True)
+        assert [int(x) for x in re.findall(r'data-report-id="(\d+)"', page)] == [card], reports
+        assert sorted(int(x) for x in re.findall(r'href="/viewer/(\d+)"', page)) == sorted(reports)
+    _grant(sql, GRANTED)
+    assert 'data-report-id' not in client.get('/viewer/dashboard', headers=h).get_data(as_text=True).split('<script')[0]
+
+
+def test_the_schedule_lead_time_is_a_clinical_card(client, sql):
+    _grant(sql, GRANTED, 40)
+    page = client.get('/viewer/dashboard', headers={'X-Test-Uid': str(GRANTED)}).get_data(as_text=True)
+    clinical, it = page.split('id="grid-clinical"')[1].split('id="grid-it"')
+    assert 'data-report-id="40"' in clinical and 'data-report-id="40"' not in it
+
+
+def test_the_shared_er_card_keeps_a_star_on_either_report(app, sql):
+    from db import db
+    script = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'migrations',
+                               '0197_er_and_urgent_one_card.sql'), encoding='utf-8').read()
+    grant_report(sql, GRANTED, 37, True)
+    for before, after in (('[37]', [37, 38]), ('[37, 38]', [37, 38]), ('[22]', [22]), ('not json', None)):
+        sql("UPDATE users SET favorites = :f WHERE id = :u", f=before, u=GRANTED)
+        sql(script)
+        with app.app_context():
+            now = db.session.execute(text("SELECT favorites FROM users WHERE id = :u"), {'u': GRANTED}).scalar()
+            about = db.session.execute(text("SELECT long_description FROM report_template WHERE report_id = 38")).scalar()
+        assert (now == before) if after is None else (json.loads(now) == after), before
+    assert 'ordered from the emergency department' in about
 
 
 def test_the_filters_show_with_the_tabs_that_read_them(client):

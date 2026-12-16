@@ -181,7 +181,7 @@
                 </div>
 
                 <div id="grid-clinical" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {% for report in reports if report.report_id in [22,23,25,27,28,35,36,41] %}
+                    {% for report in reports if report.report_id in [22,23,25,27,28,35,36,40,41] %}
                     <div class="card-custom p-6 flex flex-col hover:border-[#60a5fa]/30 transition-colors"
                          data-report-id="{{ report.report_id }}"
                          data-report-name="{{ report.report_name }}"
@@ -202,61 +202,50 @@
                     </div>
                     {% endfor %}
 
-                    <!-- Report 38, the ER dashboard (until 2026-11-14 the page /er). A report card
-                         like the ones above: shown to whoever has access to report 38. -->
-                    {% for report in reports if report.report_id == 38 %}
+                    <!-- Reports 38 (the ER dashboard) and 37 (urgent emergent) share one card, a button
+                         each (2026-12-16). Two reports still, each with its own access: an account
+                         with one of them sees that report's own name, text and button. -->
+                    {% set er = reports | selectattr('report_id', 'equalto', 38) | first %}
+                    {% set urgent = reports | selectattr('report_id', 'equalto', 37) | first %}
+                    {% if er or urgent %}
+                    {% set card = er or urgent %}
                     <div class="card-custom p-6 flex flex-col hover:border-[#f43f5e]/30 transition-colors" style="border-top:2px solid #f43f5e;"
-                         data-report-id="{{ report.report_id }}"
-                         data-report-name="{{ report.report_name }}"
-                         data-report-desc="{{ report.long_description }}"
-                         data-report-url="{{ url_for('viewer.viewer_report', report_id=report.report_id) }}"
-                         data-report-color="blue">
+                         data-report-id="{{ card.report_id }}">
                         <div class="flex items-start justify-between mb-4">
                             <div class="p-2.5 rounded-xl" style="background:rgba(244,63,94,0.1);">
                                 <i class="bi bi-heart-pulse-fill text-xl" style="color:#f43f5e;"></i>
                             </div>
-                            <button class="star-btn {% if report.report_id in user_favorites %}starred{% endif %}"
-                                    onclick="toggleFavorite({{ report.report_id }}, this)"
+                            <button class="star-btn {% if card.report_id in user_favorites %}starred{% endif %}"
+                                    onclick="toggleFavorite({{ card.report_id }}, this)"
                                     title="Add to favorites">
-                                <i class="bi {% if report.report_id in user_favorites %}bi-star-fill{% else %}bi-star{% endif %}"></i>
+                                <i class="bi {% if card.report_id in user_favorites %}bi-star-fill{% else %}bi-star{% endif %}"></i>
                             </button>
                         </div>
-                        <h3 class="text-base font-bold text-white mb-2">{{ report.report_name }}</h3>
-                        <p class="text-slate-400 text-xs leading-relaxed mb-6 flex-1">{{ report.long_description }}</p>
-                        <a href="{{ url_for('viewer.viewer_report', report_id=report.report_id) }}" target="_blank"
-                           class="w-full py-3 text-white text-center text-xs font-black uppercase tracking-widest rounded-xl transition-colors"
-                           style="background:#f43f5e;">
-                            Open Analysis
-                        </a>
-                    </div>
-                    {% endfor %}
-
-                    <!-- Report 37 (JCI urgent emergent), next to the ER card. A report card like the
-                         ones above: shown to whoever has access to report 37. -->
-                    {% for report in reports if report.report_id == 37 %}
-                    <div class="card-custom p-6 flex flex-col hover:border-[#60a5fa]/30 transition-colors"
-                         data-report-id="{{ report.report_id }}"
-                         data-report-name="{{ report.report_name }}"
-                         data-report-desc="{{ report.long_description }}"
-                         data-report-url="{{ url_for('viewer.viewer_report', report_id=report.report_id) }}"
-                         data-report-color="blue">
-                        <div class="flex items-start justify-between mb-4">
-                            <div class="p-2.5 bg-blue-400/10 rounded-xl text-[#60a5fa]"><i class="bi bi-sticky-fill text-xl"></i></div>
-                            <button class="star-btn {% if report.report_id in user_favorites %}starred{% endif %}"
-                                    onclick="toggleFavorite({{ report.report_id }}, this)"
-                                    title="Add to favorites">
-                                <i class="bi {% if report.report_id in user_favorites %}bi-star-fill{% else %}bi-star{% endif %}"></i>
-                            </button>
+                        {% if er and urgent %}
+                        <h3 class="text-base font-bold text-white mb-2">Emergency & Urgent Exams</h3>
+                        <p class="text-slate-400 text-xs leading-relaxed mb-3"><b>ER dashboard:</b> turnaround, reporting target, unread studies of the day and critical results for emergency patients, by modality, hour and radiologist.</p>
+                        <p class="text-slate-400 text-xs leading-relaxed mb-6 flex-1"><b>First open & sticky note:</b> the JCI measure for urgent emergent exams, with the monthly workbook.</p>
+                        {% else %}
+                        <h3 class="text-base font-bold text-white mb-2">{{ card.report_name }}</h3>
+                        <p class="text-slate-400 text-xs leading-relaxed mb-6 flex-1">{{ card.long_description }}</p>
+                        {% endif %}
+                        <div class="flex flex-col gap-2">
+                            {% if er %}
+                            <a href="{{ url_for('viewer.viewer_report', report_id=38) }}" target="_blank"
+                               class="w-full py-3 text-white text-center text-xs font-black uppercase tracking-widest rounded-xl transition-colors"
+                               style="background:#f43f5e;">{{ 'ER dashboard' if urgent else 'Open Analysis' }}</a>
+                            {% endif %}
+                            {% if urgent %}
+                            <a href="{{ url_for('viewer.viewer_report', report_id=37) }}" target="_blank"
+                               class="w-full py-3 bg-[#60a5fa] text-white text-center text-xs font-black uppercase tracking-widest rounded-xl">{{ 'First open & sticky note' if er else 'Open Analysis' }}</a>
+                            {% endif %}
                         </div>
-                        <h3 class="text-base font-bold text-white mb-2">{{ report.report_name }}</h3>
-                        <p class="text-slate-400 text-xs leading-relaxed mb-6 flex-1">{{ report.long_description }}</p>
-                        <a href="{{ url_for('viewer.viewer_report', report_id=report.report_id) }}" target="_blank" class="w-full py-3 bg-[#60a5fa] text-white text-center text-xs font-black uppercase tracking-widest rounded-xl">Open Analysis</a>
                     </div>
-                    {% endfor %}
+                    {% endif %}
                 </div>
 
                 <div id="grid-it" class="hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {% for report in reports if report.report_id not in [22,23,25,27,28,30,35,36,37,38,41] %}
+                    {% for report in reports if report.report_id not in [22,23,25,27,28,30,35,36,37,38,40,41] %}
                     <div class="card-custom p-6 flex flex-col hover:border-[#60a5fa]/30 transition-colors"
                          data-report-id="{{ report.report_id }}"
                          data-report-name="{{ report.report_name }}"

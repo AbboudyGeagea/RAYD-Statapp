@@ -272,3 +272,20 @@ def test_each_room_downloads_its_own_orders(client, feeds):
     assert [sheet.cell(row=i, column=1).value for i in range(6, sheet.max_row + 1)] == ['0019400001']
     page = client.get('/report/27', headers=ADMIN, query_string={**PERIOD, 'tab': 'his'}).get_data(as_text=True)
     assert page.count('name="room" value=') == 3          # one Excel button per room row
+
+
+def test_an_exam_done_and_cancelled_on_the_ris_is_said(rooms, client):
+    """Cancelled on the RIS: 14 among the outcomes, 18 in the cancellations (production, 16 Dec
+    2026). The 4 carry an exam-done time as well: the page now says so."""
+    d = lambda h: datetime(2026, 11, 18, h)
+    sql("INSERT INTO etl_job_log (job_name, status, start_time) VALUES ('ORDERS_ETL', 'SUCCESS', :t)",
+        t=datetime(2026, 11, 19, 5))
+    his('0019400031', 'NW', d(10)); ris(66031, '0019400031', d(10), status='CA')
+    his('0019400032', 'NW', d(11)); ris(66032, '0019400032', d(11), status='CA', done_at=d(12))
+    _, s = his_ris.build(date(2026, 11, 18), date(2026, 11, 19), site('RH'))
+    count = lambda rows, key: next(r['orders'] for r in rows if r['key'] == key)
+    assert count(s['cancels'], 'ris_only') == 2 and s['cancel_ris_done'] == 1
+    assert count(s['outcomes'], 'cancelled_ris') == 1 and count(s['outcomes'], 'done') == 1
+    page = client.get('/report/27', headers={'X-Test-Role': 'administrator'}, query_string={
+        'tab': 'his', 'start_date': '2026-11-18', 'end_date': '2026-11-19'}).get_data(as_text=True)
+    assert 'also have an exam-done time on the RIS' in page

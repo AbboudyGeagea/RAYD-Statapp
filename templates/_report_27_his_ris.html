@@ -87,7 +87,8 @@
     <div class="card-header">Cancellations: HIS vs RIS<i class="bi bi-info-circle chart-info-icon" data-explain="r27-his-cancels" role="button" tabindex="0" aria-label="About this table" title="About this table"></i></div>
     <div class="p-4">
         <p class="text-[11px] text-slate-500 mb-2">Cancelled on the HIS: {{ '{:,}'.format(his.cancel_his) }} orders.
-            Cancelled on the RIS: {{ '{:,}'.format(his.cancel_ris) }}. Only the rows below "Cancelled on both" are a difference between the two systems.</p>
+            Cancelled on the RIS: {{ '{:,}'.format(his.cancel_ris) }}. Only the rows below "Cancelled on both" are a difference between the two systems.
+            {% if his.cancel_ris_done %}{{ '{:,}'.format(his.cancel_ris_done) }} of the orders cancelled on the RIS only also have an exam-done time on the RIS: the list above counts them as "Done on the RIS".{% endif %}</p>
         {% set most_c = his.cancels | map(attribute='orders') | max %}
         <table class="w-full">
             <tbody>

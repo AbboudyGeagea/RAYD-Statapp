@@ -61,7 +61,8 @@ BANDS = ((60, '≤ 1 h'), (180, '1–3 h'), (300, '3–5 h'), (None, '> 5 h'))  
 _STUDIES = """
 studies AS MATERIALIZED (
     SELECT s.study_db_uid, BTRIM(s.study_instance_uid) AS uid, s.insert_time AS arrived_at,
-           COALESCE(m.modality, s.study_modality, 'Unknown') AS modality,
+           -- a gateway's AE is mapped to 'PACS', which is no modality: the study's own then
+           COALESCE(NULLIF(m.modality, 'PACS'), s.study_modality, 'Unknown') AS modality,
            CASE WHEN s.patient_location = 'ER' THEN 'ER'
                 WHEN s.patient_class = 'I' THEN 'Inpatient'
                 WHEN s.patient_class = 'O' THEN 'Outpatient'
@@ -69,7 +70,7 @@ studies AS MATERIALIZED (
     FROM etl_didb_studies s
     LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.storing_ae))
     WHERE s.study_date BETWEEN :start AND :end
-      AND COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')
+      AND COALESCE(NULLIF(m.modality, 'PACS'), s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')
       AND s.insert_time >= :audit_from AND s.insert_time < :audit_until
       AND s.study_instance_uid IS NOT NULL
       {filters}

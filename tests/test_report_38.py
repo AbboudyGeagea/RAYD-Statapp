@@ -199,4 +199,4 @@ def test_the_home_page_card_opens_report_38():
     src = open(os.path.join(os.path.dirname(MIGRATION), '..', 'templates', 'viewer_dashboard.html'),
                encoding='utf-8').read()
     assert "url_for('er.er_page')" not in src
-    assert 'report.report_id == 38' in src
+    assert "url_for('viewer.viewer_report', report_id=38)" in src

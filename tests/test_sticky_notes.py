@@ -730,16 +730,16 @@ def _card():
 
 
 def _report_37_card(source):
-    start = source.index('{% for report in reports if report.report_id == 37 %}')
-    return source[start:source.index('{% endfor %}', start) + len('{% endfor %}')]
+    # one card with Report 38 since 2026-12-16 (both granted: tests/test_report_41.py)
+    start = source.index("{% set er = reports")
+    return source[start:source.index('<div id="grid-it"', start)].rsplit('</div>', 1)[0]
 
 
-def test_card_sits_after_the_er_card_in_the_clinical_tab_and_nowhere_else():
+def test_card_sits_in_the_clinical_tab_and_nowhere_else():
     source = _card()
-    # the ER card is Report 38's since 2026-11-14 (tests/test_report_38.py)
-    assert (source.index('id="grid-clinical"') < source.index('report.report_id == 38')
-            < source.index('report.report_id == 37') < source.index('id="grid-it"'))
-    assert 'not in [22,23,25,27,28,30,35,36,37,38,41]' in source   # not repeated in the IT tab
+    assert (source.index('id="grid-clinical"') < source.index("report_id=38)")
+            < source.index("report_id=37)") < source.index('id="grid-it"'))
+    assert 'not in [22,23,25,27,28,30,35,36,37,38,40,41]' in source   # not repeated in the IT tab
 
 
 @pytest.mark.parametrize('has_access', [True, False])

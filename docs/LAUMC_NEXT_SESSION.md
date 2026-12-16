@@ -13,24 +13,43 @@ The operator works in short rounds: answer first, one clear recommendation, exac
 commands for the server, and **ask before deciding anything open**. Memory files hold the working
 rules. The 7 Dec table below is kept for its details; **this table replaces its statuses.**
 
-**Code:** branch LAUMC, everything pushed. Last code commits: `1700c26d` (Report 41, one tab a
-query), `999c215e` (patient journey roles), `ddacdfea` (Report 41 pager), then Reports 36 and 41 in
-one page (migration 0196).
-**Production:** runs at least `1700c26d` (operator, 15 Dec: about 5 s instead of 140-288 s).
-Not confirmed there: `999c215e`, `ddacdfea` and the one page. Migration 0196 is new, so deploy with
-`cd /opt/rayd && sudo bash update.sh LAUMC`. (Without a migration or an NLP change:
-`cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up -d rayd-app`;
-the code is copied into the image: `git pull` alone changes nothing.)
+**Code:** branch LAUMC, everything pushed. Last code commits: Reports 36 and 41 in one page
+(`dbd92145`, migration 0196), then Reports 37 and 38 on one card, Report 40 in Clinical KPIs, and the
+journey's final report (migration 0197).
+**Production:** runs `dbd92145` (operator, 16 Dec: both databases on 0196, health all OK, disk 51 %).
+The commit after it waits: `cd /opt/rayd && sudo bash update.sh LAUMC`. (Without a migration or an
+NLP change: `cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up
+-d rayd-app`; the code is copied into the image: `git pull` alone changes nothing.)
 
 ### Next, in this order
 
 | # | What | State |
 |---|------|-------|
-| 1 | Deploy, look on screen | Operator. **Reports 36 and 41 are one page, one card** (operator 16 Dec, "option B"): tabs "By radiologist" and "By exam", 8 cards left in Clinical KPIs; seen in a browser on the laptop with October's sample. Report 25 > Patient Journey: an exam read by a resident shows RES on "Preliminary Report" |
-| 2 | Report 41's critical notes against the PACS, November | **Half done.** RAYD's copy: RH 3 notes on 2 studies (2 FOUND on type 114000, 1 REPORTED on type 114002), SJH 0. Waiting: the PACS side, `scripts/sql/critical_notes_check_oracle.sql` as it is (set to November). The hospital's own November test also gave 2 studies |
-| 3 | Grant Report 41 to its users | After 2. Per user and per site; nothing grants it automatically. On the users page it is now "Reporting Turnaround: By Exam (patient lists)"; without it the one page shows no exam tab |
-| 3b | Not decided: Reports 37 and 38 on one card; Report 40 sits under IT Systems ("Monitor System"), Clinical KPIs fits better | Operator, offered 16 Dec |
-| 4 | Speed of the next report | Waiting: which one feels slowest. Method in the memory file feedback_report_speed_method |
+| 1 | Deploy the commit after `dbd92145`, look at Clinical KPIs (8 cards) and at a journey of the day | Operator |
+| 2 | One critical note more in PACS than in RAYD, November | PACS: 114000 = 2 notes on 1 study, 114002 = 2 on 2; RAYD: 2 and **1**. Likely a study RAYD leaves out on purpose (cardiology AE, '@dn' signer); **not confirmed**: the operator has the PACS query that names its device |
+| 3 | Grant Report 41 to its users | After 2. Per user and per site. On the users page: "Reporting Turnaround: By Exam (patient lists)" |
+| 4 | Filters missing on some reports | Operator, 16 Dec: "needs some fixes in some reports (we need to add some filters)". **Waiting: which report, which filter** |
+
+### Measured on production, 16 Dec
+
+- **ER.** SJH's Report 38 works: 496 in November, 723 on 1-15 December, all from the HIS order. RH
+  went from 619-711 a month to 750 in November and 717 in half of December, of which 308 carry the
+  PACS location ER: the HIS feed (from 18 Nov 11:32) finds about twice as many. Months before have no
+  other source, so they stay undercounted, their missing ER exams count as IN / OUT on Reports 36 and
+  41, and an ER trend jumps in November. No note on the reports says so yet.
+- **Reports signed (2B).** "(not approved)" 154 -> 18 in November. Closed.
+- **Forecast (35), next day's volume.** Total error 9.2 % at RH (weekdays 8.3 %, Sundays 23.7 %, always
+  low), 9.8 % at SJH (weekdays 7.9 %, Saturdays 19.1 %). Good on weekdays, low at weekends.
+- **Critical rate.** RH 34.7 % (31.3 % without Pleural Effusion), SJH 29.8 % (28.1 %). The largest
+  critical finding is **Fracture** (33,301 at RH; 14,972 at SJH), not Pleural Effusion; Cyst, Nodule,
+  Hernia, Osteoporosis and others are ticked critical too. The radiologists' list to shorten.
+- **Report 27's HIS tab.** 5,900 orders, 95.8 % on the RIS, 10 not there: 6 of one visit on 19 Nov (a
+  test patient?), 4 miscellaneous / pacemaker without a RIS room. "Cancelled on the RIS" 14 against
+  18: 4 cancelled orders also have an exam-done time; the page says so now.
+- **Last composed.** rep_study_last_composed_ts is the approval to within 2 minutes for 98.8 % of approved studies
+  (October sample), but the resident's wet read until the approval. Fixed in the journey. Report 38
+  and "Critical findings" read it as the final report too: only exams not approved yet are affected
+  (18 in November); left as is.
 
 ### Done and checked on production (15 Dec)
 
@@ -44,31 +63,29 @@ the code is copied into the image: `git pull` alone changes nothing.)
   the journey's care team; the preliminary report's line is right.
 - Report 41's "Resident" column is whoever signed Signed 1, so a radiologist who did it shows there.
 
-### To check on production (built before 15 Dec, deployed since)
+### To check on production
 
 | # | What |
 |---|------|
-| 38-SJH | SJH's Report 38 shows its ER (HIS order from EM / ER / ED, -J); RH's ER count rises |
-| 2B | Rerun `scripts/sql/report36_vs_ris_signed.sql` for November; "(not approved)" was 154 |
-| 5B, 3C, 4B | On screen: dark filter values; Composer radiologists by name; Report 27's HIS tab |
+| 3C | Report Composer: radiologists by name |
 | ORU | Radiologists do "Check the Findings" (50 a finding), critical findings first |
 
 ### Waiting on the operator
 
 | # | Question |
 |---|----------|
-| JIT | Postgres compiles big queries (4.4 s on Report 41, off there only). Off server-wide, measure other reports first, or leave it |
-| ORU | Critical rate 34.8 %, Pleural Effusion the largest finding (19,473): untick it, or show the rate without it |
-| 3A | Report Composer: which screen hurts most |
-| Users tab | "Filters not working": which page, which filter, what happens |
+| JIT | Postgres compiles big queries (4.4 s on Report 41, off there only). Off server-wide, measure other reports first, or leave it. No report is slow for now (16 Dec) |
+| ORU | Which findings the radiologists untick (Manage Keywords) |
 | CT tie-out | Report 22 CT October: the two Excel files; BAY85CT stays CT? |
 | 44 | PDF per report: SJH logo, the curehealthtech line, which reports after the Super Report |
 | D3 | Read `docs/LAUMC_SUPPORT_GUIDE_PART5.md` |
-| Backups | Old dumps in /opt/rayd/backups are the operator's to delete (`sudo du -sh /opt/rayd/backups` first) |
+
+Closed 16 Dec: 3A (Composer good for now), 5B (dark filter values), 4B, 38-SJH, 2B, speed, old backups
+(/opt/rayd/backups is gone: no copy of the database on the server).
 
 ### Waiting on others, or parked
 
-17 R2I (595 missing CMs, ORC-9 empty: RIS side); 35 Report AI forecasts (verdict ~18 Dec); 20 and 30
+17 R2I (595 missing CMs, ORC-9 empty: RIS side); 35 Report AI forecasts (low at weekends, measured above); 20 and 30
 CRN go-live and amended reports (on hold); Intermedic support handover (set aside 7 Dec).
 
 ### Traps met this week

@@ -58,8 +58,9 @@ _MAP_JOIN = """LEFT JOIN LATERAL (
         SELECT mm.* FROM aetitle_modality_map mm
         WHERE UPPER(TRIM(mm.aetitle)) = UPPER(TRIM(s.storing_ae))
         ORDER BY mm.id LIMIT 1) m ON TRUE"""
-_MODALITY = "COALESCE(m.modality, s.study_modality, 'Unknown')"
-_NOT_STUDIES = "COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')"
+# A gateway's AE is mapped to 'PACS', which is no modality: the study's own then
+_MODALITY = "COALESCE(NULLIF(m.modality, 'PACS'), s.study_modality, 'Unknown')"
+_NOT_STUDIES = "COALESCE(NULLIF(m.modality, 'PACS'), s.study_modality, '') NOT IN ('SR', 'OT', 'BMD')"
 _CLASS = """CASE WHEN s.patient_location = 'ER' THEN 'ER'
                 WHEN s.patient_class = 'I' THEN 'Inpatient'
                 WHEN s.patient_class = 'O' THEN 'Outpatient'

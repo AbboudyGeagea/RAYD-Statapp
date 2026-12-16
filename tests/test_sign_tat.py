@@ -338,3 +338,18 @@ def test_the_signature_turnaround_moved_from_report_32_to_report_36(client):
     for key in ('r36-sign-exam', 'r36-sign-arrival', 'r36-sign-open'):
         assert f'data-explain="{key}"' in r36
     assert 'chart-sign-exam' not in r32 and 'Signature Turnaround' not in r32
+
+
+def test_a_gateway_mapped_to_pacs_reads_the_studys_own_modality():
+    """The gateways' AEs are mapped to 'PACS': Report 36 listed a modality of that name (2026-12-16)."""
+    setup_site()
+    sql("""INSERT INTO aetitle_modality_map (aetitle, modality, site_id)
+           VALUES ('GWX1', 'PACS', (SELECT id FROM sites WHERE is_default LIMIT 1))""")
+    for uid, modality in ((1, 'CT'), (2, 'SR')):
+        study(uid, m(0), ae='GWX1')
+        sql("UPDATE etl_didb_studies SET study_modality = :m WHERE study_db_uid = :u", m=modality, u=uid)
+        event(uid, m(100), 'approve', 'rad.two@ad')
+
+    out = reading()
+
+    assert [r['modality'] for r in out['by_modality']] == ['CT'] and out['approved'] == 1    # its SR stays out

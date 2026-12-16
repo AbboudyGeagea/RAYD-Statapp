@@ -35,6 +35,8 @@ from utils.report_filters import (panel_filters, rh_device_sql, sidebar_filters 
 from utils.radiologist_resolve import rad_alias_join_sql, rad_display_sql
 from utils.pacs_roles import role_lookup_cte as _role_lookup_cte, role_precedence as _role_precedence
 from utils.ae_display import ae_display_sql
+from utils.staff_status import FORMER, left_logins_sql, login_sql
+from utils.sticky_notes import person_name
 from utils.etl_freshness import stale_feeds
 
 # etl_job_log job names this page's numbers actually come from, mapped to what a reader
@@ -1487,7 +1489,7 @@ def patient_journey_api():
                 s.study_date::text                                                AS study_date,
                 s.study_time,
                 COALESCE(s.study_description, '')                                 AS study_description,
-                COALESCE(m.modality, s.study_modality, 'Unknown')                 AS modality,
+                COALESCE(NULLIF(m.modality, 'PACS'), s.study_modality, 'Unknown') AS modality,
                 COALESCE(s.patient_class, '')                                     AS patient_class,
                 COALESCE(s.patient_location, '')                                  AS patient_location,
                 s.insert_time,
@@ -1543,6 +1545,49 @@ def patient_journey_api():
                 """), {'sids': study_ids}).mappings().fetchall()
                 pps_map = {r['study_db_uid']: dict(r) for r in pps_rows}
             except Exception:
+                db.session.rollback()
+
+        # ── The signatures (2026-12-16) ──────────────────────────────────────
+        # rep_study_last_composed_ts is the last time the report was written: the approval
+        # once the report is approved (98.8 % of the October sample, to the minute), the
+        # resident's wet read until then. So a study of the day read "Final Report Signed"
+        # by a resident, who never approves. The wet read and the approval themselves are
+        # the PACS signatures (nightly audit copy, as Reports 36 and 41), else the RIS
+        # report's approval. Logins of staff who left are masked here: no rh view on the copy.
+        signs = {}
+        if study_ids:
+            try:
+                def _signature(kind, alias):
+                    return f"""LEFT JOIN LATERAL (
+                        SELECT e.event_at,
+                               CASE WHEN {login_sql('e.user_name')} IN {left_logins_sql()}
+                                    THEN :former ELSE e.user_name END AS login,
+                               CASE WHEN {login_sql('e.user_name')} IN {left_logins_sql()}
+                                    THEN NULL ELSE pa.canonical_name END AS name
+                        FROM etl_pacs_audit_events e
+                        LEFT JOIN physician_alias_map pa ON pa.dismissed = false AND pa.alias = e.user_name
+                        WHERE e.study_instance_uid = BTRIM(s.study_instance_uid) AND e.kind = '{kind}'
+                        ORDER BY e.event_at, e.log_dbid LIMIT 1) {alias} ON TRUE"""
+                signs = {r['study_db_uid']: dict(r) for r in db.session.execute(text(f"""
+                    SELECT s.study_db_uid, w.event_at AS wet_at, w.login AS wet_by, w.name AS wet_name,
+                           a.event_at AS approved_at, a.login AS approved_by, a.name AS approved_name,
+                           r.approved_date AS ris_approved_at, r.name AS ris_approved_name
+                    FROM etl_didb_studies s
+                    {_signature('wetread', 'w')}
+                    {_signature('approve', 'a')}
+                    LEFT JOIN LATERAL (
+                        SELECT v.approved_date,
+                               COALESCE(NULLIF(BTRIM(CONCAT(ra.first_name, ' ', ra.last_name)), ''),
+                                        NULLIF(BTRIM(ra.common_name), '')) AS name
+                        FROM std_reports cur
+                        JOIN std_reports v ON v.report_key = cur.report_key AND v.approved_date IS NOT NULL
+                        LEFT JOIN std_resources_ris ra ON ra.resource_id_key = v.approved_by_resource_id_key
+                        WHERE cur.is_max_version AND cur.reported_acc_number = BTRIM(s.accession_number)
+                        ORDER BY v.approved_date LIMIT 1) r ON TRUE
+                    WHERE s.study_db_uid = ANY(:sids)
+                """), {'sids': study_ids, 'former': FORMER}).mappings()}
+            except Exception:
+                logger.exception("Report 25: the journey's signatures could not be read")
                 db.session.rollback()
 
         # ── Resource / role resolution ───────────────────────────────────────
@@ -1630,6 +1675,7 @@ def patient_journey_api():
         logins = {_login_key(r.get(k)) for r in study_rows
                   for k in ('rep_prelim_signed_by', 'signing_physician_id', 'reading_physician_id', 'final_by')}
         logins |= {_login_key(r['resource_id']) for r in team_rows if r['role_code'] in READING_CODES}
+        logins |= {_login_key(r[k]) for r in signs.values() for k in ('wet_by', 'approved_by')}
         logins.discard(None)
         if logins:
             try:
@@ -1672,6 +1718,10 @@ def patient_journey_api():
                 """), {'logins': list(logins)}).all() if r[1]}
             except Exception:
                 db.session.rollback()
+
+        def _login_name(login, alias=None):
+            """A PACS login as a name: the curated one, the RIS's, else what the login says."""
+            return alias or login_names.get(_login_key(login)) or person_name(None, login)
 
         def _role_of(sid, *codes):
             """First of `codes` present on this study's care team -> (names, role_code)."""
@@ -1766,16 +1816,30 @@ def patient_journey_api():
             # prelim is typically the resident, the distinction the customer asked for.
             # Who signed the preliminary report in PACS, with the PACS role (a radiologist
             # may sign it too); else the care team's resident; else the raw signer.
-            _prelim_login = study.get('rep_prelim_signed_by')
+            # The study's own preliminary time is empty for most studies here: the wet read of
+            # the PACS audit trail then.
+            sign = signs.get(sid, {})
+            _composer_role = _pacs_role(study.get('signing_physician_id')) or _pacs_role(study.get('final_by'))
+            # Written last by a resident: no final report unless an approval says so
+            _by_resident = _composer_role == 'RES'
+            _approved_at = sign.get('approved_at') or sign.get('ris_approved_at')
+            _prelim_at, _prelim_login, _prelim_alias = study.get('rep_prelim_timestamp'), study.get('rep_prelim_signed_by'), None
+            if _prelim_at is None and sign.get('wet_at'):
+                _prelim_at, _prelim_login, _prelim_alias = sign['wet_at'], sign['wet_by'], sign['wet_name']
+            if _prelim_at is None and _by_resident and not _approved_at:
+                _prelim_at, _prelim_login = study.get('final_ts'), study.get('final_by')
             _prelim_role = _pacs_role(_prelim_login)
             if _prelim_role:
-                _prelim_by = login_names.get(_login_key(_prelim_login)) or _prelim_login
+                _prelim_by = _login_name(_prelim_login, _prelim_alias)
             else:
                 _prelim_by, _prelim_role = _role_of(sid, 'RES')
             if not _prelim_by:
-                _prelim_by, _prelim_role = _person(_prelim_login)
+                _prelim_by = _prelim_alias or _person(_prelim_login)[0]
+                if _prelim_by == _prelim_login:
+                    _prelim_by = _login_name(_prelim_login)
                 _prelim_role = None      # the RIS's roles of a person are over-granted
-            _ev(events, study.get('rep_prelim_timestamp'), 'prelim', 'Preliminary Report', '',
+            _ev(events, _prelim_at, 'prelim', 'Preliminary Report',
+                'Not approved yet (nightly copy)' if _by_resident and not _approved_at else '',
                 _prelim_by, _prelim_role)
 
             _trans_by, _trans_role = _role_of(sid, 'TRA')
@@ -1789,17 +1853,29 @@ def patient_journey_api():
             # identifier migration 0063 documents as matching std_resources_ris.resource_id.
             # The role: the signer's PACS role, else the care team's radiologist (relabelled
             # from the PACS above), else none. Never the person's RIS roles: over-granted.
+            # A report a resident wrote last is final only by its approval: that time, that person.
             _final_name = None
-            _final_role = _pacs_role(study.get('signing_physician_id')) or _pacs_role(study.get('final_by'))
-            if not _final_role:
+            _final_role = _composer_role
+            if _by_resident:
+                if sign.get('approved_at'):
+                    _ev(events, sign['approved_at'], 'final', 'Final Report Signed', '',
+                        _login_name(sign['approved_by'], sign['approved_name']), _pacs_role(sign['approved_by']))
+                elif _approved_at:
+                    _ev(events, _approved_at, 'final', 'Final Report Signed', '', sign['ris_approved_name'])
+            elif not _final_role:
                 _final_name, _final_role = _role_of(sid, 'RAD', 'ATT', 'VRAD')
-            if not _final_name:
-                _final_name = _person(study.get('signing_physician_id'))[0] if study.get('signing_physician_id') \
-                    else _person(study.get('final_by'))[0]
-            _ev(events, study.get('final_ts'), 'final', 'Final Report Signed', '',
-                study.get('radiologist') or study.get('final_by_display')
-                    or _final_name or study.get('final_by'),
-                _final_role)
+            if not _by_resident:
+                _final_login = study.get('signing_physician_id') or study.get('final_by')
+                if not _final_name:
+                    _final_name = _person(_final_login)[0]
+                    if _final_name == _final_login:
+                        _final_name = _login_name(_final_login)
+                # the curated name, when there is one (the display falls back to the raw login)
+                _curated = study.get('final_by_display')
+                if _curated == study.get('final_by'):
+                    _curated = _login_name(_curated) if '@' in str(_curated or '') else None
+                _ev(events, study.get('final_ts'), 'final', 'Final Report Signed', '',
+                    study.get('radiologist') or _curated or _final_name, _final_role)
 
             # Reception/registration — the "secretary" step. No timestamp exists for it
             # (hl7_orders has no created-by, and SITE_WORKLIST.REQUESTED_BY_* is not

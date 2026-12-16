@@ -92,3 +92,79 @@ def test_the_override_wins_over_the_pacs_group(sql, client):
         assert prelim['role'] == 'RAD'
     finally:
         sql("DELETE FROM pacs_user_role_override WHERE login_id = 'RAYANE.MAROUN'")
+
+
+# ── A resident's wet read is not a final report (production, 16 Dec 2026) ─────
+
+def resident_last(sql, *events, ris_approved=None):
+    """A study whose report a resident wrote last, as PACS keeps it until the approval."""
+    sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, study_instance_uid, accession_number,
+               study_date, insert_time, rep_study_last_composed_ts, rep_study_last_composed_by, study_modality)
+           VALUES (:u, :u, '1.2.25901', :a, '2026-10-05', '2026-10-05 08:00', '2026-10-05 09:00',
+                   'rayane.maroun@ad', 'CT')""", u=UID, a=ACC)
+    sql("""INSERT INTO std_pacs_user_groups (membership_dbid, login_id, group_name) VALUES
+           (2590, 'RAYANE.MAROUN', 'residents'), (2591, 'SAHAR.SEMAAN', 'radiologists')""")
+    for i, (kind, at, login) in enumerate(events):
+        sql("""INSERT INTO etl_pacs_audit_events (log_dbid, event_at, kind, user_name, study_instance_uid)
+               VALUES (:i, :t, :k, :l, '1.2.25901')""", i=2590100 + i, t=at, k=kind, l=login)
+    if ris_approved:
+        sql("""INSERT INTO std_resources_ris (resource_id_key, resource_id, first_name, last_name, role_code)
+               VALUES (2593, 'sahar.semaan@ad.umcrh.com_4', 'Sahar', 'Semaan', 'RAD')""")
+        sql("""INSERT INTO std_reports (report_key, version, is_max_version, reported_acc_number, approved_date,
+                   approved_by_resource_id_key) VALUES (25901, 1, true, :a, :t, 2593)""", a=ACC, t=ris_approved)
+
+
+def steps(client):
+    r = client.get('/report/25/patient-journey', headers=ADMIN, query_string={'accession': ACC})
+    assert r.status_code == 200
+    return {e['type']: e for e in r.get_json()['studies'][0]['events']}
+
+
+@pytest.fixture
+def clean_signs(sql):
+    def clean():
+        sql("DELETE FROM etl_pacs_audit_events WHERE log_dbid BETWEEN 2590100 AND 2590199")
+        sql("DELETE FROM std_reports WHERE report_key = 25901")
+    clean()
+    yield
+    clean()
+
+
+def test_a_residents_wet_read_is_a_preliminary_report_until_approved(sql, client, clean_signs):
+    resident_last(sql)
+    ev = steps(client)
+    assert 'final' not in ev
+    assert ev['prelim']['by'] == 'Rayane Maroun' and ev['prelim']['role'] == 'RES'     # a name, not the login
+    assert ev['prelim']['ts'].startswith('2026-10-05 09:00') and 'Not approved yet' in ev['prelim']['detail']
+
+
+def test_the_signatures_give_the_wet_read_and_the_approval(sql, client, clean_signs):
+    resident_last(sql, ('wetread', '2026-10-05 08:50', 'rayane.maroun@ad'),
+                  ('approve', '2026-10-05 11:00', 'sahar.semaan@ad'))
+    ev = steps(client)
+    assert ev['prelim']['ts'].startswith('2026-10-05 08:50') and ev['prelim']['detail'] == ''
+    assert ev['final']['ts'].startswith('2026-10-05 11:00')
+    assert ev['final']['by'] == 'Sahar Semaan' and ev['final']['role'] == 'RAD'
+
+
+def test_the_ris_approval_counts_when_the_pacs_copy_has_none(sql, client, clean_signs):
+    resident_last(sql, ris_approved='2026-10-05 12:00')
+    ev = steps(client)
+    assert ev['final']['ts'].startswith('2026-10-05 12:00') and ev['final']['by'] == 'Sahar Semaan'
+
+
+def test_a_signer_who_left_reads_former_staff(sql, client, clean_signs):
+    """No rh view on the PACS copy: the name is masked in the query."""
+    resident_last(sql, ('approve', '2026-10-05 11:00', 'sahar.semaan@ad'))
+    sql("UPDATE std_pacs_user_groups SET user_dbid = 2591, user_status = 'SUSPENDED' WHERE membership_dbid = 2591")
+    sql("""INSERT INTO std_resources_ris (resource_id_key, person_key, resource_id, first_name, last_name, role_code, active)
+           VALUES (2594, 2594, 'sahar.semaan@ad.umcrh.com_4', 'Sahar', 'Semaan', 'RAD', false)""")
+    sql("REFRESH MATERIALIZED VIEW staff_status")
+    sql("UPDATE settings SET value = 'true' WHERE key = 'staff_left_hidden'")
+    try:
+        assert steps(client)['final']['by'] == 'Former staff'
+    finally:
+        sql("UPDATE settings SET value = 'false' WHERE key = 'staff_left_hidden'")
+        sql("DELETE FROM std_resources_ris WHERE resource_id_key = 2594")
+        sql("DELETE FROM std_pacs_user_groups WHERE membership_dbid = 2591")
+        sql("REFRESH MATERIALIZED VIEW staff_status")

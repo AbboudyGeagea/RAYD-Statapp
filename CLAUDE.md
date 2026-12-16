@@ -78,7 +78,10 @@ routes/
                                    Report 36 on 2026-11-23, item 14c: a note links there). Patient
                                    journey: resident / radiologist from the PACS groups + overrides
                                    (utils/pacs_roles), never the RIS role (most residents hold a
-                                   RAD key, 2026-12-15, tests/test_report_25_journey.py)
+                                   RAD key, 2026-12-15, tests/test_report_25_journey.py). Its final
+                                   report (2026-12-16): rep_study_last_composed_* is the approval only
+                                   once approved, the resident's wet read until then; written last by a
+                                   resident = preliminary, final only by a PACS or RIS approval
   report_36.py                  — ONE PAGE WITH REPORT 41 since 2026-12-16 (operator: fewer cards in
                                    Clinical KPIs; migration 0196): turnaround_page() draws it at
                                    /report/36 and /report/41, tab groups "By radiologist" (36) and
@@ -111,7 +114,8 @@ routes/
                                    from RIS exam done (else PACS arrival) to the first result
                                    (prelim or final) and the final report, in the Time bands tab's
                                    bands; per finding, month, modality, patient type
-  report_38.py                  — Report 38, the ER dashboard (until 2026-11-14 the page /er,
+  report_38.py                  — (one card with Report 37 on the dashboard, a button each, 0197)
+                                   Report 38, the ER dashboard (until 2026-11-14 the page /er,
                                    routes/er_dashboard.py; /er redirects): TAT, target compliance,
                                    unread ER studies; migration 0150. Section "Critical results in
                                    the ER" (2026-12-13): Report 36's critical tab for ER studies
