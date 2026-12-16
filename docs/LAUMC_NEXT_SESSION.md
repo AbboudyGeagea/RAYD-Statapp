@@ -15,9 +15,9 @@ rules. The 7 Dec table below is kept for its details; **this table replaces its 
 
 **Code:** branch LAUMC, everything pushed. Last code commits: Reports 36 and 41 in one page
 (`dbd92145`, migration 0196), then Reports 37 and 38 on one card, Report 40 in Clinical KPIs, and the
-journey's final report (migration 0197).
+journey's final report (0197), then SJH's late notes and signatures (0198).
 **Production:** runs `dbd92145` (operator, 16 Dec: both databases on 0196, health all OK, disk 51 %).
-The commit after it waits: `cd /opt/rayd && sudo bash update.sh LAUMC`. (Without a migration or an
+The commits after it wait: `cd /opt/rayd && sudo bash update.sh LAUMC`. (Without a migration or an
 NLP change: `cd /opt/rayd && git pull && sudo docker compose build rayd-app && sudo docker compose up
 -d rayd-app`; the code is copied into the image: `git pull` alone changes nothing.)
 
@@ -25,10 +25,16 @@ NLP change: `cd /opt/rayd && git pull && sudo docker compose build rayd-app && s
 
 | # | What | State |
 |---|------|-------|
-| 1 | Deploy the commit after `dbd92145`, look at Clinical KPIs (8 cards) and at a journey of the day | Operator |
-| 2 | One critical note more in PACS than in RAYD, November | PACS: 114000 = 2 notes on 1 study, 114002 = 2 on 2; RAYD: 2 and **1**. Likely a study RAYD leaves out on purpose (cardiology AE, '@dn' signer); **not confirmed**: the operator has the PACS query that names its device |
-| 3 | Grant Report 41 to its users | After 2. Per user and per site. On the users page: "Reporting Turnaround: By Exam (patient lists)" |
-| 4 | Filters missing on some reports | Operator, 16 Dec: "needs some fixes in some reports (we need to add some filters)". **Waiting: which report, which filter** |
+| 1 | Deploy (migrations 0197, 0198), look at Clinical KPIs (8 cards) and at a journey of the day | Operator |
+| 2 | Critical notes, November: **RH matches PACS** (3 notes on 1 study). SJH's one (type 114002, 3 Nov) was missing: notes, PACS signatures and RIS reports that arrived after a study moved to SJH's database were looked up on RH only, and lost or left there | Fixed, waits for the deploy + one 05:00 import, which reads 2026's critical notes and flags again once (0198). **Then check:** SJH's copy holds 1 note for November: `sudo docker exec rayd_db psql -U etl_user -d etl_db_sjh -c "SELECT attributes, COUNT(*) FROM etl_sticky_notes WHERE (critical_found OR critical_reported) AND date_created >= '2026-11-01' AND date_created < '2026-12-01' GROUP BY 1"`; and that PACS signatures older than November reached SJH (Reports 36 and 41 there may rise; how many were left on RH was not measured) |
+| 3 | Grant Report 41 to its users | RH: can be done now. SJH: after 2. Per user and per site. On the users page: "Reporting Turnaround: By Exam (patient lists)" |
+
+### Open questions to the operator (kept open 16 Dec, ask again)
+
+| Question | Why |
+|----------|-----|
+| **Which reports need more filters, and which filter on each?** | 16 Dec: "needs some fixes in some reports (we need to add some filters)". Nothing built until then |
+| **Six of the 10 HIS orders missing on the RIS belong to one visit on 19 Nov: a test patient?** | If so, add it to BRAYN's placeholder list and it leaves every report |
 
 ### Measured on production, 16 Dec
 

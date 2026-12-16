@@ -23,6 +23,12 @@ How a run goes
      orders need them). Studies go in batches; their series, raw images and image locations
      follow by cascade.
 
+Rows that come after their study moved (2026-12-16). The studies ETL reads the last 10 days,
+so an older SJH study is not on RH any more, while its sticky note, its signatures in the PACS
+audit trail and its RIS report's approval can still arrive there (written late, or read again
+for a whole year). Looked up on RH alone they found no study: notes were deleted, the others
+stayed on RH. Each run asks the site database whether it holds their study (_STRAYS).
+
 What stays on RH: rows with no site (operator, 2026-11-17: they stay flagged, so every run
 reports how many remain), and the HL7 data BRAYN owns until 13d. Raw images and image
 locations go every night (only the night's new images are on RH by then); the one-time move
@@ -94,6 +100,30 @@ KEY_SETS = (
     # the night's new images are on RH by then); in the one-time move, the last days only
     ('_r_image_studies', """SELECT s.study_db_uid FROM etl_didb_studies s JOIN _r_studies r USING (study_db_uid)
                             WHERE %(images_all)s OR s.study_date >= %(images_since)s"""),
+    # what the notes, the audit events and the RIS reports are matched on: the sets above, plus
+    # the studies only the site database still holds (_STRAYS)
+    ('_r_note_studies', "SELECT study_db_uid FROM _r_studies"),
+    ('_r_event_uids', "SELECT uid FROM _r_study_uids"),
+    ('_r_report_acc', "SELECT acc FROM _r_acc"),
+)
+
+# (key set, the keys on RH that find no study or order there, which of them the site holds)
+_STRAYS = (
+    ('_r_note_studies',
+     """SELECT DISTINCT n.study_db_uid FROM etl_sticky_notes n
+        WHERE NOT EXISTS (SELECT 1 FROM etl_didb_studies s WHERE s.study_db_uid = n.study_db_uid)""",
+     "SELECT study_db_uid FROM etl_didb_studies WHERE study_db_uid = ANY(%s)"),
+    ('_r_event_uids',
+     """SELECT DISTINCT BTRIM(e.study_instance_uid) FROM etl_pacs_audit_events e
+        WHERE NOT EXISTS (SELECT 1 FROM etl_didb_studies s WHERE BTRIM(s.study_instance_uid) = BTRIM(e.study_instance_uid))""",
+     "SELECT DISTINCT BTRIM(study_instance_uid) FROM etl_didb_studies WHERE BTRIM(study_instance_uid) = ANY(%s)"),
+    ('_r_report_acc',
+     """SELECT DISTINCT r.reported_acc_number FROM std_reports r
+        WHERE r.reported_acc_number IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM etl_orders o WHERE o.accession_number = r.reported_acc_number)
+          AND NOT EXISTS (SELECT 1 FROM etl_didb_studies s WHERE s.accession_number = r.reported_acc_number)""",
+     """SELECT accession_number FROM etl_orders WHERE accession_number = ANY(%s)
+        UNION SELECT accession_number FROM etl_didb_studies WHERE accession_number = ANY(%s)"""),
 )
 
 _DEVICE = "UPPER(TRIM(t.aetitle)) IN (SELECT ae FROM _r_devices)"
@@ -152,9 +182,9 @@ TABLES = (
     Table('etl_image_locations', ('raw_image_db_uid',),
           "t.raw_image_db_uid IN (SELECT i.raw_image_db_uid FROM etl_didb_raw_images i "
           "WHERE i.study_db_uid IN (SELECT study_db_uid FROM _r_image_studies))", 'cascade', images=True),
-    Table('etl_sticky_notes', ('data_db_uid',), _STUDY),
+    Table('etl_sticky_notes', ('data_db_uid',), "t.study_db_uid IN (SELECT study_db_uid FROM _r_note_studies)"),
     Table('study_access_history', ('study_db_uid', 'captured_at'), _STUDY),
-    Table('etl_pacs_audit_events', ('log_dbid',), "BTRIM(t.study_instance_uid) IN (SELECT uid FROM _r_study_uids)"),
+    Table('etl_pacs_audit_events', ('log_dbid',), "BTRIM(t.study_instance_uid) IN (SELECT uid FROM _r_event_uids)"),
     Table('cd_print_log', ('task_id',), _STUDY, skip=('id',)),
     Table('fact_exam', ('study_db_uid',), _STUDY),
     # RIS: orders and their steps, reports, visits, patients
@@ -164,7 +194,7 @@ TABLES = (
     Table('std_worklist_exam_done', ('site_worklist_key', 'exam_done_at'), _ORDER, skip=('id',)),
     Table('std_worklist_cancellations', ('site_worklist_key', 'status_key', 'cancelled_at'), _ORDER, skip=('id',)),
     Table('worklist_status_history', ('site_worklist_key', 'stage'), _ORDER, skip=('id',)),
-    Table('std_reports', ('report_key', 'version'), "t.reported_acc_number IN (SELECT acc FROM _r_acc)"),
+    Table('std_reports', ('report_key', 'version'), "t.reported_acc_number IN (SELECT acc FROM _r_report_acc)"),
     Table('std_visits', ('visit_key',), "t.visit_key::text IN (SELECT visit FROM _r_visits)", 'unreferenced'),
     Table('std_patients_ris', ('patient_person_key',), "t.patient_person_key::text IN (SELECT person FROM _r_persons)",
           'keep'),
@@ -199,7 +229,7 @@ _DELETE_STEPS = (
     ('std_pps', "DELETE FROM std_pps WHERE pps_key IN (SELECT pps_key FROM _r_pps)"),
     # another site's PPS may still point at one of these studies; its link goes, the PPS stays
     ('std_pps (links)', "UPDATE std_pps SET study_db_uid = NULL WHERE study_db_uid IN (SELECT study_db_uid FROM _r_studies)"),
-    ('std_reports', "DELETE FROM std_reports WHERE reported_acc_number IN (SELECT acc FROM _r_acc)"),
+    ('std_reports', "DELETE FROM std_reports WHERE reported_acc_number IN (SELECT acc FROM _r_report_acc)"),
     ('worklist_status_history', "DELETE FROM worklist_status_history WHERE site_worklist_key IN (SELECT order_dbid FROM _r_orders)"),
     ('std_worklist_cancellations', "DELETE FROM std_worklist_cancellations WHERE site_worklist_key IN (SELECT order_dbid FROM _r_orders)"),
     ('std_worklist_exam_done', "DELETE FROM std_worklist_exam_done WHERE site_worklist_key IN (SELECT order_dbid FROM _r_orders)"),
@@ -208,9 +238,9 @@ _DELETE_STEPS = (
     ('etl_orders', "DELETE FROM etl_orders WHERE order_dbid IN (SELECT order_dbid FROM _r_orders)"),
     ('fact_exam', "DELETE FROM fact_exam WHERE study_db_uid IN (SELECT study_db_uid FROM _r_studies)"),
     ('cd_print_log', "DELETE FROM cd_print_log WHERE study_db_uid IN (SELECT study_db_uid FROM _r_studies)"),
-    ('etl_pacs_audit_events', "DELETE FROM etl_pacs_audit_events WHERE BTRIM(study_instance_uid) IN (SELECT uid FROM _r_study_uids)"),
+    ('etl_pacs_audit_events', "DELETE FROM etl_pacs_audit_events WHERE BTRIM(study_instance_uid) IN (SELECT uid FROM _r_event_uids)"),
     ('study_access_history', "DELETE FROM study_access_history WHERE study_db_uid IN (SELECT study_db_uid FROM _r_studies)"),
-    ('etl_sticky_notes', "DELETE FROM etl_sticky_notes WHERE study_db_uid IN (SELECT study_db_uid FROM _r_studies)"),
+    ('etl_sticky_notes', "DELETE FROM etl_sticky_notes WHERE study_db_uid IN (SELECT study_db_uid FROM _r_note_studies)"),
 )
 _UNREFERENCED = (
     ('etl_patient_view', """DELETE FROM etl_patient_view p
@@ -273,6 +303,9 @@ def route_site(rh_engine, site_engine, site_id, *, delete=False, dry_run=False, 
             if not cur.fetchone()[0]:
                 raise RuntimeError("the ETL is running; try again when it has finished")
         _key_sets(cur, {'site': site_id, 'images_all': bool(images), 'images_since': images_since})
+        if dst is not None:
+            _add_strays(cur, dst.cursor())
+            dst.commit()
         report['no_site'] = _no_site(cur)
         chosen = [t for t in TABLES if first_time or t.nightly]
         if dry_run:
@@ -373,6 +406,23 @@ def _key_sets(cur, params):
         cur.execute(f"CREATE TEMP TABLE {name} AS {sql}", params)
         cur.execute(f"ANALYZE {name}")
         logger.info(f"site route (keys) {name}: {time.monotonic() - t0:.0f} s")
+
+
+def _add_strays(cur, dcur):
+    """The rows on RH whose study is in the site database only: their keys join the key sets."""
+    for name, find, held in _STRAYS:
+        t0 = time.monotonic()
+        cur.execute(find)
+        strays = [r[0] for r in cur.fetchall()]
+        if not strays:
+            continue
+        dcur.execute(held, (strays,) * held.count('%s'))
+        theirs = [r[0] for r in dcur.fetchall()]
+        if theirs:
+            cur.execute(f"INSERT INTO {name} SELECT unnest(%s)", (theirs,))
+            cur.execute(f"ANALYZE {name}")
+        logger.info(f"site route (keys) {name}: {len(theirs):,} of {len(strays):,} without a study on RH "
+                    f"belong to the site, {time.monotonic() - t0:.0f} s")
 
 
 # The site's daily storage, computed once from its images on RH before the move deletes

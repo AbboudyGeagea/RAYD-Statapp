@@ -37,7 +37,10 @@ ETL_JOBS/etl_site_route.py      — item 13b: SJH's rows from RH's database into
                                    verified, then deleted from RH); one-time move from the command
                                    line, then the ETL's last step every night (off until the move
                                    recorded itself). A new table holding site rows needs a line in
-                                   its TABLES list
+                                   its TABLES list. Rows arriving after their study moved (notes, PACS
+                                   signatures, RIS reports) are matched with the studies the site
+                                   database holds (_STRAYS, 2026-12-16): a step that cleans or fills
+                                   by "study on RH" must look in utils/site_db.site_engines() too
 scripts/sjh_move.sh             — the one-time move on the server, unattended (check | copy | move:
                                    backup, POSTGRES_DB_SJH on, dry run, copy, move, VACUUM, counts);
                                    scheduled for Sun 22 Nov 2026 01:00 (docs, item 13)

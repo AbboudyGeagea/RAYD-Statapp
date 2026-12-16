@@ -302,6 +302,55 @@ def test_the_next_night_updates_what_the_etl_read_again(dbs):
     assert keys(main, "SELECT study_db_uid FROM etl_didb_studies") == [101, 301]
 
 
+def test_what_comes_after_the_study_moved_follows_it(dbs, monkeypatch):
+    """Production, 16 Dec 2026: a critical note on an SJH study of 3 November was missing. The study
+    was in SJH's database only, so its note, signatures and report found no study on RH."""
+    from types import SimpleNamespace
+    from ETL_JOBS import etl_didb_studies, etl_sticky_notes
+    main, sjh = dbs
+    two_hospitals(main)
+    move(main, sjh)
+    run(main, """INSERT INTO etl_pacs_audit_events (log_dbid, event_at, kind, user_name, study_instance_uid)
+                 VALUES (1, :t, 'approve', 'rad.two@ad', '1.2.201'), (2, :t, 'approve', 'rad.two@ad', '1.2.101'),
+                        (3, :t, 'open', 'rad.two@ad', '1.2.999')""", t=T)
+    run(main, """INSERT INTO std_reports (report_key, version, reported_acc_number, approved_date)
+                 VALUES (61, 1, 'A201', :t), (62, 2, 'A101', :t), (63, 1, 'A999', :t)""", t=T)
+    note = lambda uid, study: (uid, study, 'rad.two@ad', T, 'rad.two@ad', T, 'N', 40, '114002', 0, 1)
+    answers = []
+
+    class Pacs:                                 # both one-time readings, each with its own rows
+        cursor = lambda self: self
+        close = lambda self: None
+        def execute(self, sql, params=None):
+            self.rows = list(answers)
+        def fetchmany(self, n):
+            got, self.rows = self.rows, []
+            return got
+        fetchall = lambda self: self.fetchmany(0)
+    oracle = SimpleNamespace(get_connection=lambda source: Pacs())
+    monkeypatch.setattr(etl_sticky_notes, 'OracleConnector', oracle)
+    monkeypatch.setattr(etl_didb_studies, 'OracleConnector', oracle)
+    run(main, "DELETE FROM settings WHERE key IN ('critical_notes_classified', 'critical_flags_filled')")
+
+    answers[:] = [(202, 'Y', T), (101, 'Y', T)]
+    assert etl_didb_studies.fill_critical_flags(main, 'PACS') == 2
+    answers[:] = [note(9002, 202), note(9003, 101), note(9004, 999)]         # 999: no database holds it
+    etl_sticky_notes.run_sticky_notes_etl(main, 'PACS', T.date())
+    assert keys(main, "SELECT data_db_uid FROM etl_sticky_notes") == [9002, 9003]
+
+    report = route.route_site(main, sjh, SJH, delete=True, images=True, lock=False)
+
+    assert report['verified'] and report['deleted']
+    assert rows(sjh, "SELECT study_db_uid, critical_reported FROM etl_sticky_notes WHERE data_db_uid = 9002") == [(202, True)]
+    assert keys(main, "SELECT data_db_uid FROM etl_sticky_notes") == [9003]
+    assert keys(sjh, "SELECT study_db_uid FROM etl_didb_studies WHERE critical_results_status = 'Y'") == [202]
+    assert keys(main, "SELECT study_db_uid FROM etl_didb_studies WHERE critical_results_status = 'Y'") == [101]
+    assert keys(sjh, "SELECT log_dbid FROM etl_pacs_audit_events") == [1]
+    assert keys(main, "SELECT log_dbid FROM etl_pacs_audit_events") == [2, 3]
+    assert rows(sjh, "SELECT approved_date FROM std_reports WHERE report_key = 61") == [(T,)]
+    assert keys(main, "SELECT report_key FROM std_reports") == [62, 62, 63]
+
+
 def test_nothing_moves_while_the_etl_runs(dbs):
     main, sjh = dbs
     two_hospitals(main)

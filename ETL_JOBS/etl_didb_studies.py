@@ -114,7 +114,9 @@ def fill_critical_flags(pg_engine, oracle_source):
     """The PACS critical flag of the studies dated since CRITICAL_FLAGS_SINCE, once (migration
     0195): the nightly copy reads it from then on, for the studies it reads. Only studies whose
     flag is set come back (one at LAUMC from 1 Nov to 7 Dec 2026), through the STUDY_DATE range
-    the nightly copy also reads by. Returns the studies updated."""
+    the nightly copy also reads by. A study moved to its site's own database gets it there
+    (2026-12-16: SJH's were missed). Returns the studies updated."""
+    from utils.site_db import site_engines
     with pg_engine.connect() as conn:
         if _setting(conn, CRITICAL_FLAGS_KEY) == 'true':
             return 0
@@ -130,10 +132,10 @@ def fill_critical_flags(pg_engine, oracle_source):
     finally:
         cursor.close()
         ora.close()
-    with pg_engine.begin() as conn:
-        updated = 0
-        if rows:
-            updated = conn.execute(text("""
+    updated = 0
+    for engine in (*site_engines().values(), pg_engine) if rows else ():
+        with engine.begin() as conn:
+            updated += conn.execute(text("""
                 UPDATE etl_didb_studies s
                    SET critical_results_status = u.status, critical_results_update_date = u.at
                 FROM unnest(CAST(:uids AS bigint[]), CAST(:statuses AS text[]), CAST(:ats AS timestamp[]))
@@ -141,6 +143,7 @@ def fill_critical_flags(pg_engine, oracle_source):
                 WHERE s.study_db_uid = u.uid
             """), {'uids': [int(r[0]) for r in rows], 'statuses': [r[1] for r in rows],
                    'ats': [r[2] for r in rows]}).rowcount
+    with pg_engine.begin() as conn:
         _save(conn, CRITICAL_FLAGS_KEY, 'true')
     return updated
 

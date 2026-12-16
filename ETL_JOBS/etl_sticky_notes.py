@@ -28,8 +28,10 @@ ones are kept here so a later deletion in PACS reaches the row already copied.
 
 Notes and history on studies RAYD does not hold are removed each run: those are the devices
 the studies ETL leaves out. A note whose study is not loaded yet comes back the next night,
-because the lookback pulls it again. SJH studies stay in Postgres, so their rows stay too;
-the Sticky Notes page shows RH only, through utils/report_filters.study_site_sql.
+because the lookback pulls it again. A study that only SJH's own database still holds (moved
+there, older than the studies lookback) is held too: its note stays until the nightly site
+route (ETL_JOBS/etl_site_route.py) takes it. Until 2026-12-16 it was removed here, so the
+one-time reading of the critical notes never reached SJH (found on the November check).
 """
 import logging
 from datetime import datetime, timedelta
@@ -107,6 +109,12 @@ _UPSERT_SQL = text("""
 _REMOVE_OUT_OF_SCOPE_SQL = text("""
     DELETE FROM etl_sticky_notes n
     WHERE NOT EXISTS (SELECT 1 FROM etl_didb_studies s WHERE s.study_db_uid = n.study_db_uid)
+      AND n.study_db_uid <> ALL(CAST(:held AS bigint[]))
+""")
+
+_NO_STUDY_SQL = text("""
+    SELECT DISTINCT n.study_db_uid FROM etl_sticky_notes n
+    WHERE NOT EXISTS (SELECT 1 FROM etl_didb_studies s WHERE s.study_db_uid = n.study_db_uid)
 """)
 
 _REMOVE_HISTORY_OUT_OF_SCOPE_SQL = text("""
@@ -130,6 +138,18 @@ _HISTORY_SQL = text("""
 def _flag(value):
     """Oracle's 1 / 0 / NULL as True / False / None."""
     return None if value is None else bool(int(value))
+
+
+def _held_by_sites(conn):
+    """The studies of notes without a study here that a site's own database holds."""
+    from utils.site_db import site_engines
+    uids = [r[0] for r in conn.execute(_NO_STUDY_SQL)]
+    held = set()
+    for engine in site_engines().values() if uids else ():
+        with engine.connect() as site:
+            held.update(r[0] for r in site.execute(
+                text("SELECT study_db_uid FROM etl_didb_studies WHERE study_db_uid = ANY(:u)"), {"u": uids}))
+    return sorted(held)
 
 
 def run_sticky_notes_etl(pg_engine, oracle_source, go_live_date):
@@ -192,7 +212,7 @@ def run_sticky_notes_etl(pg_engine, oracle_source, go_live_date):
             total += len(rows)
 
         with pg_engine.begin() as conn:
-            conn.execute(_REMOVE_OUT_OF_SCOPE_SQL)
+            conn.execute(_REMOVE_OUT_OF_SCOPE_SQL, {"held": _held_by_sites(conn)})
             if not classified:
                 conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true') "
                                   "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
