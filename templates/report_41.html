@@ -23,6 +23,7 @@
         .tab.active { color:#fff; border-color:var(--accent); }
         .yes { color:#34d399; font-weight:800; } .no { color:#f87171; font-weight:800; } .grey { color:#94a3b8; font-weight:800; }
         .tab-xl { background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.4rem 0.9rem; border-radius:0.75rem; font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:0.06em; white-space:nowrap; }
+        .tab-xl:disabled { opacity:0.4; cursor:default; pointer-events:none; }
         .tab-xl:hover { color:#e2e8f0; border-color:#60a5fa; }
         body.light .tab-xl { background:#fff; border-color:#e2e8f0; color:#475569; }
         .xl-btn { width:100%; margin-top:0.5rem; background:#181f1c; border:1px solid #28332e; color:#94a3b8; padding:0.6rem 0; border-radius:0.9rem; font-weight:900; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; }
@@ -45,6 +46,20 @@
 {% macro dmy(s) %}{{ s[8:10] }}/{{ s[5:7] }}/{{ s[:4] }}{% endmacro %}
 {% macro state(kind, value) %}{% if kind == 'within' and value %} class="{{ 'yes' if value == 'YES' else ('no' if value == 'NO' else 'grey') }}"{% endif %}{% endmacro %}
 {% macro xl_button(key, label) %}<button type="button" class="tab-xl" onclick="rfpExport('{{ url_for('report_41.export_xlsx', category=key) }}')"><i class="bi bi-download" aria-hidden="true"></i> Download Excel: {{ label }}</button>{% endmacro %}
+{# The Exams table, page_rows at a time (operator 2026-12-16: 500 rows pushed "What each column
+   is" out of reach). The rows are all in the page already: turning a page queries nothing. #}
+{% set page_rows = 25 %}
+{% macro pager(n) %}{% if n > page_rows %}
+                <nav class="flex items-center justify-between gap-4 mt-4 text-xs text-slate-400" aria-label="Pages of exams">
+                    <span id="r41-range" aria-live="polite">1–{{ page_rows }} of {{ n }}</span>
+                    <span class="flex items-center gap-2">
+                        <button type="button" class="tab-xl" id="r41-first" onclick="r41Page(1)" disabled>First</button>
+                        <button type="button" class="tab-xl" id="r41-prev" onclick="r41Page(r41Current - 1)" disabled>Previous</button>
+                        <span id="r41-page">Page 1 of {{ (n / page_rows) | round(0, 'ceil') | int }}</span>
+                        <button type="button" class="tab-xl" id="r41-next" onclick="r41Page(r41Current + 1)">Next</button>
+                        <button type="button" class="tab-xl" id="r41-last" onclick="r41Page(Infinity)">Last</button>
+                    </span>
+                </nav>{% endif %}{% endmacro %}
 
 
 <div class="flex flex-1 overflow-hidden">
@@ -133,13 +148,14 @@
                 <div class="overflow-x-auto">
                 <table class="w-full">
                     <thead><tr>{% for header, field, kind in c.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
-                    <tbody>
+                    <tbody id="r41-rows">
                     {% for row in shown %}
-                    <tr>{% for value in row %}<td{{ state(c.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
+                    <tr{% if loop.index > page_rows %} hidden{% endif %}>{% for value in row %}<td{{ state(c.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
                     {% endfor %}
                     </tbody>
                 </table>
                 </div>
+                {{ pager(shown | length) }}
                 {% else %}
                 <p class="text-sm text-slate-400">No {{ c.label }} exam in this period.</p>
                 {% endif %}
@@ -182,13 +198,14 @@
                 <div class="overflow-x-auto">
                 <table class="w-full">
                     <thead><tr>{% for header, field, kind in cr.columns %}<th>{{ header }}</th>{% endfor %}</tr></thead>
-                    <tbody>
+                    <tbody id="r41-rows">
                     {% for row in shown %}
-                    <tr>{% for value in row %}<td{{ state(cr.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
+                    <tr{% if loop.index > page_rows %} hidden{% endif %}>{% for value in row %}<td{{ state(cr.columns[loop.index0][2], value) }}>{{ value }}</td>{% endfor %}</tr>
                     {% endfor %}
                     </tbody>
                 </table>
                 </div>
+                {{ pager(shown | length) }}
                 {% else %}
                 <p class="text-sm text-slate-400">No critical result in this period.</p>
                 {% endif %}
@@ -224,6 +241,19 @@
         document.getElementById('r41-loading').classList.remove('hidden');
         document.getElementById('mainForm').submit();
         {% endif %}
+    }
+    // Turns the Exams table to a page; the rows are already here
+    let r41Current = 1;
+    function r41Page(page) {
+        const size = {{ page_rows }}, rows = document.getElementById('r41-rows').rows;
+        const last = Math.ceil(rows.length / size);
+        r41Current = Math.min(Math.max(page, 1), last);
+        const from = (r41Current - 1) * size, to = Math.min(from + size, rows.length);
+        for (let i = 0; i < rows.length; i++) rows[i].hidden = i < from || i >= to;
+        document.getElementById('r41-range').textContent = `${from + 1}–${to} of ${rows.length}`;
+        document.getElementById('r41-page').textContent = `Page ${r41Current} of ${last}`;
+        document.getElementById('r41-first').disabled = document.getElementById('r41-prev').disabled = r41Current === 1;
+        document.getElementById('r41-next').disabled = document.getElementById('r41-last').disabled = r41Current === last;
     }
     // Generate shows that the tab is loading (a year can take a while)
     document.getElementById('mainForm').addEventListener('submit', function () {

@@ -587,3 +587,18 @@ def test_each_tab_has_its_own_download_and_the_critical_tab(client, sql):
     assert page.count('Download Excel') == 1
     pane = page[page.index('id="r41-critical"'):]
     assert acc in pane and 'class="yes"' in pane
+
+
+def test_the_exams_table_turns_pages_of_25(client, sql):
+    """Every row is in the page, 25 shown at a time (operator 2026-12-16); no pager under 26."""
+    for n in range(100, 130):
+        exam(sql, n, 'I')
+    page = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'in'}).get_data(as_text=True)
+    table = page[page.index('<tbody id="r41-rows">'):]
+    table = table[:table.index('</tbody>')]
+    assert table.count('<tr') == 30 and table.count('<tr hidden>') == 5
+    assert '1–25 of 30' in page and 'Page 1 of 2' in page
+    assert page.index('id="r41-next"') < page.index('What each column is')
+    exam(sql, 130, 'O')
+    page = client.get('/report/41', headers=ADMIN, query_string={**PERIOD, 'tab': 'out'}).get_data(as_text=True)
+    assert 'id="r41-rows"' in page and 'id="r41-next"' not in page
