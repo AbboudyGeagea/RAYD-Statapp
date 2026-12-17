@@ -1,6 +1,6 @@
 #!/bin/bash
 # Plays the patient's browser for scripts/dry_test.sh. Prints PASS/FAIL lines.
-# Env: PUSER PPASS ACC ACC_KEY DRY_USER DRY_PASS MODE (full = also try attacks)
+# Env: LINK (personal link), or PUSER PPASS (password access); ACC ACC_KEY DRY_USER DRY_PASS MODE (full = also try attacks)
 J=/tmp/jar; SEEN=/tmp/seen; : > "$SEEN"; rm -f "$J"
 P=https://rayd-proxy; V=https://rayd-proxy:8443
 
@@ -15,6 +15,15 @@ req() {   # one request, no redirect following; sets CODE and LOC; keeps all the
 abs() { [[ "$1" == /* ]] && echo "$V$1" || echo "$1"; }
 
 # ── Patient flow ──────────────────────────────────────────────────────────────
+if [ -n "${LINK:-}" ]; then
+    req "$P/portal"
+    [ "$CODE" = 200 ] && ! grep -qi 'type="password"' /tmp/b && pass "the username and password page is off" || fail "the username and password page is off (HTTP $CODE)"
+    req -A "WhatsApp/2.23" "$LINK"
+    [ "$CODE" = 200 ] && [ -z "$LOC" ] && pass "a chat app's link preview opens nothing" || fail "link preview (HTTP $CODE, went to: ${LOC:-nowhere})"
+    req "$P/portal/v/not-a-real-link"
+    [ "$CODE" = 404 ] && pass "an unknown link opens nothing" || fail "an unknown link opens nothing (HTTP $CODE)"
+    ENTRY=$LINK
+else
 TOKEN=$(curl -sk -b "$J" -c "$J" "$P/portal" | grep -o 'name="csrf_token" value="[^"]*"' | sed 's/.*value="//;s/"$//')
 req -d "csrf_token=$TOKEN&username=$PUSER&password=$PPASS" "$P/portal"
 if [ "$CODE" = 302 ] && [[ "$LOC" == */portal/view ]]; then pass "patient $PUSER logs in"; else fail "patient $PUSER logs in (HTTP $CODE)"; exit 0; fi
@@ -22,18 +31,25 @@ if [ "$CODE" = 302 ] && [[ "$LOC" == */portal/view ]]; then pass "patient $PUSER
 req "$P/portal/"
 [ "$CODE" = 302 ] && [ "$LOC" = /portal ] || fail "/portal/ opens the patient login (HTTP $CODE, went to: ${LOC:-nowhere})"
 
-req "$P/portal/view"
-if [[ "$LOC" == "$V/_rayd/open?t="* ]]; then pass "portal sends the patient to the viewer port with a one-time ticket"
+ENTRY="$P/portal/view"
+fi
+req "$ENTRY"
+if [[ "$LOC" == "$V/_rayd/open?t="* ]]; then pass "$([ -n "${LINK:-}" ] && echo "the personal link, without a login," || echo portal) sends the patient to the viewer port with a one-time ticket"
 else fail "portal sends the patient to the viewer port (HTTP $CODE, went to: ${LOC:-nowhere})"; exit 0; fi
 TICKET_URL=$LOC
 
 req "$TICKET_URL"
 if [ "$CODE" = 302 ] && grep -qi '^set-cookie: rayd_viewer=' /tmp/h; then pass "ticket opens a viewer session"
 else fail "ticket opens a viewer session (HTTP $CODE: RAYD could not log in to the PACS)"; exit 0; fi
-if grep -qi '^set-cookie: DRYPACS=' /tmp/h && [[ "$LOC" == /*"$ACC_KEY=$ACC"* ]]; then pass "RAYD logs in to the PACS server-side and hands over only the opened session"
+if grep -qi '^set-cookie: DRYPACS=' /tmp/h && [ "$LOC" = /_rayd/images ]; then pass "RAYD logs in to the PACS server-side and hands over only the opened session"
 else fail "RAYD hands over the PACS session (Location: ${LOC:-none})"; exit 0; fi
 
-VIEWER_URL=$(abs "$LOC")
+req "$V/_rayd/images"
+SRC=$(grep -o '<iframe src="[^"]*"' /tmp/b | sed 's/^<iframe src="//;s/"$//;s/&amp;/\&/g')
+if [ "$CODE" = 200 ] && [[ "$SRC" == /*"$ACC_KEY=$ACC"* ]]; then pass "the viewer opens in a frame: no accession in the address bar"
+else fail "the viewer opens in a frame (HTTP $CODE)"; exit 0; fi
+
+VIEWER_URL=$(abs "$SRC")
 req "$VIEWER_URL"
 if [ "$CODE" = 200 ] && grep -q "DRY-VIEWER-OK accession=$ACC" /tmp/b; then pass "viewer opens study $ACC"
 else fail "viewer opens study $ACC (HTTP $CODE)"; fi
@@ -73,7 +89,10 @@ else
 fi
 
 if [ "$MODE" = full ]; then
-    req "$P/portal/logout"
+    req -d "x=1" "$VBASE/dry-login"
+    [ "$CODE" = 403 ] && pass "nobody can try accounts on the PACS login page" || fail "posting to the PACS login page (HTTP $CODE)"
+    req -H "Sec-Fetch-Dest: iframe" "$VBASE/dry-login"
+    [ "$CODE" = 200 ] && grep -q "session has ended" /tmp/b && pass "the PACS login page is never shown" || fail "the PACS login page is never shown (HTTP $CODE)"
     req "$VBASE/dry-viewer.js"
-    [[ "$LOC" == */portal ]] && pass "logout closes the viewer session" || fail "logout closes the viewer session (HTTP $CODE)"
+    [[ "$LOC" == */portal ]] && pass "signing out closes the viewer session" || fail "signing out closes the viewer session (HTTP $CODE)"
 fi

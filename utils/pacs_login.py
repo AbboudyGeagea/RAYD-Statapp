@@ -31,8 +31,8 @@ _MAX_PAGE    = 5 * 1024 * 1024
 _LOGIN_FORM  = re.compile(rb"""<input\b[^>]*type\s*=\s*["']?password""", re.I)
 
 # origin: where the viewer now is; location: path and query for the browser;
-# cookies: Set-Cookie values.
-PacsSession = namedtuple('PacsSession', 'origin location cookies')
+# cookies: Set-Cookie values; login_paths: the PACS's own login pages on the way.
+PacsSession = namedtuple('PacsSession', 'origin location cookies login_paths')
 # body: bytes without the account; headers: (name, value) pairs to pass on.
 PacsPage    = namedtuple('PacsPage', 'body headers cookies')
 
@@ -44,6 +44,11 @@ class PacsLoginError(Exception):
 def account_params(template):
     """Names (lower case) of the template's parameters that carry the account."""
     return {k.lower() for k in re.findall(r'([^?&=/{}]+)=\{(?:username|password)\}', template)}
+
+
+def same_page_key(path):
+    """Windows PACS servers ignore case and a final slash."""
+    return unquote(path or '/').lower().rstrip('/')
 
 
 def _names_account(value, params):
@@ -82,8 +87,9 @@ def _new_session(headers):
 
 
 def _follow(http, url, login_path):
-    """Open url like a browser. Returns (final url, response, body); raises PacsLoginError."""
+    """Open url like a browser. Returns (final url, response, body, paths passed); raises PacsLoginError."""
     server   = urlsplit(url).hostname
+    passed   = []
     deadline = time.monotonic() + _MAX_SECONDS
     for _ in range(_MAX_HOPS):
         left = deadline - time.monotonic()
@@ -102,6 +108,7 @@ def _follow(http, url, login_path):
         path = urlsplit(url).path or '/'
         if not redirected:
             break
+        passed.append(path)
         url = urljoin(url, location)
         u = urlsplit(url)
         if u.hostname != server or u.scheme not in ('http', 'https'):
@@ -119,7 +126,7 @@ def _follow(http, url, login_path):
     if path.lower().rstrip('/') != login_path.lower().rstrip('/') and _LOGIN_FORM.search(body):
         raise PacsLoginError(f'{server} stopped at its login page ({path}): '
                              'check the PACS address, username and password')
-    return url, r, body
+    return url, r, body, passed
 
 
 def open_pacs_session(login_url, template, headers):
@@ -129,11 +136,13 @@ def open_pacs_session(login_url, template, headers):
     Raises PacsLoginError.
     """
     with _new_session(headers) as http:
-        url, _, _ = _follow(http, login_url, urlsplit(login_url).path)
+        url, _, _, passed = _follow(http, login_url, urlsplit(login_url).path)
         end = urlsplit(url)
+        viewer = {same_page_key(urlsplit(login_url).path), same_page_key(end.path)}
         return PacsSession(f'{end.scheme}://{end.netloc}',
                            _without_account(url, account_params(template)),
-                           [_browser_cookie(c) for c in http.cookies])
+                           [_browser_cookie(c) for c in http.cookies],
+                           [p for p in dict.fromkeys(passed) if same_page_key(p) not in viewer])
 
 
 def _clean_page(page, account, password):
@@ -185,7 +194,7 @@ def fetch_viewer_page(origin, location, login_url, template, headers, cookies):
     with _new_session(headers) as http:
         for name, value in cookies.items():
             http.cookies.set(name, value, domain=host, path='/')
-        url, r, body = _follow(http, f'{origin}{u.path}?{query}', urlsplit(login_url).path)
+        url, r, body, _ = _follow(http, f'{origin}{u.path}?{query}', urlsplit(login_url).path)
         if not r.headers.get('Content-Type', 'text/html').lower().startswith(('text/html', 'application/xhtml')):
             raise PacsLoginError(f'{urlsplit(url).path} is not a page')
         encoding = r.encoding if 'charset' in r.headers.get('Content-Type', '').lower() else 'utf-8'

@@ -1,7 +1,13 @@
 """
 routes/portal_bp.py
 -------------------
-Patient Portal — login, signed viewer link, HL7 ORM hook, WhatsApp dispatch.
+Patient Portal — patient links, signed viewer link, HL7 ORM hook, WhatsApp dispatch.
+
+Patient access (patient_access setting):
+    link      each study gets a personal link (/portal/v/<token>), sent by
+              WhatsApp, that opens it without a login until it expires. The
+              username/password page is off.
+    password  the patient logs in at /portal with the MRN and a password.
 
 Wire up in registry.py:
     from routes.portal_bp import portal_bp
@@ -41,13 +47,12 @@ import secrets
 import string
 import hashlib
 import logging
-from urllib.parse import quote, unquote, urlsplit, parse_qs
+from urllib.parse import quote, urlsplit, parse_qs
 from flask import Blueprint, current_app, render_template, request, redirect, session, url_for, make_response
-from markupsafe import escape
 from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
 from db import db
-from utils.pacs_login import fetch_viewer_page, open_pacs_session, PacsLoginError
+from utils.pacs_login import fetch_viewer_page, open_pacs_session, same_page_key, PacsLoginError
 
 logger = logging.getLogger("PATIENT_PORTAL")
 portal_bp = Blueprint("portal", __name__)
@@ -71,7 +76,19 @@ PORTAL_ENCRYPTED_KEYS = frozenset({'viewer_signing_secret', 'twilio_auth_token',
 VIEWER_PROXY_PORT       = 8443           # nginx viewer port (docker-compose.yml)
 _VIEWER_SESSION_SECONDS = 60 * 60        # how long a patient may stay in the viewer
 _VIEWER_COOKIE          = 'rayd_viewer'
-_VIEWER_PAGE_URL        = 'http://rayd-app:8080/portal/viewer-page'   # this app, as nginx names it
+_APP_URL                = 'http://rayd-app:8080'   # this app, as nginx names it
+_VIEWER_PAGE_URL        = _APP_URL + '/portal/viewer-page'
+_VIEWER_ENDED_URL       = _APP_URL + '/portal/viewer-ended'
+_VIEWER_FRAME_PATH      = '/_rayd/images'  # viewer port address that shows the viewer in a frame
+
+_LINK_DAYS_DEFAULT = 30
+_LINK_MESSAGE      = ('Hello, this is your personal link to your radiology images from {hospital_name}. '
+                      'Please do not share it: {link}')
+_PASSWORD_MESSAGE  = ('Hello, your radiology exam at {hospital_name} is registered. View your images at {portal_url} '
+                      'with username {username} and password {password}.')
+# Chat apps open a link to build its preview: they must not start a viewer session.
+_PREVIEW_BOTS = re.compile(r'whatsapp/|facebookexternalhit|telegrambot|twitterbot|slackbot|skypeuripreview|'
+                           r'bingpreview|googlebot|crawler|spider', re.I)
 
 
 def _get_config():
@@ -129,6 +146,65 @@ def viewer_link_ttl(config):
     except ValueError:
         ttl = _VIEWER_LINK_TTL_DEFAULT
     return max(30, min(ttl, 3600))
+
+
+def link_access(config):
+    """True: patients use personal links. False: username and password page."""
+    return (config.get('patient_access') or 'link') != 'password'
+
+
+def portal_link_days(config):
+    try:
+        days = int(config.get('portal_link_days') or _LINK_DAYS_DEFAULT)
+    except ValueError:
+        days = _LINK_DAYS_DEFAULT
+    return max(1, min(days, 365))
+
+
+def create_study_link(portal_user_id, accession, config):
+    """
+    New personal link to one study: (link id, address). The address exists only
+    here: the table keeps its hash. (None, None) without a Portal Base URL or study.
+    """
+    base = (config.get('portal_base_url') or '').strip().rstrip('/')
+    if not base or not accession:
+        return None, None
+    token = secrets.token_urlsafe(24)
+    link_id = db.session.execute(text("""
+        INSERT INTO portal_links (portal_user_id, accession_number, token_hash, expires_at)
+        VALUES (:uid, :acc, :th, NOW() + make_interval(days => :days))
+        RETURNING id
+    """), {"uid": portal_user_id, "acc": accession, "th": _token_hash(token),
+           "days": portal_link_days(config)}).scalar()
+    db.session.commit()
+    return link_id, f"{base}/portal/v/{token}"
+
+
+def revoke_study_links(portal_user_id):
+    """All links of a patient stop working, and any open viewer closes."""
+    for table in ('portal_links', 'portal_viewer_sessions'):
+        db.session.execute(text(f"DELETE FROM {table} WHERE portal_user_id = :id"), {"id": portal_user_id})
+    db.session.commit()
+
+
+def send_study_link(portal_user_id, accession, config):
+    """Create a link to the study and send it. Returns (sent, error, address)."""
+    user = db.session.execute(text(
+        "SELECT mrn, full_name, phone FROM patient_portal_users WHERE id = :id"), {"id": portal_user_id}).fetchone()
+    link_id, link = create_study_link(portal_user_id, accession, config)
+    if not link:
+        return False, ("No study is linked to this patient yet" if not accession
+                       else "Set the Portal Base URL in Configuration first"), None
+    if not user.phone:
+        return False, "No phone number on file", link
+    sent, error = _send_whatsapp(user.phone, user.mrn, config, link=link, name=user.full_name)
+    if sent:
+        db.session.execute(text("UPDATE portal_links SET sent_at = NOW() WHERE id = :id"), {"id": link_id})
+        db.session.execute(text("""
+            UPDATE patient_portal_users SET whatsapp_sent = TRUE, whatsapp_sent_at = NOW() WHERE id = :id
+        """), {"id": portal_user_id})
+        db.session.commit()
+    return sent, error, link
 
 
 def build_viewer_link(config, accession, mrn, now=None):
@@ -239,9 +315,26 @@ def _parse_pid_from_hl7(raw_message):
     return mrn, full_name, phone
 
 
-def _send_whatsapp(phone, mrn, password, accession, config):
+def whatsapp_text(config, mrn, password='', link='', name=None):
+    """The message a patient gets. A template without the link (or password) would be useless: the default replaces it."""
+    template = config.get('whatsapp_message_template') or ''
+    if link and '{link}' not in template:
+        template = _LINK_MESSAGE
+    elif not link and '{password}' not in template:
+        template = _PASSWORD_MESSAGE
+    return _fill(template, {
+        'name':          name or mrn,
+        'portal_url':    (config.get('portal_base_url') or '').rstrip('/') + '/portal',
+        'link':          link,
+        'username':      mrn,
+        'password':      password,
+        'hospital_name': config.get('hospital_name') or 'Our Hospital',
+    })
+
+
+def _send_whatsapp(phone, mrn, config, password='', link='', name=None):
     """
-    Fire WhatsApp message via Twilio.
+    Fire WhatsApp message via Twilio: a personal link, or a username and password.
     Returns (success: bool, error: str|None)
     """
     try:
@@ -250,25 +343,14 @@ def _send_whatsapp(phone, mrn, password, accession, config):
         sid        = config.get('twilio_account_sid', '').strip()
         token      = config.get('twilio_auth_token', '').strip()
         from_num   = config.get('twilio_whatsapp_from', '').strip()
-        portal_url = config.get('portal_base_url', '').rstrip('/') + '/portal'
-        hospital   = config.get('hospital_name', '') or 'Our Hospital'
-        template   = config.get('whatsapp_message_template', '')
 
         if not all([sid, token, from_num]):
             logger.warning("Twilio credentials not configured — WhatsApp not sent.")
             return False, "Twilio not configured"
 
-        message_body = _fill(template, {
-            'name':          mrn,  # the ORM name is not passed here; the MRN stands in
-            'portal_url':    portal_url,
-            'username':      mrn,
-            'password':      password,
-            'hospital_name': hospital,
-        })
-
         client = Client(sid, token)
         client.messages.create(
-            body=message_body,
+            body=whatsapp_text(config, mrn, password, link, name),
             from_=f"whatsapp:{from_num}" if not from_num.startswith('whatsapp:') else from_num,
             to=f"whatsapp:{phone}"
         )
@@ -294,6 +376,10 @@ def process_orm_for_portal(raw_message, accession_number, repeat=False):
 
     repeat: this study's SCN was received before. An existing account is then
     left alone, so editing an old study never takes the patient back to it.
+
+    With personal links, every study gets one message: the first time it is
+    seen with a phone number. A later message for the same study sends nothing
+    unless the first send failed.
 
     Usage in hl7_listener.py (inside the ORM handler, after INSERT):
         from routes.portal_bp import process_orm_for_portal
@@ -331,7 +417,7 @@ def process_orm_for_portal(raw_message, accession_number, repeat=False):
                 phone            = COALESCE(EXCLUDED.phone, patient_portal_users.phone),
                 full_name        = COALESCE(EXCLUDED.full_name, patient_portal_users.full_name),
                 updated_at       = NOW()
-            RETURNING (xmax = 0) AS is_new_row
+            RETURNING (xmax = 0) AS is_new_row, id, phone, is_active
         """), {
             "mrn": mrn, "name": full_name, "phone": phone,
             "acc": accession_number, "pwd": pwd_hash
@@ -340,6 +426,10 @@ def process_orm_for_portal(raw_message, accession_number, repeat=False):
         is_new = bool(row[0]) if row else True
         db.session.commit()
 
+        if link_access(config):
+            _send_link_once(row, accession_number, raw_message, config)
+            return
+
         if not is_new:
             # Existing patient — credentials unchanged, no WhatsApp needed.
             logger.info(f"Portal: new accession for existing patient {_mask(mrn)} (no password change)")
@@ -347,7 +437,7 @@ def process_orm_for_portal(raw_message, accession_number, repeat=False):
 
         # Send WhatsApp only for newly created patients (and only if phone is available)
         if phone:
-            success, err = _send_whatsapp(phone, mrn, password, accession_number, config)
+            success, err = _send_whatsapp(phone, mrn, config, password=password)
             if success:
                 db.session.execute(text("""
                     UPDATE patient_portal_users
@@ -378,9 +468,41 @@ def process_orm_for_portal(raw_message, accession_number, repeat=False):
             db.session.rollback()
 
 
+def _send_link_once(user, accession, raw_message, config):
+    """First message about a study with a phone on file: send its link. user: id, phone, is_active."""
+    if re.search(r'(?:^|[\r\n])ORC\|(?:CA|OC|DC|CR)\b', raw_message or ''):
+        return      # a cancelled order
+    if not accession or not user.phone or not user.is_active:
+        logger.warning("Portal: no link sent (the message or account has no accession or phone, or is deactivated)")
+        return
+    already = db.session.execute(text("""
+        SELECT 1 FROM portal_links WHERE portal_user_id = :id AND accession_number = :acc AND sent_at IS NOT NULL LIMIT 1
+    """), {"id": user.id, "acc": accession}).fetchone()
+    if already:
+        return
+    sent, error, _ = send_study_link(user.id, accession, config)
+    if not sent:
+        # Nobody has this link's address: drop it. The study's next message, or staff, sends another.
+        logger.warning(f"Portal: link not sent: {error}")
+        db.session.execute(text("""
+            DELETE FROM portal_links WHERE portal_user_id = :id AND accession_number = :acc AND sent_at IS NULL AND opened_at IS NULL
+        """), {"id": user.id, "acc": accession})
+        db.session.commit()
+
+
 # ─────────────────────────────────────────────
 #  PATIENT-FACING ROUTES
 # ─────────────────────────────────────────────
+
+def _notice(config, title, message, status=200):
+    return render_template("portal_notice.html", config=config, title=title, message=message), status
+
+
+def _link_notice(config):
+    return _notice(config, "Open your personal link",
+                   "To see your images, open the link we sent to your phone by WhatsApp. "
+                   "If you did not receive it, please contact the radiology department.")
+
 
 def _end_patient_session():
     for key in ('portal_uid', 'portal_login_at'):
@@ -396,8 +518,10 @@ def _no_store(response):
 
 @portal_bp.route("/portal", methods=["GET", "POST"])
 def portal_login():
-    """Patient login page — username (MRN) + password."""
+    """Patient login page — username (MRN) + password. Off while patients use personal links."""
     config = _get_config()
+    if link_access(config):
+        return _link_notice(config)
     error  = None
 
     if request.method == "POST":
@@ -449,6 +573,30 @@ def portal_login():
                            config=config)
 
 
+@portal_bp.route("/portal/v/<token>")
+def open_study_link(token):
+    """A patient's personal link: open its study, no login."""
+    config = _get_config()
+    if not link_access(config):
+        return redirect(url_for("portal.portal_login"))
+    if request.method == 'HEAD' or _PREVIEW_BOTS.search(request.headers.get('User-Agent', '')):
+        return _notice(config, "Your radiology images", "Open this link in your browser to see your images.")
+    row = db.session.execute(text("""
+        UPDATE portal_links l SET opened_at = NOW()
+        FROM patient_portal_users u
+        WHERE l.token_hash = :th AND l.expires_at > NOW() AND u.id = l.portal_user_id AND u.is_active
+        RETURNING u.id, u.mrn, l.accession_number
+    """), {"th": _token_hash(token)}).fetchone()
+    if row:
+        db.session.execute(text("UPDATE patient_portal_users SET last_login = NOW() WHERE id = :id"), {"id": row.id})
+    db.session.commit()
+    if not row:
+        return _notice(config, "This link no longer works",
+                       "It may have expired or been replaced by a newer one. "
+                       "Please contact the radiology department for a new link.", 404)
+    return _open_study(row.id, row.mrn, row.accession_number, config)
+
+
 @portal_bp.route("/portal/view")
 def portal_redirect():
     """Send the logged-in patient to their own study through a signed, expiring link."""
@@ -467,9 +615,16 @@ def portal_redirect():
         return redirect(url_for("portal.portal_login"))
 
     config = _get_config()
+    if link_access(config):
+        _end_patient_session()
+        return redirect(url_for("portal.portal_login"))
+    return _open_study(uid, row.mrn, row.accession_number, config)
 
+
+def _open_study(uid, mrn, accession, config):
+    """Send the browser to the study: through the viewer port, or a signed viewer link."""
     if pacs_proxy_enabled(config):
-        if not row.accession_number:
+        if not accession:
             return "No study is linked to your account yet. Please contact the radiology department.", 503
         # One-time ticket, opened on the viewer port (viewer_open below).
         ticket = secrets.token_urlsafe(32)
@@ -480,12 +635,12 @@ def portal_redirect():
         db.session.execute(text("""
             INSERT INTO portal_viewer_sessions (portal_user_id, accession_number, mrn, ticket_hash, ticket_expires_at)
             VALUES (:uid, :acc, :mrn, :th, NOW() + make_interval(secs => :ttl))
-        """), {"uid": uid, "acc": row.accession_number, "mrn": row.mrn,
+        """), {"uid": uid, "acc": accession, "mrn": mrn,
                "th": _token_hash(ticket), "ttl": viewer_link_ttl(config)})
         db.session.commit()
         return redirect(f"{_viewer_public_base(config)}/_rayd/open?t={ticket}")
 
-    link = build_viewer_link(config, row.accession_number, row.mrn)
+    link = build_viewer_link(config, accession, mrn)
     if not link:
         return "Viewer not configured. Please contact the radiology department.", 503
     return redirect(link)
@@ -500,10 +655,8 @@ def _pacs_request_headers():
 
 def _images_unavailable(config, mrn, error):
     logger.error(f"PACS login failed for patient {_mask(mrn)}: {error}")
-    return ("<!doctype html><meta name='viewport' content='width=device-width'>"
-            "<p>Your images cannot be opened right now. Please try again in a few minutes, "
-            "or contact the radiology department.</p>"
-            f"<p><a href='{escape(_portal_login_url(config))}'>Try again</a></p>"), 502
+    return _notice(config, "Your images cannot be opened right now",
+                   "Please try again in a few minutes, or contact the radiology department.", 502)
 
 
 def _add_pacs_cookies(resp, cookies):
@@ -515,7 +668,7 @@ def _add_pacs_cookies(resp, cookies):
 def _viewer_session(token):
     """The open viewer session behind this cookie value, or None."""
     return db.session.execute(text("""
-        SELECT s.accession_number, s.mrn, s.pacs_origin, s.pacs_location
+        SELECT s.id, s.accession_number, s.mrn, s.pacs_origin, s.pacs_location, s.pacs_login_paths
         FROM portal_viewer_sessions s
         JOIN patient_portal_users u ON u.id = s.portal_user_id
         WHERE s.session_hash = :sh AND s.session_expires_at > NOW() AND u.is_active
@@ -526,8 +679,8 @@ def _viewer_session(token):
 def viewer_open():
     """
     Viewer port (nginx /_rayd/open): use up the one-time ticket, log in to the
-    PACS from here, then give the browser a viewer session cookie, the PACS's
-    own session cookies and the viewer address without the account.
+    PACS from here, then give the browser a viewer session cookie and the
+    PACS's own session cookies, and show the viewer (viewer_frame).
     """
     config = _get_config()
     ticket = request.args.get('t', '')
@@ -552,14 +705,15 @@ def viewer_open():
     session_token = secrets.token_urlsafe(32)
     db.session.execute(text("""
         UPDATE portal_viewer_sessions
-        SET session_hash = :sh, pacs_origin = :origin, pacs_location = :location,
+        SET session_hash = :sh, pacs_origin = :origin, pacs_location = :location, pacs_login_paths = :login_paths,
             session_expires_at = NOW() + make_interval(secs => :secs)
         WHERE id = :id
     """), {"sh": _token_hash(session_token), "origin": pacs.origin, "location": pacs.location,
+           "login_paths": "\n".join(pacs.login_paths),
            "secs": _VIEWER_SESSION_SECONDS, "id": row.id})
     db.session.commit()
 
-    resp = redirect(pacs.location)
+    resp = redirect(_VIEWER_FRAME_PATH)
     _add_pacs_cookies(resp, pacs.cookies)
     resp.set_cookie(_VIEWER_COOKIE, session_token, max_age=_VIEWER_SESSION_SECONDS,
                     secure=True, httponly=True, samesite='Lax', path='/')
@@ -598,18 +752,50 @@ def viewer_auth():
             return '', 403
 
     resp = make_response('', 204)
+    if same_page_key(asked.path) in map(same_page_key, filter(None, (row.pacs_login_paths or '').split('\n'))):
+        # The PACS's own login page: never for patients, who could try accounts on it.
+        if request.headers.get('X-Original-Method') != 'GET':
+            return '', 403
+        resp.headers['X-Pacs-Target'] = _VIEWER_ENDED_URL
+        return resp
     resp.headers['X-Pacs-Target'] = row.pacs_origin or origin
     if (row.pacs_location and request.headers.get('X-Original-Method') == 'GET'
-            and _same_page(asked.path, urlsplit(row.pacs_location).path)):
+            and same_page_key(asked.path) == same_page_key(urlsplit(row.pacs_location).path)):
         # Its relative links and scripts need the exact address, study included.
         exact = asked.query and asked.path == urlsplit(row.pacs_location).path
         resp.headers['X-Pacs-Target'] = _VIEWER_PAGE_URL + ('' if exact else '?move=1')
     return resp
 
 
-def _same_page(a, b):
-    """Windows PACS servers ignore case and a final slash."""
-    return unquote(a).lower().rstrip('/') == unquote(b).lower().rstrip('/')
+@portal_bp.route("/portal/viewer-frame")
+def viewer_frame():
+    """
+    Viewer port (nginx /_rayd/images): the viewer inside a full-window frame, so
+    the address bar shows no accession. The viewer's scripts still find the
+    address they expect in their own frame.
+    """
+    config = _get_config()
+    row = _viewer_session(request.cookies.get(_VIEWER_COOKIE, ''))
+    if not row or not row.pacs_location:
+        return redirect(_portal_login_url(config))
+    return render_template("portal_viewer_frame.html", hospital=config.get('hospital_name'), location=row.pacs_location)
+
+
+@portal_bp.route("/portal/viewer-ended")
+def viewer_ended():
+    """Shown instead of the PACS login page: after "Sign out", or when the PACS session ended."""
+    row = _viewer_session(request.headers.get('X-Rayd-Viewer', ''))
+    if not row:
+        return '', 404
+    if request.headers.get('Sec-Fetch-Dest') in ('document', 'iframe', 'frame'):    # not an icon or a script
+        db.session.execute(text("DELETE FROM portal_viewer_sessions WHERE id = :id"), {"id": row.id})
+        db.session.commit()
+    config = _get_config()
+    page = make_response(_notice(config, "Your viewing session has ended",
+                                 "To see your images again, open your link again." if link_access(config)
+                                 else "To see your images again, log in again."))
+    page.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    return page
 
 
 @portal_bp.route("/portal/viewer-page")

@@ -3,7 +3,7 @@ routes/portal_admin.py
 ----------------------
 Admin management for the patient portal:
   - /admin/portal          → user list, search, status toggle
-  - /admin/portal/reset/<id> → reset password + resend WhatsApp
+  - /admin/portal/reset/<id> → new personal link (or password), old ones cancelled, WhatsApp
   - /admin/portal/config   → edit portal_config settings
 
 Wire up in registry.py:
@@ -22,7 +22,8 @@ from db import db, user_has_page
 from routes.portal_bp import (_generate_password, _send_whatsapp, _get_config,
                               PORTAL_ENCRYPTED_KEYS, viewer_link_ttl,
                               build_viewer_link, build_pacs_login_url, pacs_template_parts,
-                              _parse_pid_from_hl7, VIEWER_PROXY_PORT)
+                              _parse_pid_from_hl7, VIEWER_PROXY_PORT,
+                              link_access, portal_link_days, revoke_study_links, send_study_link)
 
 logger = logging.getLogger("PORTAL_ADMIN")
 portal_admin_bp = Blueprint("portal_admin", __name__)
@@ -92,6 +93,7 @@ def portal_users():
     """)).mappings().fetchone()
 
     return render_template("portal_admin.html",
+                           links=link_access(_get_config()),
                            users=users,
                            stats=stats,
                            search=search,
@@ -115,8 +117,14 @@ def reset_password(user_id):
     if not row:
         return jsonify({"success": False, "error": "User not found"}), 404
 
+    config = _get_config()
+    if link_access(config):
+        revoke_study_links(user_id)
+        sent, error, link = send_study_link(user_id, row['accession_number'], config)
+        return jsonify({"success": bool(link), "error": error, "new_link": link,
+                        "whatsapp_sent": sent, "whatsapp_error": error})
+
     new_password = _generate_password()
-    config       = _get_config()
 
     from werkzeug.security import generate_password_hash
     new_hash = generate_password_hash(new_password, method='pbkdf2:sha256')
@@ -138,9 +146,7 @@ def reset_password(user_id):
     wa_error   = None
     if row['phone']:
         wa_success, wa_error = _send_whatsapp(
-            row['phone'], row['mrn'], new_password,
-            row['accession_number'], config
-        )
+            row['phone'], row['mrn'], config, password=new_password)
         if wa_success:
             db.session.execute(text("""
                 UPDATE patient_portal_users
@@ -193,6 +199,11 @@ def resend_whatsapp(user_id):
         return jsonify({"success": False, "error": "No phone number on file"}), 400
 
     config = _get_config()
+    if link_access(config):
+        # A new link too (the old address is not stored); earlier links keep working.
+        sent, error, _ = send_study_link(user_id, row['accession_number'], config)
+        return jsonify({"success": sent, "error": error})
+
     # Re-send requires a new password since we never store plaintext.
     new_password = _generate_password()
     from werkzeug.security import generate_password_hash
@@ -202,9 +213,7 @@ def resend_whatsapp(user_id):
     """), {"h": generate_password_hash(new_password, method='pbkdf2:sha256'), "id": user_id})
     db.session.commit()
     success, error = _send_whatsapp(
-        row['phone'], row['mrn'], new_password,
-        row['accession_number'], config
-    )
+        row['phone'], row['mrn'], config, password=new_password)
 
     if success:
         db.session.execute(text("""
@@ -230,13 +239,10 @@ def test_whatsapp():
         return jsonify({"success": False, "error": "No phone number provided"})
 
     config = _get_config()
-    success, error = _send_whatsapp(
-        phone=phone,
-        mrn="TEST",
-        password=_generate_password(),
-        accession="TEST-001",
-        config=config
-    )
+    # A sample only: the link and the password open nothing.
+    access = ({"link": f"{(config.get('portal_base_url') or '').rstrip('/')}/portal/v/TEST"} if link_access(config)
+              else {"password": _generate_password()})
+    success, error = _send_whatsapp(phone, "TEST", config, **access)
     return jsonify({"success": success, "error": error})
 
 _PORTAL_CONFIG_ALLOWED_KEYS = frozenset({
@@ -244,7 +250,7 @@ _PORTAL_CONFIG_ALLOWED_KEYS = frozenset({
     'viewer_url_template', 'viewer_signing_secret', 'viewer_link_ttl_seconds',
     'pacs_url_template', 'pacs_username', 'pacs_password', 'pacs_proxy_public_url',
     'twilio_account_sid', 'twilio_auth_token', 'twilio_whatsapp_from',
-    'portal_base_url',
+    'portal_base_url', 'patient_access', 'portal_link_days',
     'whatsapp_message_template', 'whatsapp_message_template_ar',
 })
 _VIEWER_TEMPLATE_REQUIRED = ('{accession}', '{expires}', '{signature}')
@@ -285,6 +291,17 @@ def _config_errors(values):
     ttl = values.get('viewer_link_ttl_seconds', '')
     if ttl and not (ttl.isdigit() and 30 <= int(ttl) <= 3600):
         errors.append("Viewer link lifetime must be between 30 and 3600 seconds.")
+    days = values.get('portal_link_days', '')
+    if days and not (days.isdigit() and 1 <= int(days) <= 365):
+        errors.append("Patient links must stay valid between 1 and 365 days.")
+    access = values.get('patient_access', '')
+    if access not in ('', 'link', 'password'):
+        errors.append("Patient access must be a personal link or a username and password.")
+    message = values.get('whatsapp_message_template', '')
+    if message and access == 'link' and '{link}' not in message:
+        errors.append("The WhatsApp message must contain {link}.")
+    if message and access == 'password' and '{password}' not in message:
+        errors.append("The WhatsApp message must contain {password}.")
     for key in ('portal_base_url', 'hospital_logo_url', 'pacs_proxy_public_url'):
         v = values.get(key, '')
         if v and not (re.match(r'^https?://', v, re.I) or (key == 'hospital_logo_url' and v.startswith('/static/'))):
@@ -332,6 +349,8 @@ def portal_config():
     cfg = {k: ('' if k in PORTAL_ENCRYPTED_KEYS else (v or '')) for k, v in rows}
     secret_set = {k: bool(v) for k, v in rows if k in PORTAL_ENCRYPTED_KEYS}
     cfg['viewer_link_ttl_seconds'] = str(viewer_link_ttl(cfg))
+    cfg['portal_link_days'] = str(portal_link_days(cfg))
+    cfg['patient_access'] = 'link' if link_access(cfg) else 'password'
     return render_template("portal_config.html", cfg=cfg, secret_set=secret_set)
 
 
@@ -471,7 +490,7 @@ def _dry_run_hl7(message):
 
     add(True, "Message type", "PACS study completion (SCN: ORC-1 SC, ORC-5 CM)" if scn
         else f"{parsed.get('message_type')} (order)")
-    add(bool(mrn), "MRN = patient username", mrn or "missing (PID-3): no portal account would be created")
+    add(bool(mrn), "Patient ID (MRN)", mrn or "missing (PID-3): no portal account would be created")
     add(None, "Patient name", name or "—")
     add(bool(acc), "Accession", acc or "missing (ORC-3 / OBR-3): the viewer could not open a study")
     add(None, "Procedure", " ".join(filter(None, [parsed.get("procedure_code"), parsed.get("procedure_text"),
@@ -479,13 +498,31 @@ def _dry_run_hl7(message):
     if mrn:
         existing = db.session.execute(text(
             "SELECT accession_number FROM patient_portal_users WHERE mrn = :m"), {"m": mrn}).fetchone()
-        if existing and seen:
+        twilio = all((config.get(k) or "").strip() for k in ("twilio_account_sid", "twilio_auth_token", "twilio_whatsapp_from"))
+        if link_access(config):
+            row = db.session.execute(text("""
+                SELECT u.phone, u.is_active, EXISTS (SELECT 1 FROM portal_links l WHERE l.portal_user_id = u.id
+                       AND l.accession_number = :a AND l.sent_at IS NOT NULL) AS sent
+                FROM patient_portal_users u WHERE u.mrn = :m"""), {"m": mrn, "a": acc}).fetchone()
+            to = phone or (row.phone if row else None)
+            base = (config.get("portal_base_url") or "").strip()
+            if existing and (seen or (row and row.sent)):
+                add(None, "Patient link", "this study was already received — nothing would be sent")
+            elif row and not row.is_active:
+                add(False, "Patient link", "the patient is deactivated — nothing would be sent")
+            elif not to:
+                add(False, "Patient link", "no phone in PID-13 or on file: the patient would get no link")
+            else:
+                add(None, "Patient link", f"a link to this study would be sent by WhatsApp to {to}, "
+                                          f"valid {portal_link_days(config)} days")
+                add(bool(base), "Portal Base URL", base or "not set: no link can be made")
+                add(twilio, "WhatsApp", "Twilio configured" if twilio else "Twilio not configured: the message would not be sent")
+        elif existing and seen:
             add(None, "Portal account", "exists, and this study was already received — nothing would change")
         elif existing:
             add(None, "Portal account", f"exists — accession would change from {existing[0] or '—'} to {acc or '—'}; "
                                         "password unchanged, no WhatsApp")
         elif phone:
-            twilio = all((config.get(k) or "").strip() for k in ("twilio_account_sid", "twilio_auth_token", "twilio_whatsapp_from"))
             add(None, "Portal account", f"new — a password would be generated and sent by WhatsApp to {phone}")
             add(twilio, "WhatsApp", "Twilio configured" if twilio else "Twilio not configured: the message would not be sent")
         else:

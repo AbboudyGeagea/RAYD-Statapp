@@ -403,10 +403,25 @@
                         </div>
                         <div>
                             <div class="cfg-card-title">WhatsApp Integration</div>
-                            <div class="cfg-card-desc">Twilio credentials for sending patient credentials via WhatsApp</div>
+                            <div class="cfg-card-desc">How patients get in, and the Twilio account that sends the message</div>
                         </div>
                     </div>
                     <div class="cfg-body space-y-4">
+                        <div class="field-row cols-2">
+                            <div>
+                                <label>Patient Access</label>
+                                <select name="cfg_patient_access" class="inp">
+                                    <option value="link" {% if cfg.patient_access == 'link' %}selected{% endif %}>Personal link, no login</option>
+                                    <option value="password" {% if cfg.patient_access == 'password' %}selected{% endif %}>Username and password</option>
+                                </select>
+                                <p class="text-[10px] text-[var(--muted)] mt-1">With a link, anyone who has the message can open that study until the link expires.</p>
+                            </div>
+                            <div>
+                                <label>Link Valid For (days)</label>
+                                <input type="number" name="cfg_portal_link_days" class="inp inp-mono" min="1" max="365" value="{{ cfg.portal_link_days }}">
+                                <p class="text-[10px] text-[var(--muted)] mt-1">Applies to links made after saving.</p>
+                            </div>
+                        </div>
                         <div class="field-row cols-2">
                             <div>
                                 <label>Twilio Account SID</label>
@@ -470,7 +485,7 @@
                         </div>
                         <div>
                             <div class="cfg-card-title">WhatsApp Message Template</div>
-                            <div class="cfg-card-desc">Sent to patients when their order is received · supports Arabic</div>
+                            <div class="cfg-card-desc">Sent when an order or a completed study is received · must contain {link} (or {password})</div>
                         </div>
                     </div>
                     <div class="cfg-body space-y-4">
@@ -504,6 +519,7 @@
                             <p class="text-[10px] font-bold text-[var(--muted)] uppercase tracking-wider mb-2">Available Variables — click to insert</p>
                             <div>
                                 <span class="var-chip" onclick="insertVar('{name}')">{name}</span>
+                                <span class="var-chip" onclick="insertVar('{link}')">{link}</span>
                                 <span class="var-chip" onclick="insertVar('{username}')">{username}</span>
                                 <span class="var-chip" onclick="insertVar('{password}')">{password}</span>
                                 <span class="var-chip" onclick="insertVar('{portal_url}')">{portal_url}</span>
@@ -630,6 +646,7 @@
         const hospitalName = document.querySelector('[name="cfg_hospital_name"]').value || 'Hospital Name';
         let preview = ta.value
             .replace(/{name}/g,          'Ahmad Khalil')
+            .replace(/{link}/g,           window.location.origin + '/portal/v/kT3x…')
             .replace(/{username}/g,       'MRN123456')
             .replace(/{password}/g,       'Abc7Xyz9')
             .replace(/{portal_url}/g,     window.location.origin + '/portal')

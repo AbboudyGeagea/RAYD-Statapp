@@ -1,8 +1,7 @@
 """
-Walk the whole patient path as a browser would: portal login, ticket, viewer
+Walk the whole patient path as a browser would: personal link, ticket, viewer
 session, PACS login (done by RAYD), viewer page and its files.
-Runs in the POC app container. Env: PORTAL_URL VIEWER_URL_PUBLIC PUSER PPASS
-TPL VIEWER_PASS. Prints PASS / FAIL / WARN lines; exit code 1 on a FAIL.
+Runs in the POC app container. Env: PORTAL_URL VIEWER_URL_PUBLIC LINK TPL VIEWER_PASS. Prints PASS / FAIL / WARN lines; exit code 1 on a FAIL.
 """
 import html
 import http.client
@@ -10,7 +9,7 @@ import os
 import re
 import ssl
 import sys
-from urllib.parse import parse_qs, quote, unquote, urljoin, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
 
 E = os.environ
 PORTAL, VIEWER = E["PORTAL_URL"], E["VIEWER_URL_PUBLIC"]
@@ -79,18 +78,21 @@ def get(url, data=None):
 
 
 _, _, page = get(f"{PORTAL}/portal")
-token = re.search(r'name="csrf_token" value="([^"]+)"', page)
-code, loc, _ = get(f"{PORTAL}/portal", urlencode(
-    {"csrf_token": token.group(1) if token else "", "username": E["PUSER"], "password": E["PPASS"]}))
-out("PASS" if code == 302 and (loc or "").endswith("/portal/view") else "FAIL", f"patient login (HTTP {code})")
-
-code, loc, _ = get(f"{PORTAL}/portal/view")
-out("PASS" if (loc or "").startswith(f"{VIEWER}/_rayd/open?t=") else "FAIL", f"one-time ticket to the viewer (HTTP {code})")
+out("FAIL" if re.search(r'type="password"', page) else "PASS", "the username and password page is off")
+code, loc, _ = get(E["LINK"])
+out("PASS" if (loc or "").startswith(f"{VIEWER}/_rayd/open?t=") else "FAIL", f"the personal link opens without a login (HTTP {code})")
 url = loc
 code, loc, _ = get(url)
 if code == 502:
     out("FAIL", "RAYD could not log in to the PACS (reason below)")
 out("PASS" if code == 302 and "rayd_viewer" in cookies else "FAIL", f"RAYD logged in to the PACS, viewer session opened (HTTP {code})")
+
+if urlsplit(loc or "").path == "/_rayd/images":
+    frame_url = urljoin(url, loc)
+    code, _, page = get(frame_url)
+    inner = re.search(r'<iframe src="([^"]+)"', page)
+    out("PASS" if code == 200 and inner else "FAIL", f"the viewer opens in a frame, address bar: {urlsplit(frame_url).path} (HTTP {code})")
+    url, loc, code = frame_url, html.unescape(inner.group(1)), 302
 
 hops = 0
 while code in (301, 302, 303, 307, 308) and loc and hops < 12:

@@ -118,10 +118,10 @@
                                     <th>Patient Name</th>
                                     <th>Phone</th>
                                     <th>Accession</th>
-                                    <th>Password</th>
+                                    <th>{{ 'Link' if links else 'Password' }}</th>
                                     <th>Status</th>
                                     <th>WhatsApp</th>
-                                    <th>Last Login</th>
+                                    <th>{{ 'Last Opened' if links else 'Last Login' }}</th>
                                     <th>Created</th>
                                     <th>Actions</th>
                                 </tr>
@@ -134,7 +134,7 @@
                                     <td class="text-slate-400">{{ u.phone or '—' }}</td>
                                     <td class="font-mono text-[11px] text-slate-400">{{ u.accession_number or '—' }}</td>
                                     <td>
-                                        {# Only hashes are stored: a password is visible here only right after a reset. #}
+                                        {# Only hashes are stored: a password or link is visible here only right after a reset. #}
                                         <span class="pw-cell text-emerald-400" id="pw-{{ u.id }}">••••••••</span>
                                     </td>
                                     <td>
@@ -162,13 +162,13 @@
                                             <button class="btn btn-teal"
                                                     data-name="{{ u.full_name or u.mrn }}"
                                                     onclick="resetPassword({{ u.id }}, this.dataset.name)"
-                                                    title="Reset password & resend WhatsApp">
-                                                🔄 Reset
+                                                    title="{{ 'Cancel all links and send a new one' if links else 'Reset password & resend WhatsApp' }}">
+                                                🔄 {{ 'New link' if links else 'Reset' }}
                                             </button>
                                             <!-- Resend WhatsApp -->
                                             <button class="btn btn-blue"
                                                     onclick="resendWhatsapp({{ u.id }})"
-                                                    title="Resend WhatsApp with current password">
+                                                    title="{{ 'Send the link to the latest study again' if links else 'Resend WhatsApp with a new password' }}">
                                                 📱 WA
                                             </button>
                                             <!-- Toggle Active -->
@@ -221,10 +221,14 @@
         <div class="bg-[#0f172a] border border-slate-700 rounded-2xl p-8 max-w-sm w-full mx-4 text-center">
             <div class="text-3xl mb-4">🔄</div>
             <h3 class="text-white font-bold text-lg mb-2" id="modal-name">Reset Password</h3>
+            {% if links %}
+            <p class="text-slate-400 text-sm mb-6">All earlier links of this patient stop working. A new link to the latest study is made, sent by WhatsApp, and shown here so you can copy it.</p>
+            {% else %}
             <p class="text-slate-400 text-sm mb-6">A new password will be generated and sent via WhatsApp. This also unlocks an account locked by wrong passwords.</p>
+            {% endif %}
             <div class="flex gap-3 justify-center">
                 <button onclick="closeModal()" class="btn btn-red px-6 py-2">Cancel</button>
-                <button onclick="confirmReset()" class="btn btn-solid">Confirm Reset</button>
+                <button onclick="confirmReset()" class="btn btn-solid">{{ 'Make new link' if links else 'Confirm Reset' }}</button>
             </div>
         </div>
     </div>
@@ -242,7 +246,7 @@
     let resetTarget = null;
     function resetPassword(id, name) {
         resetTarget = id;
-        document.getElementById('modal-name').textContent = `Reset password for ${name}?`;
+        document.getElementById('modal-name').textContent = `{{ 'New link' if links else 'Reset password' }} for ${name}?`;
         document.getElementById('reset-modal').classList.remove('hidden');
     }
     function closeModal() {
@@ -251,13 +255,24 @@
     }
     async function confirmReset() {
         if (!resetTarget) return;
+        const target = resetTarget;     // closeModal() clears it
         closeModal();
         try {
-            const res  = await fetch(`/admin/portal/reset/${resetTarget}`, { method: 'POST' });
+            const res  = await fetch(`/admin/portal/reset/${target}`, { method: 'POST' });
             const data = await res.json();
             if (data.success) {
                 // Update visible password in table
-                const el = document.getElementById('pw-' + resetTarget);
+                const el = document.getElementById('pw-' + target);
+                if (data.new_link) {
+                    if (el) {
+                        el.textContent = data.new_link;
+                        el.style.cssText = 'user-select:all;word-break:break-all;white-space:normal;display:block;max-width:260px';
+                    }
+                    showToast(data.whatsapp_sent ? 'New link sent by WhatsApp ✓'
+                                                 : `New link made, WhatsApp not sent: ${data.whatsapp_error}. Copy it from the list.`,
+                              data.whatsapp_sent ? 'success' : 'error');
+                    return;
+                }
                 if (el) el.textContent = data.new_password;
                 const waMsg = data.whatsapp_sent ? ' · WhatsApp sent ✓' : ` · WhatsApp failed: ${data.whatsapp_error}`;
                 showToast(`Password reset to: ${data.new_password}${waMsg}`, 'success');

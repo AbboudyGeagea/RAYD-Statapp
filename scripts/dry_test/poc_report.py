@@ -17,7 +17,7 @@ for line in sys.stdin:
     if isinstance(r, dict) and "uri" in r and not r["poc"]:      # poc: the script's own walk
         rows.append(r)
 if not rows:
-    sys.exit("No browser has opened the POC yet. Log in first, then run the report again.")
+    sys.exit("No browser has opened the POC yet. Open the link first, then run the report again.")
 
 
 def names(link):

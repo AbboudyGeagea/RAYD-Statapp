@@ -4,17 +4,17 @@
 #   sudo bash scripts/poc.sh              test patients + built-in demo viewer (fully offline)
 #   sudo bash scripts/poc.sh viewer       test patient + your REAL PACS viewer (asks for its address)
 #   sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'     complete another study
-#   sudo bash scripts/poc.sh report       what the browser did (after logging in with one)
+#   sudo bash scripts/poc.sh report       what the browser did (after opening the link)
 #   sudo bash scripts/poc.sh probe        how the PACS answers the viewer link (if it asks for a login)
 #   sudo bash scripts/poc.sh stop         remove the POC
 #
-# Cycle: simulated PACS completion (SCN) → RAYD creates the account → the login
-# is shown here instead of sent → patient logs in → RAYD opens the viewer.
+# Cycle: simulated PACS completion (SCN) → RAYD makes the patient's personal link,
+# shown here instead of sent → the link opens the study in the viewer.
 #
 # Runs beside the live install in its own containers, with its own database, on
 # ports 9443 (portal) and 9444 (viewer). The live system is not used or changed.
 # Twilio is not configured in it, so it cannot message anyone. Use a TEST
-# accession: whoever has the printed login can open that study.
+# accession: whoever has the printed link can open that study.
 #
 # Unattended: POC_VIEWER_URL, POC_VIEWER_USER, POC_VIEWER_PASS, POC_ACCESSION, POC_MRN
 # answer the questions; POC_HOST, POC_PORT, POC_VIEWER_PORT set the address.
@@ -39,7 +39,7 @@ MODE="${1:-demo}"
 
 json() { docker exec -i ${PFX}_app python3 -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
 
-complete_study() {   # ACCESSION MRN NAME → SCN, account, login; sets LOGIN_PASS
+complete_study() {   # ACCESSION MRN NAME → SCN, account, personal link; sets LINK
     local acc=$1 mrn=$2 name=$3 now ack login
     [[ "$acc$mrn$name" != *[\|~\&\\]* ]] || error "Accession, MRN and name cannot contain | ~ & or \\"
     now=$(date +%Y%m%d%H%M%S)
@@ -47,13 +47,12 @@ complete_study() {   # ACCESSION MRN NAME → SCN, account, login; sets LOGIN_PA
             "$now" "$now" "$mrn" "$name" "$acc" "$acc" "$now" \
           | docker exec -i ${PFX}_app python3 /app/scripts/dry_test/hl7_send.py localhost 6661 /dev/stdin)
     [ "$ack" = AA ] || error "RAYD did not accept the completion message (ACK: $ack)."
-    login=$(docker exec -i ${PFX}_app python3 - "$mrn" < scripts/dry_test/poc_login.py) \
+    login=$(docker exec -i ${PFX}_app python3 - "$mrn" < scripts/dry_test/poc_link.py) \
         || error "No account was created. The installed RAYD may be older than this script: sudo bash update.sh"
-    LOGIN_PASS=$(json password <<<"$login")
+    LINK=$(json link <<<"$login")
     echo ""
     echo -e "  ${GREEN}Study completed:${NC} accession $acc, $(json name <<<"$login")"
-    echo -e "    Username: ${YELLOW}${mrn}${NC}"
-    echo -e "    Password: ${YELLOW}${LOGIN_PASS}${NC}"
+    echo -e "    Link: ${YELLOW}${LINK}${NC}"
     echo    "    WhatsApp would send (nothing is sent):"
     echo    "      $(json message <<<"$login")"
 }
@@ -141,7 +140,7 @@ fi
 
 echo ""
 info "Walking the full cycle as patient $CHECK_USER..."
-docker exec -i -e PORTAL_URL -e VIEWER_URL_PUBLIC -e TPL -e VIEWER_PASS -e PUSER="$CHECK_USER" -e PPASS="$LOGIN_PASS" \
+docker exec -i -e PORTAL_URL -e VIEWER_URL_PUBLIC -e TPL -e VIEWER_PASS -e LINK="$LINK" \
     ${PFX}_app python3 - < scripts/dry_test/poc_check.py
 RESULT=$?
 [ $RESULT -eq 0 ] || docker logs ${PFX}_app 2>&1 | grep "PACS login failed" | tail -2
@@ -149,7 +148,8 @@ RESULT=$?
 echo ""
 echo "=================================================="
 [ $RESULT -eq 0 ] && echo -e "  ${GREEN}POC READY${NC}" || echo -e "  ${RED}POC STARTED, BUT THE CYCLE FAILED${NC} (see FAIL above)"
-echo "  Open in a private window:  $PORTAL_URL/portal"
+echo "  Open in a private window:"
+echo "    $LINK"
 echo "  Accept the certificate warning (also once for port $VPORT)."
 echo "  Another study:  sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'"
 echo "  If the images do not open:  sudo bash scripts/poc.sh report"

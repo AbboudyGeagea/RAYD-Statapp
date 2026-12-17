@@ -12,12 +12,13 @@
 # changed (only read: the saved PACS Login URL). Everything is removed at the end.
 #
 # Checks:
-#   PACS viewer relay — patient login → one-time ticket → viewer session →
+#   PACS viewer relay — personal link → one-time ticket → viewer session →
 #     server-side PACS login → viewer opens; tampering refused; the PACS
 #     account never reaches the browser.
+#   Personal links — one message per study, retried if it failed, cancellable.
 #   HL7 order intake — ORM on port 6661 → ACK → order stored → portal account
 #     created; a second order updates the accession, keeps the password; the
-#     new patient opens the new study.
+#     new patient opens the new study with a username and password.
 #   PACS completion (SCN) — the same from a study completion alone; a repeated
 #     completion of an older study does not move the account back.
 set -uo pipefail
@@ -115,6 +116,7 @@ with c, c.cursor() as cur:
                    VALUES ('DRYMRN100', 'Dry Test Patient', 'DRYMRN100', %s, 'DRYACC100', TRUE)""",
                 (generate_password_hash("DryPatient1", method="pbkdf2:sha256"),))
 PY
+dq "UPDATE portal_config SET config_value = 'https://rayd-proxy' WHERE config_key = 'portal_base_url'" >/dev/null
 stack_fake_pacs
 stack_proxy rayd-proxy
 ok "test stack is up (database, RAYD, nginx, fake PACS) — private network, no ports opened"
@@ -125,7 +127,9 @@ HL7=(-v "$REPO/scripts/dry_test/hl7_send.py:/hl7_send.py:ro" -v "$TMP:/msgs:ro" 
 # ── 2. PACS viewer relay ──────────────────────────────────────────────────────
 echo ""
 echo -e "${CYAN}── PACS viewer relay ──${NC}"
-results < <(in_net -e PUSER=DRYMRN100 -e PPASS=DryPatient1 -e ACC=DRYACC100 -e MODE=full "${BROWSER[@]}")
+LINK=$(docker exec -i ${PFX}_app python3 - DRYMRN100 < scripts/dry_test/poc_link.py 2>/dev/null | grep -o 'https://[^"]*/portal/v/[A-Za-z0-9_-]*' | head -1)
+[ -n "$LINK" ] || bad "a personal link is made for the test patient"
+results < <(in_net -e LINK="$LINK" -e ACC=DRYACC100 -e MODE=full "${BROWSER[@]}")
 if log_has ${PFX}_pacs "PACS-LOGIN-OK accession=DRYACC100"; then
     ok "the PACS received the login URL from RAYD's server, with the right account and accession"
 elif log_has ${PFX}_pacs "PACS-LOGIN-REJECTED"; then
@@ -133,6 +137,10 @@ elif log_has ${PFX}_pacs "PACS-LOGIN-REJECTED"; then
 else
     bad "the PACS never received the login URL"
 fi
+
+echo ""
+echo -e "${CYAN}── Personal links (WhatsApp replaced by a list) ──${NC}"
+results < <(docker exec -i ${PFX}_app python3 - < scripts/dry_test/link_rules.py 2>&1 | grep -E '^(PASS|FAIL)|Error')
 
 # ── 3. HL7 order intake ───────────────────────────────────────────────────────
 echo ""
@@ -177,8 +185,10 @@ import os, psycopg2; from werkzeug.security import generate_password_hash
 c = psycopg2.connect(host=os.environ['POSTGRES_HOST'], dbname=os.environ['POSTGRES_DB'], user=os.environ['POSTGRES_USER'], password=os.environ['POSTGRES_PASSWORD'])
 with c, c.cursor() as cur: cur.execute(\"UPDATE patient_portal_users SET password_hash = %s WHERE mrn = 'DRYMRN200'\", (generate_password_hash('DryPatient2', method='pbkdf2:sha256'),))
 " >/dev/null 2>&1
-echo -e "  ${CYAN}The HL7 patient opens the study:${NC}"
+dq "UPDATE portal_config SET config_value = 'password' WHERE config_key = 'patient_access'" >/dev/null
+echo -e "  ${CYAN}The HL7 patient opens the study, with Patient Access set to username and password:${NC}"
 results < <(in_net -e PUSER=DRYMRN200 -e PPASS=DryPatient2 -e ACC=DRYACC201 -e MODE=flow "${BROWSER[@]}")
+dq "UPDATE portal_config SET config_value = 'link' WHERE config_key = 'patient_access'" >/dev/null
 
 # ── 4. PACS study completion (SCN) ────────────────────────────────────────────
 echo ""
@@ -219,8 +229,8 @@ if [ -n "$SAMPLE" ]; then
     ROW=$(dq "SELECT mrn || ' | ' || COALESCE(full_name, '—') || ' | ' || COALESCE(phone, 'no phone') || ' | ' || COALESCE(accession_number, 'no accession') FROM patient_portal_users WHERE id > $BEFORE ORDER BY id DESC LIMIT 1")
     if [ -n "$ROW" ]; then
         ok "portal account created from your message"
-        note "username (MRN) | name | phone | accession:  $ROW"
-        [[ "$ROW" == *"no phone"* ]] && note "${YELLOW}No phone in PID-13: this patient would not receive a password by WhatsApp.${NC}"
+        note "MRN | name | phone | accession:  $ROW"
+        [[ "$ROW" == *"no phone"* ]] && note "${YELLOW}No phone in PID-13: this patient would not receive a link by WhatsApp.${NC}"
         [[ "$ROW" == *"no accession"* ]] && bad "no accession in ORC-3 / OBR-3: the viewer could not open a study"
     else
         HOOKERR=$(dq "SELECT error_message FROM portal_failed_hooks ORDER BY id DESC LIMIT 1")

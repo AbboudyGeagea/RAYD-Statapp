@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">   {# the address can be a personal link: keep it out of logs #}
+    <meta name="robots" content="noindex">
+    <title>{{ config.get('hospital_name') or 'Radiology images' }}</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #f0f4f8; color: #1a2332; min-height: 100vh; margin: 0;
+               display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+        main { background: #fff; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.08); max-width: 420px; padding: 36px 32px; text-align: center; }
+        img { max-width: 96px; max-height: 96px; margin-bottom: 16px; }
+        h1 { font-size: 18px; margin: 0 0 12px; }
+        p { font-size: 15px; line-height: 1.6; margin: 0; color: #475569; }
+    </style>
+</head>
+<body>
+<main>
+    {% if config.get('hospital_logo_url') %}<img src="{{ config.get('hospital_logo_url') }}" alt="">{% endif %}
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+</main>
+</body>
+</html>
