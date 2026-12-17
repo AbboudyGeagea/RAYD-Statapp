@@ -58,6 +58,8 @@ if [ "$MODE" = full ]; then
 
     req -H "X-Rayd-Auth-Request: 1" "$P/portal/viewer-auth"
     [ "$CODE" = 404 ] && pass "the internal viewer check is closed on the portal port" || fail "internal viewer check on 443 (HTTP $CODE)"
+    req "$P/portal/viewer-page"
+    [ "$CODE" = 404 ] && pass "the internal viewer page is closed on the portal port" || fail "internal viewer page on 443 (HTTP $CODE)"
     req "$V/_rayd/auth"
     [ "$CODE" = 404 ] && pass "the internal viewer check is closed on the viewer port" || fail "internal viewer check on 8443 (HTTP $CODE)"
 fi

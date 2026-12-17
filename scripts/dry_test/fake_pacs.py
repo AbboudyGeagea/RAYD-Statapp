@@ -5,8 +5,10 @@ host replaced), with the dry-test account DRY_USER / DRY_PASS.
 
   login URL     -> 302 to <path>/dry-login with the same query (account included)
   dry-login ok  -> session cookie, 302 to <path>/dry-viewer.html, same query again
-  viewer pages  -> need that cookie; the page repeats its own query, as real
-                   viewers do, so an account left in the address shows up in it
+  viewer page   -> needs that cookie AND the account in its own link, every time,
+                   or it goes back to the login; repeats its link in a form. Both
+                   as a real viewer does.
+  viewer files  -> need the cookie
 Clients that are not a browser, and requests from another site's pages (Origin,
 Referer), are refused, also as real viewers do.
 Every request is printed (PACS-REQUEST ...), so the test can see what arrived.
@@ -91,6 +93,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cookies = self.headers.get("Cookie", "").split("; ")
         if "DRYPACS=opened" not in cookies:
             return self.reply(401, b"no PACS session")
+        if u.path == VIEWER and ((K_USER and q.get(K_USER) != [USER]) or (K_PASS and q.get(K_PASS) != [PASS])):
+            print("PACS-PAGE-WITHOUT-ACCOUNT", flush=True)
+            return self.reply(302, headers=[("Location", f"{LOGIN}?ReturnUrl=x")])
         if u.path == VIEWER:
             acc = q.get(K_ACC, ["missing"])[0]
             page = PAGE.replace("@ACC@", html.escape(acc)).replace("@QUERY@", html.escape(u.query))

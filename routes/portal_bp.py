@@ -28,7 +28,9 @@ e.g. https://pacs/Portal?user_name=..&password=..&accession_number=..):
     becomes a viewer session cookie. At that moment RAYD logs in to the PACS
     itself (utils/pacs_login.py) and gives the browser only the opened PACS
     session and the viewer address without the account. nginx asks
-    /portal/viewer-auth on every viewer request and forwards it to the PACS.
+    /portal/viewer-auth on every viewer request and forwards it to the PACS,
+    except the viewer page itself: some viewers want the account in that page's
+    link every time, so /portal/viewer-page fetches it and removes the account.
     This mode wins over the signed link when both are configured.
 """
 
@@ -39,13 +41,13 @@ import secrets
 import string
 import hashlib
 import logging
-from urllib.parse import quote, urlsplit, parse_qs
-from flask import Blueprint, render_template, request, redirect, session, url_for, make_response
+from urllib.parse import quote, unquote, urlsplit, parse_qs
+from flask import Blueprint, current_app, render_template, request, redirect, session, url_for, make_response
 from markupsafe import escape
 from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
 from db import db
-from utils.pacs_login import open_pacs_session, PacsLoginError
+from utils.pacs_login import fetch_viewer_page, open_pacs_session, PacsLoginError
 
 logger = logging.getLogger("PATIENT_PORTAL")
 portal_bp = Blueprint("portal", __name__)
@@ -69,6 +71,7 @@ PORTAL_ENCRYPTED_KEYS = frozenset({'viewer_signing_secret', 'twilio_auth_token',
 VIEWER_PROXY_PORT       = 8443           # nginx viewer port (docker-compose.yml)
 _VIEWER_SESSION_SECONDS = 60 * 60        # how long a patient may stay in the viewer
 _VIEWER_COOKIE          = 'rayd_viewer'
+_VIEWER_PAGE_URL        = 'http://rayd-app:8080/portal/viewer-page'   # this app, as nginx names it
 
 
 def _get_config():
@@ -488,6 +491,37 @@ def portal_redirect():
     return redirect(link)
 
 
+def _pacs_request_headers():
+    """As nginx relays the viewer: same browser, same forwarded address."""
+    return {k: request.headers[k] for k in
+            ('User-Agent', 'Accept', 'Accept-Language', 'X-Real-IP', 'X-Forwarded-For', 'X-Forwarded-Proto')
+            if request.headers.get(k)}
+
+
+def _images_unavailable(config, mrn, error):
+    logger.error(f"PACS login failed for patient {_mask(mrn)}: {error}")
+    return ("<!doctype html><meta name='viewport' content='width=device-width'>"
+            "<p>Your images cannot be opened right now. Please try again in a few minutes, "
+            "or contact the radiology department.</p>"
+            f"<p><a href='{escape(_portal_login_url(config))}'>Try again</a></p>"), 502
+
+
+def _add_pacs_cookies(resp, cookies):
+    for cookie in cookies:
+        if not cookie.startswith(_VIEWER_COOKIE + '='):
+            resp.headers.add('Set-Cookie', cookie)
+
+
+def _viewer_session(token):
+    """The open viewer session behind this cookie value, or None."""
+    return db.session.execute(text("""
+        SELECT s.accession_number, s.mrn, s.pacs_origin, s.pacs_location
+        FROM portal_viewer_sessions s
+        JOIN patient_portal_users u ON u.id = s.portal_user_id
+        WHERE s.session_hash = :sh AND s.session_expires_at > NOW() AND u.is_active
+    """), {"sh": _token_hash(token)}).fetchone() if token else None
+
+
 @portal_bp.route("/portal/viewer-open")
 def viewer_open():
     """
@@ -509,34 +543,24 @@ def viewer_open():
         # Unknown, used or expired ticket: back to the portal login.
         return redirect(_portal_login_url(config))
 
-    # As nginx relays the viewer: same browser, same forwarded address.
-    headers = {k: request.headers[k] for k in
-               ('User-Agent', 'Accept', 'Accept-Language', 'X-Real-IP', 'X-Forwarded-For', 'X-Forwarded-Proto')
-               if request.headers.get(k)}
     try:
         pacs = open_pacs_session(build_pacs_login_url(config, row.accession_number, row.mrn),
-                                 config['pacs_url_template'].strip(), headers)
+                                 config['pacs_url_template'].strip(), _pacs_request_headers())
     except PacsLoginError as e:
-        logger.error(f"PACS login failed for patient {_mask(row.mrn)}: {e}")
-        return ("<!doctype html><meta name='viewport' content='width=device-width'>"
-                "<p>Your images cannot be opened right now. Please try again in a few minutes, "
-                "or contact the radiology department.</p>"
-                f"<p><a href='{escape(_portal_login_url(config))}'>Try again</a></p>"), 502
+        return _images_unavailable(config, row.mrn, e)
 
     session_token = secrets.token_urlsafe(32)
     db.session.execute(text("""
         UPDATE portal_viewer_sessions
-        SET session_hash = :sh, pacs_origin = :origin,
+        SET session_hash = :sh, pacs_origin = :origin, pacs_location = :location,
             session_expires_at = NOW() + make_interval(secs => :secs)
         WHERE id = :id
-    """), {"sh": _token_hash(session_token), "origin": pacs.origin,
+    """), {"sh": _token_hash(session_token), "origin": pacs.origin, "location": pacs.location,
            "secs": _VIEWER_SESSION_SECONDS, "id": row.id})
     db.session.commit()
 
     resp = redirect(pacs.location)
-    for cookie in pacs.cookies:
-        if not cookie.startswith(_VIEWER_COOKIE + '='):
-            resp.headers.add('Set-Cookie', cookie)
+    _add_pacs_cookies(resp, pacs.cookies)
     resp.set_cookie(_VIEWER_COOKIE, session_token, max_age=_VIEWER_SESSION_SECONDS,
                     secure=True, httponly=True, samesite='Lax', path='/')
     return resp
@@ -549,27 +573,20 @@ def viewer_auth():
     nginx answers 404 for this path from outside and strips the marker header
     from every public request.
 
-    204 + X-Pacs-Target: the PACS origin nginx forwards the request to, with
-    the browser's own path and query.
+    204 + X-Pacs-Target: where nginx forwards the request. The PACS origin, with
+    the browser's own path and query, or viewer_page below for the viewer page.
     """
     if request.headers.get('X-Rayd-Auth-Request') != '1':
         return '', 404
 
-    token = request.cookies.get(_VIEWER_COOKIE, '')
-    if not token:
-        return '', 401
-    row = db.session.execute(text("""
-        SELECT s.accession_number, s.mrn, s.pacs_origin
-        FROM portal_viewer_sessions s
-        JOIN patient_portal_users u ON u.id = s.portal_user_id
-        WHERE s.session_hash = :sh AND s.session_expires_at > NOW() AND u.is_active
-    """), {"sh": _token_hash(token)}).fetchone()
-    template = _config_value('pacs_url_template').strip()
-    if not row or not template:
+    row = _viewer_session(request.cookies.get(_VIEWER_COOKIE, ''))
+    template = _config_value('pacs_url_template').strip() if row else ''
+    if not template:
         return '', 401
 
     origin, _, id_keys = pacs_template_parts(template)
-    query = parse_qs(urlsplit(request.headers.get('X-Original-URI', '')).query, keep_blank_values=True)
+    asked = urlsplit(request.headers.get('X-Original-URI', ''))
+    query = parse_qs(asked.query, keep_blank_values=True)
 
     # The PACS session belongs to the portal's shared account: a request
     # naming another accession or MRN could open someone else's study.
@@ -582,6 +599,51 @@ def viewer_auth():
 
     resp = make_response('', 204)
     resp.headers['X-Pacs-Target'] = row.pacs_origin or origin
+    if (row.pacs_location and request.headers.get('X-Original-Method') == 'GET'
+            and _same_page(asked.path, urlsplit(row.pacs_location).path)):
+        # Its relative links and scripts need the exact address, study included.
+        exact = asked.query and asked.path == urlsplit(row.pacs_location).path
+        resp.headers['X-Pacs-Target'] = _VIEWER_PAGE_URL + ('' if exact else '?move=1')
+    return resp
+
+
+def _same_page(a, b):
+    """Windows PACS servers ignore case and a final slash."""
+    return unquote(a).lower().rstrip('/') == unquote(b).lower().rstrip('/')
+
+
+@portal_bp.route("/portal/viewer-page")
+def viewer_page():
+    """
+    The viewer page, fetched with the account in its link and returned without
+    it. Reached only through the viewer port (nginx passes the viewer cookie in
+    X-Rayd-Viewer). The study is the session's own: the browser's query is not used.
+    """
+    row = _viewer_session(request.headers.get('X-Rayd-Viewer', ''))
+    if not row or not row.pacs_location:
+        return '', 404
+    if request.args.get('move'):
+        return redirect(row.pacs_location)
+    config = _get_config()
+    if not pacs_proxy_enabled(config):
+        return '', 404
+    db.session.commit()     # frees the connection while the PACS answers
+
+    cookies = {k: v for k, v in (c.split('=', 1) for c in (request.headers.get('Cookie') or '').split('; ') if '=' in c)
+               if k not in (_VIEWER_COOKIE, current_app.config.get('SESSION_COOKIE_NAME', 'session'))}
+    try:
+        page = fetch_viewer_page(row.pacs_origin, row.pacs_location,
+                                 build_pacs_login_url(config, row.accession_number, row.mrn),
+                                 config['pacs_url_template'].strip(), _pacs_request_headers(), cookies)
+    except PacsLoginError as e:
+        return _images_unavailable(config, row.mrn, e)
+    resp = make_response(page.body)
+    del resp.headers['Content-Type']
+    for k, v in page.headers:
+        resp.headers.add(k, v)
+    resp.headers.setdefault('Content-Type', 'text/html; charset=utf-8')
+    resp.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    _add_pacs_cookies(resp, page.cookies)
     return resp
 
 
