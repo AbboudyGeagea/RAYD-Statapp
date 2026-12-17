@@ -126,9 +126,9 @@ HL7=(-v "$REPO/scripts/dry_test/hl7_send.py:/hl7_send.py:ro" -v "$TMP:/msgs:ro" 
 echo ""
 echo -e "${CYAN}── PACS viewer relay ──${NC}"
 results < <(in_net -e PUSER=DRYMRN100 -e PPASS=DryPatient1 -e ACC=DRYACC100 -e MODE=full "${BROWSER[@]}")
-if docker logs ${PFX}_pacs 2>&1 | grep -q "PACS-LOGIN-OK accession=DRYACC100"; then
+if log_has ${PFX}_pacs "PACS-LOGIN-OK accession=DRYACC100"; then
     ok "the PACS received the login URL from RAYD's server, with the right account and accession"
-elif docker logs ${PFX}_pacs 2>&1 | grep -q "PACS-LOGIN-REJECTED"; then
+elif log_has ${PFX}_pacs "PACS-LOGIN-REJECTED"; then
     bad "the fake PACS rejected the login URL RAYD built (check {username}/{password} in the PACS Login URL)"
 else
     bad "the PACS never received the login URL"

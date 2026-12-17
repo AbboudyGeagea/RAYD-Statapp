@@ -4,6 +4,10 @@
 
 dq() { docker exec ${PFX}_db psql -U etl_user -d etl_db -tAc "$1" 2>/dev/null | tr -d '\r'; }
 
+# log_has CONTAINER TEXT. Not "docker logs | grep -q": grep stops at the first
+# match, docker logs then dies on the closed pipe, and pipefail reports "not found".
+log_has() { [[ "$(docker logs "$1" 2>&1 | tr -d '\0')" == *"$2"* ]]; }
+
 stack_down() {
     docker rm -fv ${PFX}_proxy ${PFX}_pacs ${PFX}_app ${PFX}_db >/dev/null 2>&1
     docker network rm $NET >/dev/null 2>&1
@@ -20,7 +24,7 @@ stack_find_image() {   # RAYD_DRY_IMAGE=<image> tests another build instead of t
 }
 
 _schema_loaded() {   # init finished and the schema answers (settings starts empty: test the table, not a row)
-    docker logs ${PFX}_db 2>&1 | grep -q "init process complete" \
+    log_has ${PFX}_db "init process complete" \
         && [ "$(dq "SELECT to_regclass('public.settings') IS NOT NULL")" = t ]
 }
 
@@ -47,7 +51,10 @@ stack_app() {
         docker logs ${PFX}_app 2>&1 | tail -30
         error "The test app did not start (log above)."
     fi
-    docker logs ${PFX}_app 2>&1 | grep -q "License tier: portal" || error "The test app did not start in portal mode."
+    if ! log_has ${PFX}_app "License tier: portal"; then
+        docker logs ${PFX}_app 2>&1 | grep -i "licen[sc]e" | tail -5
+        error "The test app did not start in portal mode (its licence lines are above)."
+    fi
 }
 
 stack_settings() {   # needs exported TPL VIEWER_USER VIEWER_PASS; optional PORTAL_URL VIEWER_URL_PUBLIC
