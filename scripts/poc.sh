@@ -126,6 +126,7 @@ info "Walking the full cycle as patient $CHECK_USER..."
 docker exec -i -e PORTAL_URL -e VIEWER_URL_PUBLIC -e TPL -e VIEWER_PASS -e PUSER="$CHECK_USER" -e PPASS="$LOGIN_PASS" \
     ${PFX}_app python3 - < scripts/dry_test/poc_check.py
 RESULT=$?
+[ $RESULT -eq 0 ] || docker logs ${PFX}_app 2>&1 | grep "PACS login failed" | tail -2
 
 echo ""
 echo "=================================================="

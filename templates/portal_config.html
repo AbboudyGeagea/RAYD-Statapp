@@ -336,8 +336,8 @@
                         <div class="contract">
                             <p class="font-bold mb-1">How it works</p>
                             <p>After login the patient gets a one-time link to the viewer port, then a viewer session of 60 minutes.
-                               Every viewer request is checked against that session and relayed to the PACS; the first one is the login URL above,
-                               sent by the server. A request naming another accession or MRN is refused.
+                               RAYD logs in to the PACS with the login URL above, on the server; the patient's browser gets only the opened session.
+                               Every viewer request is then checked and relayed to the PACS. A request naming another accession or MRN is refused.
                                The PACS session belongs to the account above: give it the fewest rights the PACS allows.</p>
                         </div>
                     </div>

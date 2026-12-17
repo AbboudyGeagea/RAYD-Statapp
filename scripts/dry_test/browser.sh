@@ -7,7 +7,7 @@ P=https://rayd-proxy; V=https://rayd-proxy:8443
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; }
 req() {   # one request, no redirect following; sets CODE and LOC; keeps all the browser saw
-    curl -sk -b "$J" -c "$J" -D /tmp/h -o /tmp/b "$@"
+    curl -sk -A "Mozilla/5.0 (dry test)" -b "$J" -c "$J" -D /tmp/h -o /tmp/b "$@"
     cat /tmp/h /tmp/b >> "$SEEN"
     CODE=$(awk 'NR==1{print $2}' /tmp/h)
     LOC=$(grep -i '^location:' /tmp/h | head -1 | cut -d' ' -f2- | tr -d '\r')
@@ -25,12 +25,10 @@ else fail "portal sends the patient to the viewer port (HTTP $CODE, went to: ${L
 TICKET_URL=$LOC
 
 req "$TICKET_URL"
-if [[ "$LOC" == *"rayd_start=1" ]] && grep -qi '^set-cookie: rayd_viewer=' /tmp/h; then pass "ticket opens a viewer session"
-else fail "ticket opens a viewer session (HTTP $CODE)"; exit 0; fi
-
-req "$(abs "$LOC")"
-if [ "$CODE" = 302 ] && [ -n "$LOC" ] && [[ "$LOC" != *dry-pacs* ]]; then pass "RAYD logs in to the PACS server-side; the PACS answer comes back through RAYD"
-else fail "RAYD logs in to the PACS (HTTP $CODE, Location: ${LOC:-none}) — see the PACS lines below"; exit 0; fi
+if [ "$CODE" = 302 ] && grep -qi '^set-cookie: rayd_viewer=' /tmp/h; then pass "ticket opens a viewer session"
+else fail "ticket opens a viewer session (HTTP $CODE: RAYD could not log in to the PACS)"; exit 0; fi
+if grep -qi '^set-cookie: DRYPACS=' /tmp/h && [[ "$LOC" == /*"$ACC_KEY=$ACC"* ]]; then pass "RAYD logs in to the PACS server-side and hands over only the opened session"
+else fail "RAYD hands over the PACS session (Location: ${LOC:-none})"; exit 0; fi
 
 VIEWER_URL=$(abs "$LOC")
 req "$VIEWER_URL"

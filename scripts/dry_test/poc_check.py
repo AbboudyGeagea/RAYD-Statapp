@@ -87,7 +87,9 @@ code, loc, _ = get(f"{PORTAL}/portal/view")
 out("PASS" if (loc or "").startswith(f"{VIEWER}/_rayd/open?t=") else "FAIL", f"one-time ticket to the viewer (HTTP {code})")
 url = loc
 code, loc, _ = get(url)
-out("PASS" if code == 302 and "rayd_start=1" in (loc or "") else "FAIL", f"viewer session opened (HTTP {code})")
+if code == 502:
+    out("FAIL", "RAYD could not log in to the PACS (reason below)")
+out("PASS" if code == 302 and "rayd_viewer" in cookies else "FAIL", f"RAYD logged in to the PACS, viewer session opened (HTTP {code})")
 
 hops = 0
 while code in (301, 302, 303, 307, 308) and loc and hops < 12:

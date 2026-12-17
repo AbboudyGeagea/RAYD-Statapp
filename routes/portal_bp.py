@@ -25,11 +25,11 @@ PACS relay (for a viewer that only opens from a login URL it cannot sign-check,
 e.g. https://pacs/Portal?user_name=..&password=..&accession_number=..):
     Set pacs_url_template (+ pacs_username / pacs_password). After login the
     patient gets a one-time ticket on the viewer port (nginx, 8443), which
-    becomes a viewer session cookie. nginx asks /portal/viewer-auth on every
-    viewer request and forwards it to the PACS; for the first one it sends the
-    login URL itself, server to server. The patient's browser only ever sees
-    the PACS's answer, never the account or its password. This mode wins over
-    the signed link when both are configured.
+    becomes a viewer session cookie. At that moment RAYD logs in to the PACS
+    itself (utils/pacs_login.py) and gives the browser only the opened PACS
+    session and the viewer address without the account. nginx asks
+    /portal/viewer-auth on every viewer request and forwards it to the PACS.
+    This mode wins over the signed link when both are configured.
 """
 
 import re
@@ -41,9 +41,11 @@ import hashlib
 import logging
 from urllib.parse import quote, urlsplit, parse_qs
 from flask import Blueprint, render_template, request, redirect, session, url_for, make_response
+from markupsafe import escape
 from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
 from db import db
+from utils.pacs_login import open_pacs_session, PacsLoginError
 
 logger = logging.getLogger("PATIENT_PORTAL")
 portal_bp = Blueprint("portal", __name__)
@@ -67,7 +69,6 @@ PORTAL_ENCRYPTED_KEYS = frozenset({'viewer_signing_secret', 'twilio_auth_token',
 VIEWER_PROXY_PORT       = 8443           # nginx viewer port (docker-compose.yml)
 _VIEWER_SESSION_SECONDS = 60 * 60        # how long a patient may stay in the viewer
 _VIEWER_COOKIE          = 'rayd_viewer'
-_VIEWER_START_ARG       = 'rayd_start'   # marks the request nginx turns into the PACS login
 
 
 def _get_config():
@@ -490,31 +491,52 @@ def portal_redirect():
 @portal_bp.route("/portal/viewer-open")
 def viewer_open():
     """
-    Viewer port (nginx /_rayd/open): trade the one-time ticket for a viewer
-    session cookie, then send the browser to the PACS login path marked as the
-    start request, which nginx completes with the login URL server-side.
+    Viewer port (nginx /_rayd/open): use up the one-time ticket, log in to the
+    PACS from here, then give the browser a viewer session cookie, the PACS's
+    own session cookies and the viewer address without the account.
     """
     config = _get_config()
     ticket = request.args.get('t', '')
     row = None
     if ticket and pacs_proxy_enabled(config):
-        session_token = secrets.token_urlsafe(32)
         row = db.session.execute(text("""
-            UPDATE portal_viewer_sessions
-            SET ticket_hash = NULL,
-                session_hash = :sh,
-                session_expires_at = NOW() + make_interval(secs => :secs)
+            UPDATE portal_viewer_sessions SET ticket_hash = NULL
             WHERE ticket_hash = :th AND ticket_expires_at > NOW()
-            RETURNING id
-        """), {"th": _token_hash(ticket), "sh": _token_hash(session_token),
-               "secs": _VIEWER_SESSION_SECONDS}).fetchone()
-        db.session.commit()
+            RETURNING id, accession_number, mrn
+        """), {"th": _token_hash(ticket)}).fetchone()
+        db.session.commit()     # also frees the connection during the PACS login
     if not row:
         # Unknown, used or expired ticket: back to the portal login.
         return redirect(_portal_login_url(config))
 
-    _, path, _ = pacs_template_parts(config['pacs_url_template'])
-    resp = redirect(f"{path}?{_VIEWER_START_ARG}=1")
+    # As nginx relays the viewer: same browser, same forwarded address.
+    headers = {k: request.headers[k] for k in
+               ('User-Agent', 'Accept', 'Accept-Language', 'X-Real-IP', 'X-Forwarded-For', 'X-Forwarded-Proto')
+               if request.headers.get(k)}
+    try:
+        pacs = open_pacs_session(build_pacs_login_url(config, row.accession_number, row.mrn),
+                                 config['pacs_url_template'].strip(), headers)
+    except PacsLoginError as e:
+        logger.error(f"PACS login failed for patient {_mask(row.mrn)}: {e}")
+        return ("<!doctype html><meta name='viewport' content='width=device-width'>"
+                "<p>Your images cannot be opened right now. Please try again in a few minutes, "
+                "or contact the radiology department.</p>"
+                f"<p><a href='{escape(_portal_login_url(config))}'>Try again</a></p>"), 502
+
+    session_token = secrets.token_urlsafe(32)
+    db.session.execute(text("""
+        UPDATE portal_viewer_sessions
+        SET session_hash = :sh, pacs_origin = :origin,
+            session_expires_at = NOW() + make_interval(secs => :secs)
+        WHERE id = :id
+    """), {"sh": _token_hash(session_token), "origin": pacs.origin,
+           "secs": _VIEWER_SESSION_SECONDS, "id": row.id})
+    db.session.commit()
+
+    resp = redirect(pacs.location)
+    for cookie in pacs.cookies:
+        if not cookie.startswith(_VIEWER_COOKIE + '='):
+            resp.headers.add('Set-Cookie', cookie)
     resp.set_cookie(_VIEWER_COOKIE, session_token, max_age=_VIEWER_SESSION_SECONDS,
                     secure=True, httponly=True, samesite='Lax', path='/')
     return resp
@@ -527,9 +549,8 @@ def viewer_auth():
     nginx answers 404 for this path from outside and strips the marker header
     from every public request.
 
-    204 + X-Pacs-Target: where nginx forwards the request. That is the PACS
-    origin (nginx keeps the browser's path), or for the start request the full
-    login URL with the account in it. The header never reaches the browser.
+    204 + X-Pacs-Target: the PACS origin nginx forwards the request to, with
+    the browser's own path and query.
     """
     if request.headers.get('X-Rayd-Auth-Request') != '1':
         return '', 404
@@ -538,7 +559,7 @@ def viewer_auth():
     if not token:
         return '', 401
     row = db.session.execute(text("""
-        SELECT s.accession_number, s.mrn
+        SELECT s.accession_number, s.mrn, s.pacs_origin
         FROM portal_viewer_sessions s
         JOIN patient_portal_users u ON u.id = s.portal_user_id
         WHERE s.session_hash = :sh AND s.session_expires_at > NOW() AND u.is_active
@@ -550,23 +571,17 @@ def viewer_auth():
     origin, _, id_keys = pacs_template_parts(template)
     query = parse_qs(urlsplit(request.headers.get('X-Original-URI', '')).query, keep_blank_values=True)
 
-    if query.get(_VIEWER_START_ARG) == ['1']:
-        # nginx replaces the whole request with this URL: nothing the browser
-        # put in its own query reaches the PACS.
-        target = build_pacs_login_url(_get_config(), row.accession_number, row.mrn)
-    else:
-        # The PACS session belongs to the portal's shared account: a request
-        # naming another accession or MRN could open someone else's study.
-        own = {'accession': row.accession_number or '', 'mrn': row.mrn or ''}
-        for key, values in query.items():
-            kind = id_keys.get(key.lower())
-            if kind and any(v != own[kind] for v in values):
-                logger.warning("Viewer request naming another %s refused", kind)
-                return '', 403
-        target = origin
+    # The PACS session belongs to the portal's shared account: a request
+    # naming another accession or MRN could open someone else's study.
+    own = {'accession': row.accession_number or '', 'mrn': row.mrn or ''}
+    for key, values in query.items():
+        kind = id_keys.get(key.lower())
+        if kind and any(v != own[kind] for v in values):
+            logger.warning("Viewer request naming another %s refused", kind)
+            return '', 403
 
     resp = make_response('', 204)
-    resp.headers['X-Pacs-Target'] = target
+    resp.headers['X-Pacs-Target'] = row.pacs_origin or origin
     return resp
 
 

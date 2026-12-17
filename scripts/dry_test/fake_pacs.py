@@ -3,8 +3,11 @@ Fake PACS for scripts/dry_test.sh and scripts/poc.sh. Stands in for the real vie
 study only from the login URL format in PACS_TEMPLATE (the site's own format,
 host replaced), with the dry-test account DRY_USER / DRY_PASS.
 
-  login URL ok  -> 302 to <path>/dry-viewer.html?<accession key>=ACC + session cookie
-  viewer pages  -> need that cookie
+  login URL     -> 302 to <path>/dry-login with the same query (account included)
+  dry-login ok  -> session cookie, 302 to <path>/dry-viewer.html, same query again
+  viewer pages  -> need that cookie; the page repeats its own query, as real
+                   viewers do, so an account left in the address shows up in it
+Clients that are not a browser are refused, also as real viewers do.
 Every request is printed (PACS-REQUEST ...), so the test can see what arrived.
 """
 import html
@@ -24,6 +27,7 @@ def key_for(placeholder):
 
 K_USER, K_PASS, K_ACC = key_for("{username}"), key_for("{password}"), key_for("{accession}")
 VIEWER = PATH.rstrip("/") + "/dry-viewer.html"
+LOGIN  = PATH.rstrip("/") + "/dry-login"
 SCRIPT = PATH.rstrip("/") + "/dry-viewer.js"
 
 
@@ -40,7 +44,7 @@ input{width:min(420px,80vw)}</style></head><body>
 <ellipse cx="124" cy="112" rx="13" ry="34" fill="#1c1c1c" transform="rotate(-12 124 112)"/>
 <circle cx="100" cy="76" r="19" fill="#777"/><circle cx="100" cy="172" r="7" fill="#999"/></g></svg>
 <p>Brightness <input id="level" type="range" min="40" max="220" value="100" disabled></p>
-<script src="dry-viewer.js"></script></body></html>"""
+<form action="./?@QUERY@"></form><script src="dry-viewer.js"></script></body></html>"""
 JS = """const l = document.getElementById('level'); l.disabled = false;
 l.oninput = () => { document.getElementById('img').style.filter = `brightness(${l.value}%)`; };"""
 
@@ -62,7 +66,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
         print(f"PACS-REQUEST {self.path}", flush=True)
 
+        if "Mozilla" not in self.headers.get("User-Agent", ""):
+            return self.reply(403, b"browser not supported")
         if u.path.lower() == PATH.lower() and K_ACC in q:
+            back = urllib.parse.urlencode({"ReturnUrl": self.path})
+            return self.reply(302, headers=[("Location", f"{LOGIN}?{back}&{u.query}")])
+
+        if u.path == LOGIN and K_ACC in q:
             good = (K_USER is None or q.get(K_USER) == [USER]) and (K_PASS is None or q.get(K_PASS) == [PASS])
             if not good:
                 print("PACS-LOGIN-REJECTED", flush=True)
@@ -70,19 +80,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             acc = q[K_ACC][0]
             print(f"PACS-LOGIN-OK accession={acc}", flush=True)
             return self.reply(302, headers=[
-                ("Set-Cookie", f"DRYPACS={urllib.parse.quote(acc)}; Domain=dry-pacs; Path=/; HttpOnly"),
-                ("Location", f"http://dry-pacs{VIEWER}?{urllib.parse.urlencode({K_ACC: acc})}"),
+                ("Set-Cookie", "DRYPACS=opened; Path=/; HttpOnly"),
+                ("Location", f"http://dry-pacs{VIEWER}?{u.query.split('&', 1)[1]}"),
             ])
 
-        cookie = self.headers.get("Cookie", "")
-        session = next((c.split("=", 1)[1] for c in cookie.split("; ") if c.startswith("DRYPACS=")), None)
-        if not session:
+        cookies = self.headers.get("Cookie", "").split("; ")
+        if "DRYPACS=opened" not in cookies:
             return self.reply(401, b"no PACS session")
         if u.path == VIEWER:
-            acc = urllib.parse.unquote(session)
-            return self.reply(200, PAGE.replace("@ACC@", html.escape(acc)).encode(),
-                              [("Content-Type", "text/html; charset=utf-8")])
-        if u.path == SCRIPT:
+            acc = q.get(K_ACC, ["missing"])[0]
+            page = PAGE.replace("@ACC@", html.escape(acc)).replace("@QUERY@", html.escape(u.query))
+            return self.reply(200, page.encode(), [("Content-Type", "text/html; charset=utf-8"),
+                                                   ("Set-Cookie", "DRYVIEW=1; Domain=dry-pacs; Path=/")])
+        if u.path == SCRIPT and "DRYVIEW=1" in cookies:    # RAYD must have moved that cookie to its own name
             return self.reply(200, JS.encode(), [("Content-Type", "text/javascript")])
         return self.reply(404, b"not found")
 
