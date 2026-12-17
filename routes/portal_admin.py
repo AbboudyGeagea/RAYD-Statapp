@@ -250,6 +250,16 @@ _PORTAL_CONFIG_ALLOWED_KEYS = frozenset({
 _VIEWER_TEMPLATE_REQUIRED = ('{accession}', '{expires}', '{signature}')
 
 
+def _names_rayd_itself(url, portal_base_url):
+    """True if the PACS login URL points at this RAYD: it would log in to its own login page."""
+    try:
+        u = urlsplit(url)
+        own = {request.host.split(':')[0].lower(), (urlsplit(portal_base_url or '').hostname or '')}
+        return (u.hostname or '') in own - {''} and u.port in (None, 80, 443, VIEWER_PROXY_PORT)
+    except ValueError:      # not a usable address: the format check reports it
+        return False
+
+
 def _config_errors(values):
     """Reasons the submitted settings cannot be saved (empty list = fine)."""
     errors = []
@@ -267,6 +277,8 @@ def _config_errors(values):
             errors.append("PACS login URL must start with https:// (or http://) and a fixed server name.")
         if '{accession}' not in pacs:
             errors.append("PACS login URL must contain {accession}.")
+        if _names_rayd_itself(pacs, values.get('portal_base_url')):
+            errors.append("PACS login URL is RAYD's own address. Enter the address of the PACS server.")
     secret = values.get('viewer_signing_secret', '')
     if secret and len(secret) < 32:
         errors.append("Viewer signing secret must be at least 32 characters.")
@@ -382,7 +394,7 @@ def _dry_run_pacs(accession):
         return checks
 
     add(None, "Mode", "PACS Viewer Login, relayed through RAYD")
-    errors = _config_errors({"pacs_url_template": tpl})
+    errors = _config_errors({"pacs_url_template": tpl, "portal_base_url": config.get("portal_base_url")})
     add(not errors, "PACS Login URL format", "; ".join(errors) or "valid")
 
     user, pw = config.get("pacs_username") or "", config.get("pacs_password") or ""

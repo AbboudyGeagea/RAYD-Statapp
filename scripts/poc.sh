@@ -81,6 +81,12 @@ HOST="${POC_HOST:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 if [ "$MODE" = viewer ]; then
     URL="${POC_VIEWER_URL:-}"; VIEWER_USER="${POC_VIEWER_USER:-}"; VIEWER_PASS="${POC_VIEWER_PASS:-}"; ACC="${POC_ACCESSION:-}"; MRN="${POC_MRN:-}"
     [ -n "$URL" ]         || read -r    -p "  Viewer address (IP or https://server/Portal): " URL
+    # RAYD's own address here would make it log in to its own login page.
+    V="${URL#*://}"; V="${V%%[/?]*}"; VNAME="${V%%:*}"
+    if [[ " $HOST localhost 127.0.0.1 $(hostname -I 2>/dev/null) " == *" $VNAME "* ]] \
+       && [[ " $VNAME $VNAME:80 $VNAME:443 $VNAME:8443 $VNAME:$PORT $VNAME:$VPORT " == *" $V "* ]]; then
+        error "$VNAME is this RAYD server. Enter the address of the PACS viewer."
+    fi
     [ -n "$VIEWER_USER" ] || read -r    -p "  Viewer username: " VIEWER_USER
     [ -n "$VIEWER_PASS" ] || { read -r -s -p "  Viewer password (not shown): " VIEWER_PASS; echo; }
     [ -n "$ACC" ]         || read -r    -p "  Accession of a TEST study that exists in this PACS: " ACC
@@ -97,6 +103,7 @@ if [ "$MODE" = viewer ]; then
         [[ "${URL#*://}" == */* ]] || URL="$URL/Portal"
         URL="$URL?user_name={username}&password={password}&accession_number={accession}"
     fi
+    info "Viewer address: ${URL%%\?*}"
     [[ "$URL" == *"{accession}"* ]] || error "The viewer address must contain {accession}, or be just the server name."
     TPL="$URL"
 else

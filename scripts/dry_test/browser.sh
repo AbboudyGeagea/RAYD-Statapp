@@ -19,6 +19,9 @@ TOKEN=$(curl -sk -b "$J" -c "$J" "$P/portal" | grep -o 'name="csrf_token" value=
 req -d "csrf_token=$TOKEN&username=$PUSER&password=$PPASS" "$P/portal"
 if [ "$CODE" = 302 ] && [[ "$LOC" == */portal/view ]]; then pass "patient $PUSER logs in"; else fail "patient $PUSER logs in (HTTP $CODE)"; exit 0; fi
 
+req "$P/portal/"
+[ "$CODE" = 302 ] && [ "$LOC" = /portal ] || fail "/portal/ opens the patient login (HTTP $CODE, went to: ${LOC:-nowhere})"
+
 req "$P/portal/view"
 if [[ "$LOC" == "$V/_rayd/open?t="* ]]; then pass "portal sends the patient to the viewer port with a one-time ticket"
 else fail "portal sends the patient to the viewer port (HTTP $CODE, went to: ${LOC:-nowhere})"; exit 0; fi

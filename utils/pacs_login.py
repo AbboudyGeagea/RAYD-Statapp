@@ -111,7 +111,8 @@ def open_pacs_session(login_url, template, headers):
         if 'browsernotsupported' in path.lower():
             raise PacsLoginError('the PACS does not support this browser')
         if path.lower().rstrip('/') != first.path.lower().rstrip('/') and _LOGIN_FORM.search(body):
-            raise PacsLoginError(f'the PACS stopped at its login page ({path}): check the PACS username and password')
+            raise PacsLoginError(f'{first.hostname} stopped at its login page ({path}): '
+                                 'check the PACS address, username and password')
 
         end = urlsplit(url)
         return PacsSession(f'{end.scheme}://{end.netloc}',
