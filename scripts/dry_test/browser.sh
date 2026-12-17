@@ -36,13 +36,16 @@ if [ "$CODE" = 200 ] && grep -q "DRY-VIEWER-OK accession=$ACC" /tmp/b; then pass
 else fail "viewer opens study $ACC (HTTP $CODE)"; fi
 
 VBASE="${VIEWER_URL%%\?*}"; VBASE="${VBASE%/*}"
-req "$VBASE/dry-viewer.js"
+req -H "Origin: $V" -H "Referer: $VIEWER_URL" "$VBASE/dry-viewer.js"
 [ "$CODE" = 200 ] && pass "viewer files load through RAYD" || fail "viewer files load through RAYD (HTTP $CODE)"
 
 # ── Attacks ───────────────────────────────────────────────────────────────────
 if [ "$MODE" = full ]; then
     req "$VBASE/dry-viewer.html?$ACC_KEY=OTHER999"
     [ "$CODE" = 403 ] && pass "asking for another accession is refused" || fail "asking for another accession is refused (HTTP $CODE)"
+
+    req -H "Origin: https://other.example" "$VBASE/dry-viewer.js"
+    [ "$CODE" = 403 ] && pass "a request from another site's page is refused by the PACS" || fail "a request from another site's page is refused (HTTP $CODE)"
 
     req "$TICKET_URL"
     [[ "$LOC" == */portal ]] && pass "a used ticket does not open the viewer again" || fail "a used ticket is refused (HTTP $CODE)"

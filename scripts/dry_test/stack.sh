@@ -85,6 +85,12 @@ stack_proxy() {   # stack_proxy CERT_NAME [extra docker run options, e.g. -p 944
     cp "$REPO/nginx/conf.d/default.conf" "$TMP/conf.d/"
     # A portal published on another port: the "session over" redirect must name it.
     [ -n "${PORTAL_PORT:-}" ] && sed -i "s#https://\$host/portal#https://\$host:${PORTAL_PORT}/portal#" "$TMP/conf.d/default.conf"
+    # What "poc.sh report" reads. Only in the test stack's own container log.
+    cat > "$TMP/conf.d/00_test_log.conf" <<'LOG'
+log_format teststack escape=json '{"port":"$server_port","status":"$status","method":"$request_method","uri":"$request_uri",'
+    '"to":"$sent_http_location","set":"$upstream_http_set_cookie","cookies":"$http_cookie","poc":"$http_x_rayd_poc"}';
+LOG
+    sed -i 's#access.log combined buffer=32k flush=5s;#access.log teststack;#' "$TMP/conf.d/default.conf"
     printf '# test stack\n' > "$TMP/conf.d/staff_networks.local"
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$name" -addext "subjectAltName=$san" \
         -keyout "$TMP/certs/privkey.pem" -out "$TMP/certs/fullchain.pem" 2>/dev/null

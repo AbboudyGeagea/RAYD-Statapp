@@ -4,6 +4,7 @@
 #   sudo bash scripts/poc.sh              test patients + built-in demo viewer (fully offline)
 #   sudo bash scripts/poc.sh viewer       test patient + your REAL PACS viewer (asks for its address)
 #   sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'     complete another study
+#   sudo bash scripts/poc.sh report       what the browser did (after logging in with one)
 #   sudo bash scripts/poc.sh stop         remove the POC
 #
 # Cycle: simulated PACS completion (SCN) → RAYD creates the account → the login
@@ -64,8 +65,13 @@ case "$MODE" in
         [ $# -eq 4 ] || error "Usage: sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'"
         docker ps --format '{{.Names}}' | grep -qx ${PFX}_app || error "The POC is not running. Start it: sudo bash scripts/poc.sh"
         complete_study "$2" "$3" "$4"; echo ""; exit 0 ;;
+    report)
+        docker ps --format '{{.Names}}' | grep -qx ${PFX}_app || error "The POC is not running. Start it: sudo bash scripts/poc.sh viewer"
+        docker logs ${PFX}_proxy 2>/dev/null | docker exec -i ${PFX}_app python3 /app/scripts/dry_test/poc_report.py
+        docker logs ${PFX}_app 2>&1 | grep -E "PACS login failed|naming another" | tail -3
+        exit 0 ;;
     demo|viewer) ;;
-    *) error "Unknown option '$MODE'. Use: (nothing), viewer, scn or stop." ;;
+    *) error "Unknown option '$MODE'. Use: (nothing), viewer, scn, report or stop." ;;
 esac
 
 stack_find_image
@@ -134,6 +140,7 @@ echo "=================================================="
 echo "  Open in a private window:  $PORTAL_URL/portal"
 echo "  Accept the certificate warning (also once for port $VPORT)."
 echo "  Another study:  sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'"
+echo "  If the images do not open:  sudo bash scripts/poc.sh report"
 echo "  Remove it:      sudo bash scripts/poc.sh stop"
 echo "=================================================="
 exit $RESULT

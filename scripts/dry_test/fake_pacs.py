@@ -7,7 +7,8 @@ host replaced), with the dry-test account DRY_USER / DRY_PASS.
   dry-login ok  -> session cookie, 302 to <path>/dry-viewer.html, same query again
   viewer pages  -> need that cookie; the page repeats its own query, as real
                    viewers do, so an account left in the address shows up in it
-Clients that are not a browser are refused, also as real viewers do.
+Clients that are not a browser, and requests from another site's pages (Origin,
+Referer), are refused, also as real viewers do.
 Every request is printed (PACS-REQUEST ...), so the test can see what arrived.
 """
 import html
@@ -68,6 +69,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if "Mozilla" not in self.headers.get("User-Agent", ""):
             return self.reply(403, b"browser not supported")
+        if any(v and urllib.parse.urlsplit(v).netloc != self.headers.get("Host")
+               for v in (self.headers.get("Origin"), self.headers.get("Referer"))):
+            return self.reply(403, b"request from another site")
         if u.path.lower() == PATH.lower() and K_ACC in q:
             back = urllib.parse.urlencode({"ReturnUrl": self.path})
             return self.reply(302, headers=[("Location", f"{LOGIN}?{back}&{u.query}")])

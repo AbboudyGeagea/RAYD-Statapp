@@ -23,7 +23,8 @@ if len(SECRET) >= 6:
     NEEDLES.append(SECRET)
 # PACS viewers refuse a client that is not a known browser.
 BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
-           "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9"}
+           "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9",
+           "X-Rayd-Poc": "1"}       # keeps this walk out of "poc.sh report"
 CTX = ssl._create_unverified_context()      # the POC's own self-signed certificate
 BACKEND = {urlsplit(PORTAL).netloc: 443, urlsplit(VIEWER).netloc: 8443}
 cookies, leaks = {}, set()
