@@ -1,7 +1,7 @@
 """
-Walk the whole patient path as a browser would: personal link, ticket, viewer
-session, PACS login (done by RAYD), viewer page and its files.
-Runs in the POC app container. Env: PORTAL_URL VIEWER_URL_PUBLIC LINK TPL VIEWER_PASS. Prints PASS / FAIL / WARN lines; exit code 1 on a FAIL.
+Walk the whole patient path as a browser would: personal link, PACS login
+(done by RAYD), viewer session, viewer page and its files, all on one address.
+Runs in the POC app container. Env: PORTAL_URL LINK TPL VIEWER_PASS. Prints PASS / FAIL / WARN lines; exit code 1 on a FAIL.
 """
 import html
 import http.client
@@ -12,7 +12,7 @@ import sys
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
 
 E = os.environ
-PORTAL, VIEWER = E["PORTAL_URL"], E["VIEWER_URL_PUBLIC"]
+PORTAL = E["PORTAL_URL"]
 PACS = urlsplit(E["TPL"]).netloc
 SECRET = E.get("VIEWER_PASS", "")
 # What a leak looks like: "password=<secret>", and the bare secret when it is
@@ -25,7 +25,7 @@ BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
            "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9",
            "X-Rayd-Poc": "1"}       # keeps this walk out of "poc.sh report"
 CTX = ssl._create_unverified_context()      # the POC's own self-signed certificate
-BACKEND = {urlsplit(PORTAL).netloc: 443, urlsplit(VIEWER).netloc: 8443}
+RAYD = urlsplit(PORTAL).netloc
 cookies, leaks = {}, set()
 
 
@@ -53,9 +53,9 @@ def show(url):
 
 def get(url, data=None):
     u = urlsplit(url)
-    if u.netloc not in BACKEND:
+    if u.netloc != RAYD:
         out("FAIL", f"the browser is sent to {u.scheme}://{u.netloc}{u.path}, outside RAYD")
-    c = http.client.HTTPSConnection("rayd-proxy", BACKEND[u.netloc], context=CTX, timeout=90)
+    c = http.client.HTTPSConnection("rayd-proxy", 443, context=CTX, timeout=90)
     headers = {**BROWSER, "Host": u.netloc, "Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items())}
     if data is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -77,22 +77,18 @@ def get(url, data=None):
     return r.status, r.getheader("Location"), body
 
 
-_, _, page = get(f"{PORTAL}/portal")
+_, _, page = get(f"{PORTAL}/")
 out("FAIL" if re.search(r'type="password"', page) else "PASS", "the username and password page is off")
 code, loc, _ = get(E["LINK"])
-out("PASS" if (loc or "").startswith(f"{VIEWER}/_rayd/open?t=") else "FAIL", f"the personal link opens without a login (HTTP {code})")
-url = loc
-code, loc, _ = get(url)
 if code == 502:
     out("FAIL", "RAYD could not log in to the PACS (reason below)")
-out("PASS" if code == 302 and "rayd_viewer" in cookies else "FAIL", f"RAYD logged in to the PACS, viewer session opened (HTTP {code})")
+out("PASS" if code == 302 and "rayd_viewer" in cookies else "FAIL", f"the personal link opens without a login: RAYD logged in to the PACS (HTTP {code})")
 
-if urlsplit(loc or "").path == "/_rayd/images":
-    frame_url = urljoin(url, loc)
-    code, _, page = get(frame_url)
-    inner = re.search(r'<iframe src="([^"]+)"', page)
-    out("PASS" if code == 200 and inner else "FAIL", f"the viewer opens in a frame, address bar: {urlsplit(frame_url).path} (HTTP {code})")
-    url, loc, code = frame_url, html.unescape(inner.group(1)), 302
+url = urljoin(E["LINK"], loc)
+code, _, page = get(url)
+inner = re.search(r'<iframe src="([^"]+)"', page)
+out("PASS" if code == 200 and inner else "FAIL", f"the viewer opens in a frame, address bar: {urlsplit(url).path} (HTTP {code})")
+loc, code = html.unescape(inner.group(1)), 302
 
 hops = 0
 while code in (301, 302, 303, 307, 308) and loc and hops < 12:
@@ -103,8 +99,8 @@ if code in (301, 302, 303, 307, 308):
     out("FAIL", f"the viewer keeps redirecting ({hops} times)")
 if code in (502, 504):
     out("FAIL", f"RAYD cannot reach the viewer at {PACS} (HTTP {code}): check the address, http/https and the firewall")
-if urlsplit(url).netloc == urlsplit(PORTAL).netloc:
-    out("FAIL", "the viewer session was not accepted (sent back to the portal)")
+if urlsplit(url).path == "/":
+    out("FAIL", "the viewer session was not accepted (sent back to the first page)")
 out("PASS" if code == 200 else "FAIL", f"viewer page {urlsplit(url).path} (HTTP {code}, {len(page)} bytes)")
 title = re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
 if title:
@@ -117,7 +113,7 @@ if re.search(r"""<input\b[^>]*type=["']?password""", page, re.I):
 
 files = {urljoin(url, html.unescape(m)) for m in
          re.findall(r'<(?:script|link|img)\b[^>]*?\b(?:src|href)="([^"#]+)"', page, re.I) if not m.startswith("data:")}
-direct = sorted(f for f in files if urlsplit(f).netloc not in BACKEND)
+direct = sorted(f for f in files if urlsplit(f).netloc != RAYD)
 bad = []
 for f in sorted(files - set(direct))[:40]:
     status = get(f)[0]

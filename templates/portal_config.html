@@ -326,16 +326,9 @@
                                 <p class="text-[10px] text-[var(--muted)] mt-1">Stored encrypted, never shown again after saving.</p>
                             </div>
                         </div>
-                        <div>
-                            <label>Viewer Address for Patients</label>
-                            <input type="text" name="cfg_pacs_proxy_public_url" class="inp inp-mono"
-                                   placeholder="Blank = this server's name on port 8443, e.g. https://results.hospital.com:8443"
-                                   value="{{ cfg.pacs_proxy_public_url }}">
-                            <p class="text-[10px] text-[var(--muted)] mt-1">Where patients' browsers reach the viewer. Only RAYD has to reach the PACS server. Open 8443/tcp on the firewall (or set the address your NAT maps to it).</p>
-                        </div>
                         <div class="contract">
                             <p class="font-bold mb-1">How it works</p>
-                            <p>After login the patient gets a one-time link to the viewer port, then a viewer session of 60 minutes.
+                            <p>When the patient opens the study they get a viewer session of 60 minutes, on the Portal Base URL below.
                                RAYD logs in to the PACS with the login URL above, on the server; the patient's browser gets only the opened session.
                                Every viewer request is then checked and relayed to the PACS. A request naming another accession or MRN is refused.
                                The PACS session belongs to the account above: give it the fewest rights the PACS allows.</p>
@@ -381,7 +374,7 @@
                                 <label>Link Lifetime (seconds)</label>
                                 <input type="number" name="cfg_viewer_link_ttl_seconds" class="inp inp-mono"
                                        min="30" max="3600" value="{{ cfg.viewer_link_ttl_seconds }}">
-                                <p class="text-[10px] text-[var(--muted)] mt-1">30 – 3600. The patient must open the link within this time (also the one-time link of the PACS login above).</p>
+                                <p class="text-[10px] text-[var(--muted)] mt-1">30 – 3600. The patient must open the link within this time.</p>
                             </div>
                         </div>
                         <div class="contract">
@@ -451,7 +444,7 @@
                                 <input type="url" name="cfg_portal_base_url" class="inp inp-mono"
                                        placeholder="https://results.hospital.com"
                                        value="{{ cfg.portal_base_url }}">
-                                <p class="text-[10px] text-[var(--muted)] mt-1">Public address patients open — used for the link in the WhatsApp message</p>
+                                <p class="text-[10px] text-[var(--muted)] mt-1">Public address patients open, used for the link in the WhatsApp message. Needs one port, 443. Staff use this server's internal address: the public one shows patient pages only.</p>
                             </div>
                         </div>
 

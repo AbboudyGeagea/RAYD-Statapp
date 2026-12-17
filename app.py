@@ -228,9 +228,9 @@ def create_app():
 
     @app.errorhandler(CSRFError)
     def handle_csrf_error(e):
-        # Patients never see the staff login: send them back to the portal page.
-        if request.path.startswith('/portal') and 'portal' in app.blueprints:
-            return redirect(url_for('portal.portal_login')), 302
+        # Patients never see the staff login: send them back to their own page.
+        if (request.endpoint or '').startswith('portal.'):
+            return redirect('/')       # the patient side's own first page
         _flash('Your session expired or the request was invalid. Please try again.', 'warning')
         return redirect(url_for('auth.login')), 302
 

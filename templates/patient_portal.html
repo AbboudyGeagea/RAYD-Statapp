@@ -238,8 +238,8 @@
         <!-- Top band with hospital branding -->
         <div class="card-top">
             <div class="hospital-logo">
-                {% if config.get('hospital_logo_url') %}
-                <img src="{{ config.get('hospital_logo_url') }}" alt="Hospital Logo">
+                {% if logo %}
+                <img src="{{ logo }}" alt="Hospital Logo">
                 {% else %}
                 🏥
                 {% endif %}
@@ -266,7 +266,7 @@
             </div>
             {% endif %}
 
-            <form method="POST" action="{{ url_for('portal.portal_login') }}">
+            <form method="POST" action="/">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="field">
                     <label for="username">Username (Patient ID)</label>

@@ -14,6 +14,7 @@ Wire up in registry.py:
 import re
 import socket
 import logging
+import requests
 from urllib.parse import quote, urlsplit
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, abort, current_app
 from flask_login import login_required, current_user
@@ -22,7 +23,7 @@ from db import db, user_has_page
 from routes.portal_bp import (_generate_password, _send_whatsapp, _get_config,
                               PORTAL_ENCRYPTED_KEYS, viewer_link_ttl,
                               build_viewer_link, build_pacs_login_url, pacs_template_parts,
-                              _parse_pid_from_hl7, VIEWER_PROXY_PORT,
+                              _parse_pid_from_hl7,
                               link_access, portal_link_days, revoke_study_links, send_study_link)
 
 logger = logging.getLogger("PORTAL_ADMIN")
@@ -240,7 +241,7 @@ def test_whatsapp():
 
     config = _get_config()
     # A sample only: the link and the password open nothing.
-    access = ({"link": f"{(config.get('portal_base_url') or '').rstrip('/')}/portal/v/TEST"} if link_access(config)
+    access = ({"link": f"{(config.get('portal_base_url') or '').rstrip('/')}/r/TEST"} if link_access(config)
               else {"password": _generate_password()})
     success, error = _send_whatsapp(phone, "TEST", config, **access)
     return jsonify({"success": success, "error": error})
@@ -248,7 +249,7 @@ def test_whatsapp():
 _PORTAL_CONFIG_ALLOWED_KEYS = frozenset({
     'hospital_name', 'hospital_logo_url',
     'viewer_url_template', 'viewer_signing_secret', 'viewer_link_ttl_seconds',
-    'pacs_url_template', 'pacs_username', 'pacs_password', 'pacs_proxy_public_url',
+    'pacs_url_template', 'pacs_username', 'pacs_password',
     'twilio_account_sid', 'twilio_auth_token', 'twilio_whatsapp_from',
     'portal_base_url', 'patient_access', 'portal_link_days',
     'whatsapp_message_template', 'whatsapp_message_template_ar',
@@ -261,9 +262,29 @@ def _names_rayd_itself(url, portal_base_url):
     try:
         u = urlsplit(url)
         own = {request.host.split(':')[0].lower(), (urlsplit(portal_base_url or '').hostname or '')}
-        return (u.hostname or '') in own - {''} and u.port in (None, 80, 443, VIEWER_PROXY_PORT)
+        return (u.hostname or '') in own - {''} and u.port in (None, 80, 443)
     except ValueError:      # not a usable address: the format check reports it
         return False
+
+
+def _patient_side(portal_base_url):
+    """
+    Ask nginx which side the patients' address opens: True = the patient pages,
+    False = the staff pages, None = no answer (or no address).
+    """
+    host = urlsplit(portal_base_url or '').netloc
+    if not host:
+        return None
+    try:
+        r = requests.get("https://nginx/", headers={"Host": host}, allow_redirects=False, timeout=3,
+                         verify=False)      # this server's own nginx, asked by its internal name
+    except requests.RequestException:
+        return None
+    return r.status_code == 200
+
+
+_STAFF_ADDRESS = ("is the staff address: patients cannot open their links there. "
+                  "Use the public name (or public IP address) patients will open.")
 
 
 def _config_errors(values):
@@ -302,7 +323,7 @@ def _config_errors(values):
         errors.append("The WhatsApp message must contain {link}.")
     if message and access == 'password' and '{password}' not in message:
         errors.append("The WhatsApp message must contain {password}.")
-    for key in ('portal_base_url', 'hospital_logo_url', 'pacs_proxy_public_url'):
+    for key in ('portal_base_url', 'hospital_logo_url'):
         v = values.get(key, '')
         if v and not (re.match(r'^https?://', v, re.I) or (key == 'hospital_logo_url' and v.startswith('/static/'))):
             errors.append(f"{key.replace('_', ' ').capitalize()} must be an http(s) address.")
@@ -340,6 +361,9 @@ def portal_config():
             """), {"v": val, "k": config_key})
         db.session.commit()
         flash("Configuration saved.", "success")
+        base = values.get('portal_base_url', '')
+        if _patient_side(base) is False:
+            flash(f"Portal Base URL: {base} {_STAFF_ADDRESS}", "warning")
         return redirect(url_for("portal_admin.portal_config"))
 
     rows = db.session.execute(
@@ -427,21 +451,21 @@ def _dry_run_pacs(accession):
         url = url.replace(quote(pw, safe=""), "••••••")
     add(None, f"RAYD would send to the PACS (accession {acc})", url)
 
-    public = (config.get("pacs_proxy_public_url") or "").strip().rstrip("/")
-    if not public:
-        host = urlsplit(config.get("portal_base_url") or "").hostname or "<address patients use>"
-        public = f"https://{host}:{VIEWER_PROXY_PORT}"
-    add(None, "Patients would open the viewer at", f"{public}/_rayd/open?t=<one-time ticket>")
+    base = (config.get("portal_base_url") or "").strip().rstrip("/")
+    if base:
+        side = _patient_side(base)
+        add(side, "Patients would open", f"{base}/r/<personal link>, then {base}/images" if side is not False
+            else f"{base} {_STAFF_ADDRESS}")
+        if side is None:
+            add(None, "Patient pages", "could not be checked: nginx did not answer")
+    else:
+        add(False, "Patients would open", "Portal Base URL is not set")
 
     u = urlsplit(tpl)
     if u.hostname:
         port = u.port or (443 if u.scheme.lower() == "https" else 80)
         ok, detail = _tcp_check(u.hostname, port)
         add(ok, f"RAYD can reach the PACS at {u.hostname}:{port}", f"{detail} — connection test only, no request sent")
-
-    ok, detail = _tcp_check("nginx", VIEWER_PROXY_PORT)
-    add(ok, f"Viewer port {VIEWER_PROXY_PORT} is open in RAYD",
-        detail if ok else f"{detail} — run: sudo bash update.sh (nginx needs port {VIEWER_PROXY_PORT})")
     return checks
 
 

@@ -53,3 +53,13 @@ sudo bash install.sh
 
 Same as regenerating — delete the server cert files and re-run `install.sh`.
 The CA itself is valid for 10 years.
+
+## Going live with a public name
+
+Patients need a certificate for the portal's public name from a public authority.
+Replace `fullchain.pem` (certificate and its chain) and `privkey.pem`, then reload
+nginx: `sudo docker exec rayd_proxy nginx -s reload`.
+
+The staff side uses the same files: staff who open RAYD by its IP address then get
+a browser warning. An internal name covered by the same certificate avoids it
+(see `nginx/conf.d/staff_names.local` in `nginx/conf.d/default.conf`).

@@ -11,13 +11,13 @@
 # Cycle: simulated PACS completion (SCN) → RAYD makes the patient's personal link,
 # shown here instead of sent → the link opens the study in the viewer.
 #
-# Runs beside the live install in its own containers, with its own database, on
-# ports 9443 (portal) and 9444 (viewer). The live system is not used or changed.
+# Runs beside the live install in its own containers, with its own database, on one
+# port, 9443, where every address shows the patient pages. The live system is not used or changed.
 # Twilio is not configured in it, so it cannot message anyone. Use a TEST
 # accession: whoever has the printed link can open that study.
 #
 # Unattended: POC_VIEWER_URL, POC_VIEWER_USER, POC_VIEWER_PASS, POC_ACCESSION, POC_MRN
-# answer the questions; POC_HOST, POC_PORT, POC_VIEWER_PORT set the address.
+# answer the questions; POC_HOST, POC_PORT set the address.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REPO="$(pwd)"
@@ -29,7 +29,7 @@ error() { echo -e "${RED}[ERROR]${NC} $*"; exit 2; }
 PFX=raydpoc
 NET=${PFX}_net
 TMP="${RAYD_DRY_TMPDIR:-/opt/rayd}/poc"
-PORT="${POC_PORT:-9443}"; VPORT="${POC_VIEWER_PORT:-9444}"
+PORT="${POC_PORT:-9443}"
 . scripts/dry_test/stack.sh
 
 [ "$(id -u)" -eq 0 ] || error "Run as root: sudo bash scripts/poc.sh"
@@ -88,7 +88,7 @@ if [ "$MODE" = viewer ]; then
     # RAYD's own address here would make it log in to its own login page.
     V="${URL#*://}"; V="${V%%[/?]*}"; VNAME="${V%%:*}"
     if [[ " $HOST localhost 127.0.0.1 $(hostname -I 2>/dev/null) " == *" $VNAME "* ]] \
-       && [[ " $VNAME $VNAME:80 $VNAME:443 $VNAME:8443 $VNAME:$PORT $VNAME:$VPORT " == *" $V "* ]]; then
+       && [[ " $VNAME $VNAME:80 $VNAME:443 $VNAME:$PORT " == *" $V "* ]]; then
         error "$VNAME is this RAYD server. Enter the address of the PACS viewer."
     fi
     [ -n "$VIEWER_USER" ] || read -r    -p "  Viewer username: " VIEWER_USER
@@ -115,8 +115,8 @@ else
     VIEWER_USER="poc-viewer"; VIEWER_PASS='Poc&Viewer!42'
 fi
 export TPL VIEWER_USER VIEWER_PASS
-export PORTAL_URL="https://$HOST:$PORT" VIEWER_URL_PUBLIC="https://$HOST:$VPORT"
-PORTAL_PORT=$PORT
+export PORTAL_URL="https://$HOST:$PORT"
+PATIENTS_ONLY=1
 
 stack_down; rm -rf "$TMP"; mkdir -p "$TMP" || error "Could not create $TMP"
 info "Starting the POC (a few minutes)..."
@@ -125,7 +125,7 @@ stack_db
 stack_app
 stack_settings
 [ "$MODE" = demo ] && stack_fake_pacs
-stack_proxy "$HOST" -p "$PORT:443" -p "$VPORT:8443"
+stack_proxy "$HOST" -p "$PORT:443"
 info "Viewer: $([ "$MODE" = demo ] && echo 'built-in demo viewer, synthetic image' || echo "$TPL")"
 
 if [ "$MODE" = demo ]; then
@@ -140,7 +140,7 @@ fi
 
 echo ""
 info "Walking the full cycle as patient $CHECK_USER..."
-docker exec -i -e PORTAL_URL -e VIEWER_URL_PUBLIC -e TPL -e VIEWER_PASS -e LINK="$LINK" \
+docker exec -i -e PORTAL_URL -e TPL -e VIEWER_PASS -e LINK="$LINK" \
     ${PFX}_app python3 - < scripts/dry_test/poc_check.py
 RESULT=$?
 [ $RESULT -eq 0 ] || docker logs ${PFX}_app 2>&1 | grep "PACS login failed" | tail -2
@@ -150,7 +150,7 @@ echo "=================================================="
 [ $RESULT -eq 0 ] && echo -e "  ${GREEN}POC READY${NC}" || echo -e "  ${RED}POC STARTED, BUT THE CYCLE FAILED${NC} (see FAIL above)"
 echo "  Open in a private window:"
 echo "    $LINK"
-echo "  Accept the certificate warning (also once for port $VPORT)."
+echo "  Accept the certificate warning."
 echo "  Another study:  sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'"
 echo "  If the images do not open:  sudo bash scripts/poc.sh report"
 echo "  Remove it:      sudo bash scripts/poc.sh stop"

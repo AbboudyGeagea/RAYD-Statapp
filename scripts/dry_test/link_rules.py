@@ -41,7 +41,7 @@ with app.app_context():
     hl7("LNK0", "+96170000400", "CA")
     check(not sent, "a cancelled order sends nothing")
     hl7("LNK1", "+96170000400")
-    check(len(sent) == 1 and "/portal/v/" in sent[0][1] and "password" not in sent[0][1].lower(),
+    check(len(sent) == 1 and "/r/" in sent[0][1] and "password" not in sent[0][1].lower(),
           "a new study sends one message, with a link and no password")
     hl7("LNK1", "+96170000400")
     check(len(sent) == 1, "another message about the same study sends nothing")

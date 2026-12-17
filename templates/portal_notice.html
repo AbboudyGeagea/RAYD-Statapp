@@ -17,7 +17,7 @@
 </head>
 <body>
 <main>
-    {% if config.get('hospital_logo_url') %}<img src="{{ config.get('hospital_logo_url') }}" alt="">{% endif %}
+    {% if logo %}<img src="{{ logo }}" alt="">{% endif %}
     <h1>{{ title }}</h1>
     <p>{{ message }}</p>
 </main>

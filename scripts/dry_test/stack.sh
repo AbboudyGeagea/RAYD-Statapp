@@ -57,8 +57,8 @@ stack_app() {
     fi
 }
 
-stack_settings() {   # needs exported TPL VIEWER_USER VIEWER_PASS; optional PORTAL_URL VIEWER_URL_PUBLIC
-    docker exec -i -e TPL -e VIEWER_USER -e VIEWER_PASS -e PORTAL_URL -e VIEWER_URL_PUBLIC ${PFX}_app python3 - <<'PY' || error "Could not write the test settings."
+stack_settings() {   # needs exported TPL VIEWER_USER VIEWER_PASS; optional PORTAL_URL
+    docker exec -i -e TPL -e VIEWER_USER -e VIEWER_PASS -e PORTAL_URL ${PFX}_app python3 - <<'PY' || error "Could not write the test settings."
 import os, psycopg2
 from utils.crypto import encrypt
 e = os.environ
@@ -66,7 +66,7 @@ c = psycopg2.connect(host=e["POSTGRES_HOST"], dbname=e["POSTGRES_DB"], user=e["P
 with c, c.cursor() as cur:
     for k, v in (("pacs_url_template", e["TPL"]), ("pacs_username", e.get("VIEWER_USER", "")),
                  ("pacs_password", encrypt(e.get("VIEWER_PASS", ""))),
-                 ("portal_base_url", e.get("PORTAL_URL", "")), ("pacs_proxy_public_url", e.get("VIEWER_URL_PUBLIC", ""))):
+                 ("portal_base_url", e.get("PORTAL_URL", ""))):
         cur.execute("UPDATE portal_config SET config_value = %s WHERE config_key = %s", (v, k))
 PY
 }
@@ -83,11 +83,11 @@ stack_proxy() {   # stack_proxy CERT_NAME [extra docker run options, e.g. -p 944
     [[ "$name" =~ ^[0-9.]+$ ]] && san="IP:$name" || san="DNS:$name"
     mkdir -p "$TMP/conf.d" "$TMP/certs"
     cp "$REPO/nginx/conf.d/default.conf" "$TMP/conf.d/"
-    # A portal published on another port: the "session over" redirect must name it.
-    [ -n "${PORTAL_PORT:-}" ] && sed -i "s#https://\$host/portal#https://\$host:${PORTAL_PORT}/portal#" "$TMP/conf.d/default.conf"
+    # Patients by this server's own IP address: no address is a staff one then.
+    [ -n "${PATIENTS_ONLY:-}" ] && sed -i '/# staff addresses/d' "$TMP/conf.d/default.conf"
     # What "poc.sh report" reads. Only in the test stack's own container log.
     cat > "$TMP/conf.d/00_test_log.conf" <<'LOG'
-log_format teststack escape=json '{"port":"$server_port","status":"$status","method":"$request_method","uri":"$request_uri",'
+log_format teststack escape=json '{"status":"$status","method":"$request_method","uri":"$request_uri",'
     '"to":"$sent_http_location","set":"$upstream_http_set_cookie","cookies":"$http_cookie","poc":"$http_x_rayd_poc"}';
 LOG
     sed -i 's#access.log combined buffer=32k flush=5s;#access.log teststack;#' "$TMP/conf.d/default.conf"
@@ -95,7 +95,7 @@ LOG
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$name" -addext "subjectAltName=$san" \
         -keyout "$TMP/certs/privkey.pem" -out "$TMP/certs/fullchain.pem" 2>/dev/null
     chmod 755 "$TMP" "$TMP/conf.d" "$TMP/certs"; chmod 644 "$TMP/certs/"*.pem
-    docker run -d --name ${PFX}_proxy --network $NET --network-alias rayd-proxy "$@" \
+    docker run -d --name ${PFX}_proxy --network $NET --network-alias rayd-proxy --network-alias results.dry.test "$@" \
         -v "$TMP/conf.d:/etc/nginx/conf.d:ro" -v "$TMP/certs:/etc/nginx/certs:ro" nginx:stable-alpine >/dev/null \
         || error "Could not start the test nginx (port in use?)."
     sleep 3

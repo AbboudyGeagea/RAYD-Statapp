@@ -12,9 +12,10 @@
 # changed (only read: the saved PACS Login URL). Everything is removed at the end.
 #
 # Checks:
-#   PACS viewer relay — personal link → one-time ticket → viewer session →
-#     server-side PACS login → viewer opens; tampering refused; the PACS
+#   PACS viewer relay — personal link → server-side PACS login → viewer
+#     session → viewer opens, all on port 443; tampering refused; the PACS
 #     account never reaches the browser.
+#   Two sides — the public name has no staff pages, the staff address no patient ones.
 #   Personal links — one message per study, retried if it failed, cancellable.
 #   HL7 order intake — ORM on port 6661 → ACK → order stored → portal account
 #     created; a second order updates the accession, keeps the password; the
@@ -116,9 +117,9 @@ with c, c.cursor() as cur:
                    VALUES ('DRYMRN100', 'Dry Test Patient', 'DRYMRN100', %s, 'DRYACC100', TRUE)""",
                 (generate_password_hash("DryPatient1", method="pbkdf2:sha256"),))
 PY
-dq "UPDATE portal_config SET config_value = 'https://rayd-proxy' WHERE config_key = 'portal_base_url'" >/dev/null
+dq "UPDATE portal_config SET config_value = 'https://results.dry.test' WHERE config_key = 'portal_base_url'" >/dev/null
 stack_fake_pacs
-stack_proxy rayd-proxy
+stack_proxy results.dry.test
 ok "test stack is up (database, RAYD, nginx, fake PACS) — private network, no ports opened"
 
 BROWSER=(-v "$REPO/scripts/dry_test/browser.sh:/browser.sh:ro" -e ACC_KEY -e DRY_USER -e DRY_PASS "$APP_IMAGE" bash /browser.sh)
@@ -127,7 +128,7 @@ HL7=(-v "$REPO/scripts/dry_test/hl7_send.py:/hl7_send.py:ro" -v "$TMP:/msgs:ro" 
 # ── 2. PACS viewer relay ──────────────────────────────────────────────────────
 echo ""
 echo -e "${CYAN}── PACS viewer relay ──${NC}"
-LINK=$(docker exec -i ${PFX}_app python3 - DRYMRN100 < scripts/dry_test/poc_link.py 2>/dev/null | grep -o 'https://[^"]*/portal/v/[A-Za-z0-9_-]*' | head -1)
+LINK=$(docker exec -i ${PFX}_app python3 - DRYMRN100 < scripts/dry_test/poc_link.py 2>/dev/null | grep -o 'https://[^"]*/r/[A-Za-z0-9_-]*' | head -1)
 [ -n "$LINK" ] || bad "a personal link is made for the test patient"
 results < <(in_net -e LINK="$LINK" -e ACC=DRYACC100 -e MODE=full "${BROWSER[@]}")
 if log_has ${PFX}_pacs "PACS-LOGIN-OK accession=DRYACC100"; then

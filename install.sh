@@ -3,7 +3,7 @@
 # Run as: sudo bash install.sh   (from the repository directory)
 #
 # Installs RAYD licensed as the patient portal alone: no PACS/RIS database, no
-# ETL. Orders arrive as HL7 ORM on port 6661; patients log in on /portal.
+# ETL. Orders arrive as HL7 ORM on port 6661; patients open their images on 443.
 # Every secret (app key, database password, first admin password) is generated
 # here, per install — nothing is shared between sites.
 #
@@ -152,7 +152,9 @@ info "Step 3/5 — Setting up TLS certificate..."
 CERT_DIR="./nginx/certs"
 mkdir -p "$CERT_DIR"
 
-read -r -p "  Hostname or IP users will type in the browser [$(hostname)]: " CERT_CN || CERT_CN=""
+echo "  Staff open RAYD by its private IP address or a short name (no dots)."
+echo "  Any other address, such as a public name, shows the patient pages only."
+read -r -p "  Address staff will type in the browser [$(hostname)]: " CERT_CN || CERT_CN=""
 CERT_CN="${CERT_CN:-$(hostname)}"
 if [[ "$CERT_CN" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
     SAN="IP:${CERT_CN},IP:127.0.0.1"
@@ -317,16 +319,15 @@ echo "=================================================="
 echo -e "${GREEN}  RAYD Patient Portal installed${NC}"
 echo "=================================================="
 echo ""
-echo "  Patients: https://${CERT_CN}/portal"
 echo "  Staff:    https://${CERT_CN}/login   (private networks only)"
 [ -n "$ADMIN_LINE" ] && echo "$ADMIN_LINE"
 echo ""
 echo "  Next, in Patient Portal → Configuration:"
 echo "    1. PACS Viewer Login: the PACS login URL, account and password"
 echo "       (or a signed viewer link, if the PACS checks one)"
-echo "    2. Twilio WhatsApp credentials and the portal's public address"
-echo "  Firewall: 6661/tcp only from the RIS/HIS; 443/tcp and 8443/tcp (viewer)"
-echo "  from wherever patients connect."
+echo "    2. Twilio WhatsApp credentials and the Portal Base URL: the public name"
+echo "       patients open (not this server's internal address)"
+echo "  Firewall: 6661/tcp only from the RIS/HIS; 443/tcp from wherever patients connect."
 echo ""
 echo "  Dry test: sudo bash scripts/dry_test.sh   (before going live; touches nothing real)"
 echo "  Logs:     $COMPOSE logs -f rayd-app"

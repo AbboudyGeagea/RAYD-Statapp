@@ -4,10 +4,14 @@ routes/portal_bp.py
 Patient Portal — patient links, signed viewer link, HL7 ORM hook, WhatsApp dispatch.
 
 Patient access (patient_access setting):
-    link      each study gets a personal link (/portal/v/<token>), sent by
+    link      each study gets a personal link (/r/<token>), sent by
               WhatsApp, that opens it without a login until it expires. The
               username/password page is off.
-    password  the patient logs in at /portal with the MRN and a password.
+    password  the patient logs in on the first page with the MRN and a password.
+
+Patient pages answer on the portal's public address only, on the same port as
+everything else (nginx/conf.d/default.conf, patient side): / (the app's
+/patient), /r/<token> and /images. Every other path there is the PACS viewer.
 
 Wire up in registry.py:
     from routes.portal_bp import portal_bp
@@ -29,14 +33,13 @@ Viewer link contract (what the PACS viewer must check):
 
 PACS relay (for a viewer that only opens from a login URL it cannot sign-check,
 e.g. https://pacs/Portal?user_name=..&password=..&accession_number=..):
-    Set pacs_url_template (+ pacs_username / pacs_password). After login the
-    patient gets a one-time ticket on the viewer port (nginx, 8443), which
-    becomes a viewer session cookie. At that moment RAYD logs in to the PACS
-    itself (utils/pacs_login.py) and gives the browser only the opened PACS
-    session and the viewer address without the account. nginx asks
-    /portal/viewer-auth on every viewer request and forwards it to the PACS,
-    except the viewer page itself: some viewers want the account in that page's
-    link every time, so /portal/viewer-page fetches it and removes the account.
+    Set pacs_url_template (+ pacs_username / pacs_password). When a patient opens
+    a study, RAYD logs in to the PACS itself (utils/pacs_login.py) and gives the
+    browser only a viewer session cookie, the opened PACS session and the viewer
+    address without the account. nginx asks /_rayd/auth on every viewer request
+    and forwards it to the PACS, except the viewer page itself: some viewers want
+    the account in that page's link every time, so /_rayd/page fetches it and
+    removes the account.
     This mode wins over the signed link when both are configured.
 """
 
@@ -48,7 +51,7 @@ import string
 import hashlib
 import logging
 from urllib.parse import quote, urlsplit, parse_qs
-from flask import Blueprint, current_app, render_template, request, redirect, session, url_for, make_response
+from flask import Blueprint, current_app, render_template, request, redirect, make_response
 from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
 from db import db
@@ -59,7 +62,6 @@ portal_bp = Blueprint("portal", __name__)
 
 _MAX_FAILED_LOGINS       = 10       # then the account locks ...
 _LOCKOUT_MINUTES         = 15       # ... for this long
-_PATIENT_SESSION_SECONDS = 15 * 60  # a patient session only exists to reach the viewer
 _VIEWER_LINK_TTL_DEFAULT = 300
 
 # Checked when the username is unknown, so a miss takes as long as a hit.
@@ -73,13 +75,12 @@ _DUMMY_HASH = generate_password_hash(secrets.token_hex(16), method='pbkdf2:sha25
 PORTAL_ENCRYPTED_KEYS = frozenset({'viewer_signing_secret', 'twilio_auth_token', 'pacs_password'})
 
 # PACS relay (see module docstring)
-VIEWER_PROXY_PORT       = 8443           # nginx viewer port (docker-compose.yml)
 _VIEWER_SESSION_SECONDS = 60 * 60        # how long a patient may stay in the viewer
 _VIEWER_COOKIE          = 'rayd_viewer'
 _APP_URL                = 'http://rayd-app:8080'   # this app, as nginx names it
-_VIEWER_PAGE_URL        = _APP_URL + '/portal/viewer-page'
-_VIEWER_ENDED_URL       = _APP_URL + '/portal/viewer-ended'
-_VIEWER_FRAME_PATH      = '/_rayd/images'  # viewer port address that shows the viewer in a frame
+_VIEWER_PAGE_URL        = _APP_URL + '/_rayd/page'
+_VIEWER_ENDED_URL       = _APP_URL + '/_rayd/ended'
+_HOME                   = '/'              # /patient, as patients see it
 
 _LINK_DAYS_DEFAULT = 30
 _LINK_MESSAGE      = ('Hello, this is your personal link to your radiology images from {hospital_name}. '
@@ -177,7 +178,7 @@ def create_study_link(portal_user_id, accession, config):
     """), {"uid": portal_user_id, "acc": accession, "th": _token_hash(token),
            "days": portal_link_days(config)}).scalar()
     db.session.commit()
-    return link_id, f"{base}/portal/v/{token}"
+    return link_id, f"{base}/r/{token}"
 
 
 def revoke_study_links(portal_user_id):
@@ -264,16 +265,6 @@ def _config_value(key):
     ).scalar() or ''
 
 
-def _portal_login_url(config):
-    base = (config.get('portal_base_url') or '').strip().rstrip('/') or f"https://{request.host.split(':')[0]}"
-    return base + '/portal'
-
-
-def _viewer_public_base(config):
-    base = (config.get('pacs_proxy_public_url') or '').strip().rstrip('/')
-    return base or f"https://{request.host.split(':')[0]}:{VIEWER_PROXY_PORT}"
-
-
 def _parse_pid_from_hl7(raw_message):
     """
     Extract MRN, full name, and phone from PID segment of raw HL7 message.
@@ -324,7 +315,7 @@ def whatsapp_text(config, mrn, password='', link='', name=None):
         template = _PASSWORD_MESSAGE
     return _fill(template, {
         'name':          name or mrn,
-        'portal_url':    (config.get('portal_base_url') or '').rstrip('/') + '/portal',
+        'portal_url':    (config.get('portal_base_url') or '').rstrip('/'),
         'link':          link,
         'username':      mrn,
         'password':      password,
@@ -494,8 +485,15 @@ def _send_link_once(user, accession, raw_message, config):
 #  PATIENT-FACING ROUTES
 # ─────────────────────────────────────────────
 
+def _logo(config):
+    """Files of the app's static/ folder have their own address on the patient side (nginx)."""
+    url = config.get('hospital_logo_url') or ''
+    return '/_rayd' + url if url.startswith('/static/') else url
+
+
 def _notice(config, title, message, status=200):
-    return render_template("portal_notice.html", config=config, title=title, message=message), status
+    return render_template("portal_notice.html", config=config, logo=_logo(config),
+                           title=title, message=message), status
 
 
 def _link_notice(config):
@@ -504,21 +502,21 @@ def _link_notice(config):
                    "If you did not receive it, please contact the radiology department.")
 
 
-def _end_patient_session():
-    for key in ('portal_uid', 'portal_login_at'):
-        session.pop(key, None)
-
-
 @portal_bp.after_request
 def _no_store(response):
     # Patient pages and the signed viewer redirect must never be cached.
     response.headers['Cache-Control'] = 'no-store'
+    # They can replace the viewer inside its frame (session over): allow our own frame only.
+    response.headers['X-Frame-Options'] = 'SAMEORIGIN'
     return response
 
 
-@portal_bp.route("/portal", methods=["GET", "POST"])
-def portal_login():
-    """Patient login page — username (MRN) + password. Off while patients use personal links."""
+@portal_bp.route("/patient", methods=["GET", "POST"])
+def patient_home():
+    """
+    First page of the public address: the username (MRN) and password form, or,
+    while patients use personal links, a notice to open the link.
+    """
     config = _get_config()
     if link_access(config):
         return _link_notice(config)
@@ -529,7 +527,7 @@ def portal_login():
         password = request.form.get("password", "").strip()
 
         row = db.session.execute(text("""
-            SELECT id, password_hash, is_active,
+            SELECT id, mrn, accession_number, password_hash, is_active,
                    (locked_until IS NOT NULL AND locked_until > NOW()) AS locked
             FROM patient_portal_users
             WHERE username = :u
@@ -562,23 +560,20 @@ def portal_login():
                 """), {"id": row.id})
                 db.session.commit()
 
-                # Fresh session: nothing carried over from before the login.
-                session.clear()
-                session['portal_uid']      = row.id
-                session['portal_login_at'] = int(time.time())
-                return redirect(url_for("portal.portal_redirect"))
+                return _open_study(row.id, row.mrn, row.accession_number, config)
 
     return render_template("patient_portal.html",
                            error=error,
+                           logo=_logo(config),
                            config=config)
 
 
-@portal_bp.route("/portal/v/<token>")
+@portal_bp.route("/r/<path:token>")
 def open_study_link(token):
     """A patient's personal link: open its study, no login."""
     config = _get_config()
     if not link_access(config):
-        return redirect(url_for("portal.portal_login"))
+        return redirect(_HOME)
     if request.method == 'HEAD' or _PREVIEW_BOTS.search(request.headers.get('User-Agent', '')):
         return _notice(config, "Your radiology images", "Open this link in your browser to see your images.")
     row = db.session.execute(text("""
@@ -597,53 +592,43 @@ def open_study_link(token):
     return _open_study(row.id, row.mrn, row.accession_number, config)
 
 
-@portal_bp.route("/portal/view")
-def portal_redirect():
-    """Send the logged-in patient to their own study through a signed, expiring link."""
-    uid      = session.get('portal_uid')
-    login_at = session.get('portal_login_at', 0)
-    if not uid or time.time() - login_at > _PATIENT_SESSION_SECONDS:
-        _end_patient_session()
-        return redirect(url_for("portal.portal_login"))
-
-    row = db.session.execute(text("""
-        SELECT mrn, accession_number, is_active
-        FROM patient_portal_users WHERE id = :id
-    """), {"id": uid}).fetchone()
-    if not row or not row.is_active:
-        _end_patient_session()
-        return redirect(url_for("portal.portal_login"))
-
-    config = _get_config()
-    if link_access(config):
-        _end_patient_session()
-        return redirect(url_for("portal.portal_login"))
-    return _open_study(uid, row.mrn, row.accession_number, config)
-
-
 def _open_study(uid, mrn, accession, config):
-    """Send the browser to the study: through the viewer port, or a signed viewer link."""
-    if pacs_proxy_enabled(config):
-        if not accession:
-            return "No study is linked to your account yet. Please contact the radiology department.", 503
-        # One-time ticket, opened on the viewer port (viewer_open below).
-        ticket = secrets.token_urlsafe(32)
-        db.session.execute(text("""
-            DELETE FROM portal_viewer_sessions
-            WHERE ticket_expires_at < NOW() AND (session_expires_at IS NULL OR session_expires_at < NOW())
-        """))
-        db.session.execute(text("""
-            INSERT INTO portal_viewer_sessions (portal_user_id, accession_number, mrn, ticket_hash, ticket_expires_at)
-            VALUES (:uid, :acc, :mrn, :th, NOW() + make_interval(secs => :ttl))
-        """), {"uid": uid, "acc": accession, "mrn": mrn,
-               "th": _token_hash(ticket), "ttl": viewer_link_ttl(config)})
-        db.session.commit()
-        return redirect(f"{_viewer_public_base(config)}/_rayd/open?t={ticket}")
+    """
+    Send the browser to the study. With a PACS Login URL: log in to the PACS from
+    here, then give the browser a viewer session cookie and the PACS's own session
+    cookies, and show the viewer (viewer_frame). Otherwise: a signed viewer link.
+    Callers have committed: no connection is held during the PACS login.
+    """
+    if not accession:
+        return _notice(config, "No images yet", "No study is linked to your account yet. "
+                       "Please contact the radiology department.", 503)
+    if not pacs_proxy_enabled(config):
+        link = build_viewer_link(config, accession, mrn)
+        if not link:
+            return _notice(config, "Viewer not configured", "Please contact the radiology department.", 503)
+        return redirect(link)
 
-    link = build_viewer_link(config, accession, mrn)
-    if not link:
-        return "Viewer not configured. Please contact the radiology department.", 503
-    return redirect(link)
+    try:
+        pacs = open_pacs_session(build_pacs_login_url(config, accession, mrn),
+                                 config['pacs_url_template'].strip(), _pacs_request_headers())
+    except PacsLoginError as e:
+        return _images_unavailable(config, mrn, e)
+
+    token = secrets.token_urlsafe(32)
+    db.session.execute(text("DELETE FROM portal_viewer_sessions WHERE session_expires_at < NOW()"))
+    db.session.execute(text("""
+        INSERT INTO portal_viewer_sessions (portal_user_id, accession_number, mrn, session_hash, session_expires_at,
+                                            pacs_origin, pacs_location, pacs_login_paths)
+        VALUES (:uid, :acc, :mrn, :sh, NOW() + make_interval(secs => :secs), :origin, :location, :login_paths)
+    """), {"uid": uid, "acc": accession, "mrn": mrn, "sh": _token_hash(token), "secs": _VIEWER_SESSION_SECONDS,
+           "origin": pacs.origin, "location": pacs.location, "login_paths": "\n".join(pacs.login_paths)})
+    db.session.commit()
+
+    resp = redirect('/images')
+    _add_pacs_cookies(resp, pacs.cookies)
+    resp.set_cookie(_VIEWER_COOKIE, token, max_age=_VIEWER_SESSION_SECONDS,
+                    secure=True, httponly=True, samesite='Lax', path='/')
+    return resp
 
 
 def _pacs_request_headers():
@@ -675,55 +660,10 @@ def _viewer_session(token):
     """), {"sh": _token_hash(token)}).fetchone() if token else None
 
 
-@portal_bp.route("/portal/viewer-open")
-def viewer_open():
-    """
-    Viewer port (nginx /_rayd/open): use up the one-time ticket, log in to the
-    PACS from here, then give the browser a viewer session cookie and the
-    PACS's own session cookies, and show the viewer (viewer_frame).
-    """
-    config = _get_config()
-    ticket = request.args.get('t', '')
-    row = None
-    if ticket and pacs_proxy_enabled(config):
-        row = db.session.execute(text("""
-            UPDATE portal_viewer_sessions SET ticket_hash = NULL
-            WHERE ticket_hash = :th AND ticket_expires_at > NOW()
-            RETURNING id, accession_number, mrn
-        """), {"th": _token_hash(ticket)}).fetchone()
-        db.session.commit()     # also frees the connection during the PACS login
-    if not row:
-        # Unknown, used or expired ticket: back to the portal login.
-        return redirect(_portal_login_url(config))
-
-    try:
-        pacs = open_pacs_session(build_pacs_login_url(config, row.accession_number, row.mrn),
-                                 config['pacs_url_template'].strip(), _pacs_request_headers())
-    except PacsLoginError as e:
-        return _images_unavailable(config, row.mrn, e)
-
-    session_token = secrets.token_urlsafe(32)
-    db.session.execute(text("""
-        UPDATE portal_viewer_sessions
-        SET session_hash = :sh, pacs_origin = :origin, pacs_location = :location, pacs_login_paths = :login_paths,
-            session_expires_at = NOW() + make_interval(secs => :secs)
-        WHERE id = :id
-    """), {"sh": _token_hash(session_token), "origin": pacs.origin, "location": pacs.location,
-           "login_paths": "\n".join(pacs.login_paths),
-           "secs": _VIEWER_SESSION_SECONDS, "id": row.id})
-    db.session.commit()
-
-    resp = redirect(_VIEWER_FRAME_PATH)
-    _add_pacs_cookies(resp, pacs.cookies)
-    resp.set_cookie(_VIEWER_COOKIE, session_token, max_age=_VIEWER_SESSION_SECONDS,
-                    secure=True, httponly=True, samesite='Lax', path='/')
-    return resp
-
-
-@portal_bp.route("/portal/viewer-auth")
+@portal_bp.route("/_rayd/auth")
 def viewer_auth():
     """
-    nginx auth_request target for every request on the viewer port. Internal:
+    nginx auth_request target for every viewer request. Internal:
     nginx answers 404 for this path from outside and strips the marker header
     from every public request.
 
@@ -767,21 +707,19 @@ def viewer_auth():
     return resp
 
 
-@portal_bp.route("/portal/viewer-frame")
+@portal_bp.route("/images")
 def viewer_frame():
     """
-    Viewer port (nginx /_rayd/images): the viewer inside a full-window frame, so
-    the address bar shows no accession. The viewer's scripts still find the
-    address they expect in their own frame.
+    The viewer inside a full-window frame, so the address bar shows no accession.
+    The viewer's scripts still find the address they expect in their own frame.
     """
-    config = _get_config()
     row = _viewer_session(request.cookies.get(_VIEWER_COOKIE, ''))
     if not row or not row.pacs_location:
-        return redirect(_portal_login_url(config))
-    return render_template("portal_viewer_frame.html", hospital=config.get('hospital_name'), location=row.pacs_location)
+        return redirect(_HOME)
+    return render_template("portal_viewer_frame.html", hospital=_config_value('hospital_name'), location=row.pacs_location)
 
 
-@portal_bp.route("/portal/viewer-ended")
+@portal_bp.route("/_rayd/ended")
 def viewer_ended():
     """Shown instead of the PACS login page: after "Sign out", or when the PACS session ended."""
     row = _viewer_session(request.headers.get('X-Rayd-Viewer', ''))
@@ -791,18 +729,16 @@ def viewer_ended():
         db.session.execute(text("DELETE FROM portal_viewer_sessions WHERE id = :id"), {"id": row.id})
         db.session.commit()
     config = _get_config()
-    page = make_response(_notice(config, "Your viewing session has ended",
-                                 "To see your images again, open your link again." if link_access(config)
-                                 else "To see your images again, log in again."))
-    page.headers['X-Frame-Options'] = 'SAMEORIGIN'
-    return page
+    return _notice(config, "Your viewing session has ended",
+                   "To see your images again, open your link again." if link_access(config)
+                   else "To see your images again, log in again.")
 
 
-@portal_bp.route("/portal/viewer-page")
+@portal_bp.route("/_rayd/page")
 def viewer_page():
     """
     The viewer page, fetched with the account in its link and returned without
-    it. Reached only through the viewer port (nginx passes the viewer cookie in
+    it. Reached only through the relay (nginx passes the viewer cookie in
     X-Rayd-Viewer). The study is the session's own: the browser's query is not used.
     """
     row = _viewer_session(request.headers.get('X-Rayd-Viewer', ''))
@@ -828,18 +764,5 @@ def viewer_page():
     for k, v in page.headers:
         resp.headers.add(k, v)
     resp.headers.setdefault('Content-Type', 'text/html; charset=utf-8')
-    resp.headers['X-Frame-Options'] = 'SAMEORIGIN'
     _add_pacs_cookies(resp, page.cookies)
-    return resp
-
-
-@portal_bp.route("/portal/logout")
-def portal_logout():
-    uid = session.get('portal_uid')
-    if uid:
-        db.session.execute(text("DELETE FROM portal_viewer_sessions WHERE portal_user_id = :id"), {"id": uid})
-        db.session.commit()
-    _end_patient_session()
-    resp = redirect(url_for("portal.portal_login"))
-    resp.delete_cookie(_VIEWER_COOKIE, path='/')
     return resp

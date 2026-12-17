@@ -20,6 +20,10 @@ if not rows:
     sys.exit("No browser has opened the POC yet. Open the link first, then run the report again.")
 
 
+def rayd(r):
+    return bool(re.match(r"/($|r/|images$|_rayd/)", urlsplit(r["uri"]).path))
+
+
 def names(link):
     u = urlsplit(link)
     q = ",".join(parse_qs(u.query, keep_blank_values=True))
@@ -29,13 +33,13 @@ def names(link):
 shown = [r for r in rows if not (STATIC.search(urlsplit(r["uri"]).path) and r["status"] < "400")]
 print(f"{len(rows)} browser requests, {len(rows) - len(shown)} ordinary files not listed. Last {min(len(shown), 30)}:")
 for r in shown[-30:]:
-    line = f"{r['status']} {r['method']:<4} {'portal' if r['port'] == '443' else 'viewer'} {names(r['uri'])[:90]}"
+    line = f"{r['status']} {r['method']:<4} {'rayd  ' if rayd(r) else 'viewer'} {names(r['uri'])[:90]}"
     if r["to"]:
         line += f" -> {names(r['to'])[:60]}"
     print(line)
     new = re.findall(r"(?:^|, )([^=;,\s]+)=", r["set"])
-    if new and r["port"] != "443":
+    if new and not rayd(r):
         print(f"      PACS sets: {', '.join(dict.fromkeys(new))[:90]}")
-last = next((r for r in reversed(rows) if r["port"] != "443" and r["cookies"]), None)
+last = next((r for r in reversed(rows) if not rayd(r) and r["cookies"]), None)
 if last:
     print("Cookies the browser holds:", ", ".join(c.split("=")[0].strip() for c in last["cookies"].split(";"))[:160])

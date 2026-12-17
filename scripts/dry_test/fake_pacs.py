@@ -103,6 +103,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                    ("Set-Cookie", "DRYVIEW=1; Domain=dry-pacs; Path=/")])
         if u.path == SCRIPT and "DRYVIEW=1" in cookies:    # RAYD must have moved that cookie to its own name
             return self.reply(200, JS.encode(), [("Content-Type", "text/javascript")])
+        if u.path == "/dry-elsewhere/file.js":      # a viewer file outside the login URL's folder
+            return self.reply(200, b"// ok", [("Content-Type", "text/javascript")])
         return self.reply(404, b"not found")
 
 
