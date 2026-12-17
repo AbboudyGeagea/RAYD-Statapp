@@ -319,6 +319,27 @@ def app(database_url):
     # the ORU page: its critical findings log and the vocabulary's critical tick (migration 0191)
     from routes.oru_analytics import oru_bp
     flask_app.register_blueprint(oru_bp)
+    # the rest of what create_app() registers, so tests/test_access_sweep.py asks every route
+    from routes.auth_controller import auth_bp
+    from routes.crn_admin import crn_admin_bp
+    from routes.db_manager import db_manager_bp
+    from routes.docs import docs_bp
+    from routes.etl_gear_route import etl_gear_bp
+    from routes.financial_config import financial_config_bp
+    from routes.financial_dashboard import financial_dashboard_bp
+    from routes.groups_route import groups_bp
+    from routes.health_bp import health_bp
+    from routes.preferences import preferences_bp
+    from routes.referring_intel import referring_intel_bp
+    from routes.report_30 import report_30_bp
+    from routes.report_33 import report_33_bp
+    from routes.resource_monitor import resource_monitor_bp
+    from routes.saved_reports import saved_reports_bp
+    for bp in (auth_bp, crn_admin_bp, db_manager_bp, docs_bp, etl_gear_bp, financial_config_bp,
+               financial_dashboard_bp, groups_bp, health_bp, preferences_bp, referring_intel_bp,
+               report_30_bp, report_33_bp, resource_monitor_bp):
+        flask_app.register_blueprint(bp)
+    flask_app.register_blueprint(saved_reports_bp, url_prefix='/saved')
 
     from db import db
     from sqlalchemy import text

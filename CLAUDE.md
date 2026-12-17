@@ -603,6 +603,14 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
    password set anywhere goes through `utils/passwords.password_problem` (10 characters, not the
    username, not a common one); setting one for an account ends its sessions. Nothing sends real
    patient data to an address typed into a form (tests/test_admin_security.py).
+   2026-12-17 (tests/test_security_controls.py, tests/test_access_sweep.py): a signed-in request
+   needs a row in `active_sessions` (`utils/sessions.session_is_live`), because install.sh gives every
+   site the same SECRET_KEY and the cookie is only signed; a page permission gates the WHOLE blueprint
+   (`before_request`), its data addresses too; the sweep asks every route as a User with nothing ticked,
+   so a route open to every account needs a line and a reason there; an account named by number goes
+   through `can_manage`; 403s and failed sign-ins are in the audit log; a new CDN goes in
+   `CONTENT_SECURITY_POLICY` (app.py) or its script does not load; no data file in `static/` (served
+   without signing in).
 
 ## Dev Workflow
 

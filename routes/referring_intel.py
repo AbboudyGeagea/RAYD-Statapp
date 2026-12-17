@@ -6,13 +6,22 @@ All data sourced from the daily ETL snapshot (etl_didb_studies + hl7_oru_analysi
 """
 
 import logging
-from flask import Blueprint, request, jsonify, render_template
-from flask_login import login_required
+from flask import Blueprint, abort, request, jsonify, render_template
+from flask_login import current_user, login_required
 from sqlalchemy import text
 from db import db
 
 logger = logging.getLogger("REFERRING_INTEL")
 referring_intel_bp = Blueprint("referring_intel", __name__)
+
+
+@referring_intel_bp.before_request
+def _page_gate():
+    """The page permission the sidebar asks for, on the page and its data alike: until 2026-12-17
+    only the link was hidden, and the addresses answered any signed-in account."""
+    from db import user_has_page
+    if current_user.is_authenticated and not user_has_page(current_user, "referring_intel"):
+        abort(403)
 
 _MJ = "LEFT JOIN aetitle_modality_map m ON UPPER(TRIM(s.storing_ae)) = UPPER(TRIM(m.aetitle))"
 _SR = "COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'BMD')"

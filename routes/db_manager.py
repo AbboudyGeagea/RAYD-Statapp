@@ -261,8 +261,11 @@ def install_driver():
     _guard()
     data    = request.get_json() or {}
     package = (data.get('pip') or '').strip()
-    if not package or any(c in package for c in (';', '&', '|', '`', '$')):
-        return jsonify({'error': 'Invalid package name'}), 400
+    # Only the drivers this page offers: any other name (or a pip option such as --index-url)
+    # would install and run somebody else's code in the application (security, 2026-12-17).
+    from ETL_JOBS.schema_discovery import DRIVER_REGISTRY
+    if package not in {d['pip'] for d in DRIVER_REGISTRY.values()}:
+        return jsonify({'error': 'Not one of the drivers RAYD offers'}), 400
 
     try:
         result = subprocess.run(

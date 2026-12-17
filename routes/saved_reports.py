@@ -74,9 +74,8 @@ def run_saved_report(saved_id):
     # Private reports from other users are never accessible regardless of base access.
     if can(current_user, 'settings'):
         pass
-    elif sr.owner_user_id == current_user.id:
-        pass
-    elif sr.is_public:
+    elif sr.owner_user_id == current_user.id or sr.is_public:
+        # one's own too: access to the report may have been taken away since it was saved
         if not can_open_report(current_user, sr.base_report_id):
             return jsonify({"status": "error", "message": "Access denied"}), 403
     else:

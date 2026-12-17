@@ -155,6 +155,8 @@ def hl7_orders_count():
 @login_required
 def hl7_orders_get_field_map():
     """Return the active HL7→DB column mapping (from settings, else defaults)."""
+    if not user_has_page(current_user, 'hl7_orders'):
+        abort(403)
     try:
         row = db.session.execute(
             text("SELECT value FROM settings WHERE key = 'hl7_field_map'")

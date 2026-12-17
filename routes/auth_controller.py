@@ -165,6 +165,11 @@ def login():
 
         password_ok = check_password_hash(user.password_hash if user else _NO_SUCH_USER_HASH, password)
         if not (user and password_ok):
+            # The name typed is kept only as the account it matches: people type their password
+            # into the wrong box, and the log must not hold it.
+            _audit('login_failed', user.id if user else None,
+                   detail=None if user else {'account': 'unknown'})
+            db.session.commit()
             flash('Invalid username or password.', 'danger')
             return render_template('login.html')
 
@@ -174,6 +179,8 @@ def login():
             return render_template('login.html')
 
         if user.status == 'disabled':
+            _audit('login_failed', user.id, detail={'account': 'disabled'})
+            db.session.commit()
             flash('Your account has been disabled. Contact your administrator.', 'danger')
             return render_template('login.html')
 

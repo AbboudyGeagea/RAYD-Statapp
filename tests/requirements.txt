@@ -3,7 +3,7 @@
 # skipped without it). Oracle client / APScheduler are not required.
 pandas==2.2.1
 numpy==1.26.4
-Flask==3.0.2
+Flask==3.1.3
 Flask-Login==0.6.3
 Flask-SQLAlchemy==3.1.1
 Flask-WTF==1.2.1

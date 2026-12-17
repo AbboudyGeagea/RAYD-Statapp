@@ -45,3 +45,44 @@ def log_event(action, category='system', resource_type=None, detail=None):
             db.session.rollback()
         except Exception:
             pass
+
+
+# ── refusals (security, 2026-12-17) ───────────────────────────────────────────
+# A 403 is written once per account, address and 10 minutes: a page that polls an address it may
+# not read would otherwise fill the log.
+_DENIED_EVERY = 600
+_denied_seen = {}
+
+
+def log_denied(response):
+    """Write an 'access_denied' entry for a 403 given to a signed-in account. Never raises.
+
+    On its own connection to the main database, where the audit log lives: the refused request's
+    own transaction is neither committed nor touched."""
+    if response.status_code != 403:
+        return
+    import json
+    import logging
+    import time
+    try:
+        from flask import request
+        from flask_login import current_user
+        from sqlalchemy import text
+        from db import db
+        if not current_user.is_authenticated:
+            return
+        now = time.time()
+        key = (current_user.id, request.method, request.path)
+        if now - _denied_seen.get(key, 0) < _DENIED_EVERY:
+            return
+        if len(_denied_seen) > 5000:
+            _denied_seen.clear()
+        _denied_seen[key] = now
+        with db.engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO user_audit_log (actor_user_id, action, event_category, resource_type, detail, ip_address)
+                VALUES (:u, 'access_denied', 'auth', :r, CAST(:d AS jsonb), :ip)"""),
+                {'u': current_user.id, 'r': (request.endpoint or '')[:50], 'ip': request.remote_addr,
+                 'd': json.dumps({'method': request.method, 'path': request.path[:200]})})
+    except Exception:
+        logging.getLogger(__name__).exception("refusal not written to the audit log")

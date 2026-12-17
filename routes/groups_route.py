@@ -16,7 +16,7 @@ GET  /admin/users/<uid>/overrides      — get current overrides for a user
 
 from flask import Blueprint, render_template, jsonify, request, abort
 from flask_login import login_required, current_user
-from utils.roles import can, role_label
+from utils.roles import can, can_manage, role_label
 from db import db, PermissionGroup, User
 from utils.permissions import ALL_PERMISSIONS, ALL_PERMISSION_KEYS
 
@@ -26,6 +26,15 @@ groups_bp = Blueprint('groups', __name__)
 def _admin_only():
     if not current_user.is_authenticated or not can(current_user, 'users'):
         abort(403)
+
+
+def _managed_user(uid):
+    """The account, if the signed-in one may manage it (utils.roles.can_manage, as User Management
+    asks): an Administrator of one site must not change an account of another by its number."""
+    user = User.query.get_or_404(uid)
+    if not can_manage(current_user, user):
+        abort(403)
+    return user
 
 
 # ── Page ──────────────────────────────────────────────────────────────────────
@@ -108,10 +117,8 @@ def groups_delete(gid):
 @login_required
 def users_for_groups():
     _admin_only()
-    users = (User.query
-             .filter(User.status != 'disabled')
-             .order_by(User.username)
-             .all())
+    from routes.admin_controller import manageable_users
+    users = [u for u in manageable_users(current_user) if u.status != 'disabled']
     groups = PermissionGroup.query.order_by(PermissionGroup.name).all()
     return jsonify({
         'users': [_user_dict(u) for u in users],
@@ -123,7 +130,7 @@ def users_for_groups():
 @login_required
 def assign_user_group(uid):
     _admin_only()
-    user = User.query.get_or_404(uid)
+    user = _managed_user(uid)
     data = request.get_json(force=True)
     gid = data.get('group_id')
     user.group_id = int(gid) if gid else None
@@ -135,7 +142,7 @@ def assign_user_group(uid):
 @login_required
 def get_user_overrides(uid):
     _admin_only()
-    user = User.query.get_or_404(uid)
+    user = _managed_user(uid)
     return jsonify({
         'group_id':         user.group_id,
         'group_name':       user.group.name if user.group else None,
@@ -148,7 +155,7 @@ def get_user_overrides(uid):
 @login_required
 def set_user_overrides(uid):
     _admin_only()
-    user = User.query.get_or_404(uid)
+    user = _managed_user(uid)
     data = request.get_json(force=True)
     # Only store keys the caller sent; absent keys are cleared
     overrides = {}

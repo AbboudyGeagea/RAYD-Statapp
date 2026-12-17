@@ -11,6 +11,15 @@ from db import db
 
 oru_bp = Blueprint('oru', __name__, url_prefix='/oru')
 
+
+@oru_bp.before_request
+def _page_gate():
+    """Every address of this page needs the page, not only the page itself: /oru/data and the NLP
+    results answered any signed-in account (security, 2026-12-17). Writes ask for more below."""
+    from db import user_has_page
+    if current_user.is_authenticated and not user_has_page(current_user, 'oru'):
+        abort(403)
+
 # ── Stop-word list ─────────────────────────────────────────────────────────────
 STOP = {
     # English
