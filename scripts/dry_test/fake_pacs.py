@@ -1,5 +1,5 @@
 """
-Fake PACS for scripts/dry_test.sh. Stands in for the real viewer: it opens a
+Fake PACS for scripts/dry_test.sh and scripts/poc.sh. Stands in for the real viewer: it opens a
 study only from the login URL format in PACS_TEMPLATE (the site's own format,
 host replaced), with the dry-test account DRY_USER / DRY_PASS.
 
@@ -7,6 +7,7 @@ host replaced), with the dry-test account DRY_USER / DRY_PASS.
   viewer pages  -> need that cookie
 Every request is printed (PACS-REQUEST ...), so the test can see what arrived.
 """
+import html
 import http.server
 import os
 import urllib.parse
@@ -24,6 +25,24 @@ def key_for(placeholder):
 K_USER, K_PASS, K_ACC = key_for("{username}"), key_for("{password}"), key_for("{accession}")
 VIEWER = PATH.rstrip("/") + "/dry-viewer.html"
 SCRIPT = PATH.rstrip("/") + "/dry-viewer.js"
+
+
+# Synthetic head phantom (ellipses), no patient data. The slider needs the
+# script file, so a working slider shows that viewer files load through RAYD.
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Demo viewer</title>
+<style>body{margin:0;background:#000;color:#9fd;font:14px monospace;text-align:center}
+header{display:flex;justify-content:space-between;padding:12px 16px}svg{height:72vh;max-width:96vw}
+input{width:min(420px,80vw)}</style></head><body>
+<header><span>DEMO VIEWER - synthetic image</span><span>DRY-VIEWER-OK accession=@ACC@</span></header>
+<svg id="img" viewBox="0 0 200 240"><ellipse cx="100" cy="120" rx="80" ry="106" fill="#eee"/>
+<ellipse cx="100" cy="121" rx="74" ry="99" fill="#555"/><g id="slice">
+<ellipse cx="76" cy="112" rx="15" ry="38" fill="#1c1c1c" transform="rotate(12 76 112)"/>
+<ellipse cx="124" cy="112" rx="13" ry="34" fill="#1c1c1c" transform="rotate(-12 124 112)"/>
+<circle cx="100" cy="76" r="19" fill="#777"/><circle cx="100" cy="172" r="7" fill="#999"/></g></svg>
+<p>Brightness <input id="level" type="range" min="40" max="220" value="100" disabled></p>
+<script src="dry-viewer.js"></script></body></html>"""
+JS = """const l = document.getElementById('level'); l.disabled = false;
+l.oninput = () => { document.getElementById('img').style.filter = `brightness(${l.value}%)`; };"""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -61,9 +80,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(401, b"no PACS session")
         if u.path == VIEWER:
             acc = urllib.parse.unquote(session)
-            return self.reply(200, f'<html><script src="dry-viewer.js"></script>DRY-VIEWER-OK accession={acc}</html>'.encode())
+            return self.reply(200, PAGE.replace("@ACC@", html.escape(acc)).encode(),
+                              [("Content-Type", "text/html; charset=utf-8")])
         if u.path == SCRIPT:
-            return self.reply(200, b"console.log('dry viewer');")
+            return self.reply(200, JS.encode(), [("Content-Type", "text/javascript")])
         return self.reply(404, b"not found")
 
 

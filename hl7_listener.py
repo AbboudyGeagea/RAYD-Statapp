@@ -487,6 +487,23 @@ def _build_ack(msh, ack_code, error_msg=None):
     return MLLP_START + ack.encode('utf-8') + MLLP_END
 
 
+def _fire_portal_hook(app, raw_message, accession, repeat=False):
+    """
+    Create or update the patient's portal account. Only when the portal is
+    switched on: otherwise patients would get credentials for a closed portal.
+    Never raises: the message itself is already stored.
+    """
+    if 'portal' not in app.blueprints:
+        return
+    try:
+        from routes.portal_bp import process_orm_for_portal
+        with app.app_context():
+            process_orm_for_portal(raw_message, accession, repeat=repeat)
+        logger.info(f"✅ Portal hook fired | accession={accession}")
+    except Exception as portal_err:
+        logger.warning(f"⚠ Portal hook error: {portal_err}")
+
+
 def _handle_client(conn, addr, app):
     """Handle a single MLLP client connection."""
     logger.info(f"HL7 connection from {addr[0]}:{addr[1]}")
@@ -571,6 +588,11 @@ def _handle_client(conn, addr, app):
                                 from sqlalchemy import text
                                 from db import db
                                 try:
+                                    # A PACS repeats its SCN when a study is edited.
+                                    scn_repeat = db.session.execute(
+                                        text("SELECT 1 FROM hl7_scn_studies WHERE accession_number = :accession_number"),
+                                        {'accession_number': pacs['accession_number']},
+                                    ).fetchone() is not None
                                     result = db.session.execute(
                                         text(PACS_AUTODONE_SQL), pacs
                                     )
@@ -597,6 +619,10 @@ def _handle_client(conn, addr, app):
                                 f"| pacs_done_at={pacs['pacs_done_at']} "
                                 f"| neighbours_cleaned={neighbour_count}"
                             )
+                            # Sites without a RIS/HIS feed: the completed study is
+                            # what opens the patient's portal account.
+                            _fire_portal_hook(app, raw_message, pacs['accession_number'],
+                                              repeat=scn_repeat)
 
                         else:
                             # ── Regular ORM^O01: new/updated HIS order ───
@@ -631,22 +657,7 @@ def _handle_client(conn, addr, app):
                                     f"| accession={parsed['accession_number']}"
                                 )
 
-                                # Only when the portal is switched on: otherwise
-                                # patients would get credentials for a closed portal.
-                                if 'portal' in app.blueprints:
-                                    try:
-                                        from routes.portal_bp import process_orm_for_portal
-                                        with app.app_context():
-                                            process_orm_for_portal(
-                                                raw_message,
-                                                parsed.get('accession_number', '')
-                                            )
-                                        logger.info(
-                                            f"✅ Portal hook fired | "
-                                            f"accession={parsed.get('accession_number')}"
-                                        )
-                                    except Exception as portal_err:
-                                        logger.warning(f"⚠ Portal hook error: {portal_err}")
+                                _fire_portal_hook(app, raw_message, parsed.get('accession_number'))
 
                     ack = _build_ack(msh, ACK_AA)
 

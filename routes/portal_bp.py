@@ -282,10 +282,14 @@ def _send_whatsapp(phone, mrn, password, accession, config):
 #  after every ORM message is stored
 # ─────────────────────────────────────────────
 
-def process_orm_for_portal(raw_message, accession_number):
+def process_orm_for_portal(raw_message, accession_number, repeat=False):
     """
-    Called by the HL7 listener after storing an ORM message.
+    Called by the HL7 listener after storing an ORM message: an order from the
+    RIS/HIS, or a study completion (SCN) from the PACS.
     Parses PID, upserts patient_portal_users, sends WhatsApp.
+
+    repeat: this study's SCN was received before. An existing account is then
+    left alone, so editing an old study never takes the patient back to it.
 
     Usage in hl7_listener.py (inside the ORM handler, after INSERT):
         from routes.portal_bp import process_orm_for_portal
@@ -297,6 +301,11 @@ def process_orm_for_portal(raw_message, accession_number):
 
         if not mrn:
             logger.warning("ORM portal hook: no MRN found in PID segment.")
+            return
+
+        if repeat and db.session.execute(
+                text("SELECT 1 FROM patient_portal_users WHERE mrn = :m"), {"m": mrn}).fetchone():
+            logger.info(f"Portal: repeated SCN for {_mask(mrn)}, account left as is")
             return
 
         config = _get_config()
@@ -314,7 +323,7 @@ def process_orm_for_portal(raw_message, accession_number):
             VALUES
                 (:mrn, :name, :phone, :acc, :mrn, :pwd)
             ON CONFLICT (mrn) DO UPDATE SET
-                accession_number = EXCLUDED.accession_number,
+                accession_number = COALESCE(NULLIF(EXCLUDED.accession_number, ''), patient_portal_users.accession_number),
                 phone            = COALESCE(EXCLUDED.phone, patient_portal_users.phone),
                 full_name        = COALESCE(EXCLUDED.full_name, patient_portal_users.full_name),
                 updated_at       = NOW()

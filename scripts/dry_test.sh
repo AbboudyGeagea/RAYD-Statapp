@@ -2,7 +2,7 @@
 # dry_test.sh — local dry test of the patient portal before going live.
 #
 #   sudo bash scripts/dry_test.sh                 # built-in sample order
-#   sudo bash scripts/dry_test.sh order.hl7       # also try a real ORM from your RIS/HIS
+#   sudo bash scripts/dry_test.sh order.hl7       # also try a real order or SCN message
 #
 # Runs beside the live install, in throwaway containers on a private Docker
 # network: a fresh database, the installed RAYD image, nginx with this folder's
@@ -18,6 +18,8 @@
 #   HL7 order intake — ORM on port 6661 → ACK → order stored → portal account
 #     created; a second order updates the accession, keeps the password; the
 #     new patient opens the new study.
+#   PACS completion (SCN) — the same from a study completion alone; a repeated
+#     completion of an older study does not move the account back.
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -43,13 +45,6 @@ results() {   # PASS/FAIL lines from a helper → counted here
 
 [ "$(id -u)" -eq 0 ] || error "Run as root: sudo bash scripts/dry_test.sh"
 command -v openssl >/dev/null 2>&1 || error "'openssl' is required: apt-get install -y openssl"
-# RAYD_DRY_IMAGE=<image> tests another build instead of the installed one.
-APP_IMAGE="${RAYD_DRY_IMAGE:-$(docker inspect rayd_service --format '{{.Config.Image}}' 2>/dev/null)}"
-[ -n "$APP_IMAGE" ] || error "No installed RAYD found (rayd_service). Install first: sudo bash install.sh"
-for img in postgres:15 nginx:stable-alpine; do
-    docker image inspect "$img" >/dev/null 2>&1 || error "Docker image $img is missing (it comes with the install)."
-done
-
 SAMPLE="${1:-}"
 if [ -n "$SAMPLE" ]; then
     [ -f "$SAMPLE" ] || error "File not found: $SAMPLE"
@@ -57,13 +52,14 @@ fi
 
 PFX=rayddry
 NET=${PFX}_net
+. scripts/dry_test/stack.sh
+stack_find_image
 DRY_USER="dry-portal-user"
 DRY_PASS='Dry&Pass!42'
 export DRY_USER DRY_PASS
 
 cleanup() {
-    docker rm -f ${PFX}_proxy ${PFX}_pacs ${PFX}_app ${PFX}_db >/dev/null 2>&1
-    docker network rm $NET >/dev/null 2>&1
+    stack_down
     [ -n "${TMP:-}" ] && rm -rf "$TMP"
 }
 # One run at a time: a second run's cleanup would remove the first one's containers.
@@ -78,7 +74,6 @@ mkdir -p /opt/rayd/logs
 REPORT="/opt/rayd/logs/dry_test_$(date +%Y%m%d_%H%M%S).txt"
 exec > >(tee "$REPORT") 2>&1
 
-dq() { docker exec ${PFX}_db psql -U etl_user -d etl_db -tAc "$1" 2>/dev/null | tr -d '\r'; }
 in_net() { docker run --rm --network $NET "$@"; }
 
 echo "=================================================="
@@ -106,68 +101,22 @@ echo ""
 info "Starting the throwaway test stack (first start loads the schema: a few minutes)..."
 docker network create --internal $NET >/dev/null || error "Could not create the test network."
 
-docker run -d --name ${PFX}_db --network $NET \
-    -e POSTGRES_USER=etl_user -e POSTGRES_PASSWORD=drytest -e POSTGRES_DB=etl_db \
-    -v "$REPO/init-db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro" postgres:15 >/dev/null \
-    || error "Could not start the test database."
-schema_loaded() {   # init finished and the schema answers (settings starts empty: test the table, not a row)
-    docker logs ${PFX}_db 2>&1 | grep -q "init process complete" \
-        && [ "$(dq "SELECT to_regclass('public.settings') IS NOT NULL")" = t ]
-}
-W=0
-until schema_loaded || [ $W -ge 900 ]; do
-    sleep 5; W=$((W+5))
-done
-schema_loaded || error "Test database did not load the schema in time."
-dq "INSERT INTO settings (key, value) VALUES ('license', '{\"tier\":\"portal\",\"reports\":[],\"patient_portal\":true,\"adapter_mapper\":false,\"hl7_orders\":false,\"oru_analytics\":false,\"custom_reports\":false,\"cd_print\":false,\"er_dashboard\":false,\"capacity_ladder\":false,\"saved_reports\":false,\"super_report\":false,\"referring_intel\":false,\"financial\":false,\"scheduling\":false,\"live_feed\":false,\"ai_report\":false}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;" >/dev/null
-
-docker run -d --name ${PFX}_app --network $NET --network-alias rayd-app \
-    -e SECRET_KEY="$(openssl rand -hex 32)" \
-    -e POSTGRES_USER=etl_user -e POSTGRES_PASSWORD=drytest -e POSTGRES_HOST=${PFX}_db -e POSTGRES_PORT=5432 -e POSTGRES_DB=etl_db \
-    -e PATIENT_PORTAL_ENABLED=true -e LIVE_FEED_ENABLED=false -e HL7_ALLOWED_SENDERS= -e TZ="${TZ:-Asia/Beirut}" \
-    "$APP_IMAGE" >/dev/null || error "Could not start the test app."
-W=0
-until docker exec ${PFX}_app curl -sf http://localhost:8080/health -o /dev/null 2>/dev/null || [ $W -ge 180 ]; do
-    sleep 3; W=$((W+3))
-done
-if ! docker exec ${PFX}_app curl -sf http://localhost:8080/health -o /dev/null 2>/dev/null; then
-    docker logs ${PFX}_app 2>&1 | tail -30
-    error "The test app did not start (log above)."
-fi
-docker logs ${PFX}_app 2>&1 | grep -q "License tier: portal" || error "The test app did not start in portal mode."
-
-# Settings and a test patient, written by the app's own code (password encrypted with the test key).
-docker exec -i -e TPL="$TPL" -e DRY_USER -e DRY_PASS ${PFX}_app python3 - <<'PY' || error "Could not prepare the test data."
+stack_db
+stack_app
+export TPL VIEWER_USER="$DRY_USER" VIEWER_PASS="$DRY_PASS"
+stack_settings
+docker exec -i ${PFX}_app python3 - <<'PY' || error "Could not prepare the test patient."
 import os, psycopg2
 from werkzeug.security import generate_password_hash
-from utils.crypto import encrypt
 c = psycopg2.connect(host=os.environ["POSTGRES_HOST"], dbname=os.environ["POSTGRES_DB"],
                      user=os.environ["POSTGRES_USER"], password=os.environ["POSTGRES_PASSWORD"])
 with c, c.cursor() as cur:
-    for k, v in (("pacs_url_template", os.environ["TPL"]), ("pacs_username", os.environ["DRY_USER"]),
-                 ("pacs_password", encrypt(os.environ["DRY_PASS"])), ("pacs_proxy_public_url", "")):
-        cur.execute("UPDATE portal_config SET config_value = %s WHERE config_key = %s", (v, k))
     cur.execute("""INSERT INTO patient_portal_users (mrn, full_name, username, password_hash, accession_number, is_active)
                    VALUES ('DRYMRN100', 'Dry Test Patient', 'DRYMRN100', %s, 'DRYACC100', TRUE)""",
                 (generate_password_hash("DryPatient1", method="pbkdf2:sha256"),))
 PY
-
-docker run -d --name ${PFX}_pacs --network $NET --network-alias dry-pacs \
-    -e PACS_TEMPLATE="$TPL" -e DRY_USER -e DRY_PASS \
-    -v "$REPO/scripts/dry_test/fake_pacs.py:/fake_pacs.py:ro" "$APP_IMAGE" python3 -u /fake_pacs.py >/dev/null \
-    || error "Could not start the fake PACS."
-
-mkdir -p "$TMP/conf.d" "$TMP/certs"
-cp "$REPO/nginx/conf.d/default.conf" "$TMP/conf.d/"
-printf '# dry test\n' > "$TMP/conf.d/staff_networks.local"
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=rayd-proxy" \
-    -keyout "$TMP/certs/privkey.pem" -out "$TMP/certs/fullchain.pem" 2>/dev/null
-chmod 644 "$TMP/certs/"*.pem
-docker run -d --name ${PFX}_proxy --network $NET --network-alias rayd-proxy \
-    -v "$TMP/conf.d:/etc/nginx/conf.d:ro" -v "$TMP/certs:/etc/nginx/certs:ro" nginx:stable-alpine >/dev/null \
-    || error "Could not start the test nginx."
-sleep 3
-docker ps --format '{{.Names}}' | grep -qx ${PFX}_proxy || { docker logs ${PFX}_proxy 2>&1 | tail -5; error "nginx rejected this folder's config (above)."; }
+stack_fake_pacs
+stack_proxy rayd-proxy
 ok "test stack is up (database, RAYD, nginx, fake PACS) — private network, no ports opened"
 
 BROWSER=(-v "$REPO/scripts/dry_test/browser.sh:/browser.sh:ro" -e ACC_KEY -e DRY_USER -e DRY_PASS "$APP_IMAGE" bash /browser.sh)
@@ -231,26 +180,52 @@ with c, c.cursor() as cur: cur.execute(\"UPDATE patient_portal_users SET passwor
 echo -e "  ${CYAN}The HL7 patient opens the study:${NC}"
 results < <(in_net -e PUSER=DRYMRN200 -e PPASS=DryPatient2 -e ACC=DRYACC201 -e MODE=flow "${BROWSER[@]}")
 
-# ── 4. Your own sample order (optional) ───────────────────────────────────────
+# ── 4. PACS study completion (SCN) ────────────────────────────────────────────
+echo ""
+echo -e "${CYAN}── PACS study completion (SCN, port 6661) ──${NC}"
+scn() {  # scn MSGID ACCESSION [PHONE] → completion for test patient DRYMRN300
+    printf 'MSH|^~\\&|DRYPACS|SITE|RAYD|RAYD|%s||ORM^O01|%s|P|2.3\r' "$NOW" "$1"
+    printf 'PID|||DRYMRN300^^^PACS||DRYSCN^PATIENT||19800101|F|||||%s\r' "${3:-}"
+    printf 'ORC|SC||%s^PACS||CM\r' "$2"
+    printf 'OBR|1||%s^PACS|DRYCT^DRY CT|||%s|||||||||||||||||CT\r' "$2" "$NOW"
+}
+send_scn() { scn "$@" > "$TMP/scn.hl7"; chmod 644 "$TMP/scn.hl7"; ACK=$(in_net "${HL7[@]}" /msgs/scn.hl7); sleep 1; }
+scn_acct() { dq "SELECT full_name || '|' || COALESCE(phone, '') || '|' || COALESCE(accession_number, '') FROM patient_portal_users WHERE mrn = 'DRYMRN300'"; }
+
+send_scn DRYSCN1 DRYACC300 +96170000300
+[ "$ACK" = AA ] && ok "completion accepted (ACK AA)" || bad "completion accepted (ACK: $ACK)"
+[ "$(scn_acct)" = "PATIENT DRYSCN|+96170000300|DRYACC300" ] \
+    && ok "portal account created from the completion alone (no RIS order)" || bad "portal account from the completion (got: $(scn_acct))"
+HASH1=$(dq "SELECT password_hash FROM patient_portal_users WHERE mrn = 'DRYMRN300'")
+send_scn DRYSCN2 DRYACC301
+[ "$(scn_acct)" = "PATIENT DRYSCN|+96170000300|DRYACC301" ] \
+    && ok "a new study moves the account to it (phone kept when the message has none)" || bad "new study on the account (got: $(scn_acct))"
+send_scn DRYSCN3 DRYACC300
+[ "$(scn_acct)" = "PATIENT DRYSCN|+96170000300|DRYACC301" ] \
+    && ok "a repeated completion of the older study does not move the account back" || bad "repeated completion (got: $(scn_acct))"
+[ -n "$HASH1" ] && [ "$(dq "SELECT password_hash FROM patient_portal_users WHERE mrn = 'DRYMRN300'")" = "$HASH1" ] \
+    && ok "the password never changed" || bad "the password never changed"
+
+# ── 5. Your own sample message (optional) ───────────────────────────────────────
 if [ -n "$SAMPLE" ]; then
     echo ""
-    echo -e "${CYAN}── Your sample order: $(basename "$SAMPLE") ──${NC}"
+    echo -e "${CYAN}── Your sample message: $(basename "$SAMPLE") ──${NC}"
     note "(it goes only into the throwaway database, which is deleted at the end)"
     cp "$SAMPLE" "$TMP/sample.hl7"; chmod 644 "$TMP/sample.hl7"
     BEFORE=$(dq "SELECT COALESCE(MAX(id), 0) FROM patient_portal_users")
     ACK=$(in_net "${HL7[@]}" /msgs/sample.hl7)
-    [ "$ACK" = AA ] && ok "your order accepted (ACK AA)" || bad "your order accepted (ACK: $ACK)"
+    [ "$ACK" = AA ] && ok "your message accepted (ACK AA)" || bad "your message accepted (ACK: $ACK)"
     sleep 1
     ROW=$(dq "SELECT mrn || ' | ' || COALESCE(full_name, '—') || ' | ' || COALESCE(phone, 'no phone') || ' | ' || COALESCE(accession_number, 'no accession') FROM patient_portal_users WHERE id > $BEFORE ORDER BY id DESC LIMIT 1")
     if [ -n "$ROW" ]; then
-        ok "portal account created from your order"
+        ok "portal account created from your message"
         note "username (MRN) | name | phone | accession:  $ROW"
         [[ "$ROW" == *"no phone"* ]] && note "${YELLOW}No phone in PID-13: this patient would not receive a password by WhatsApp.${NC}"
         [[ "$ROW" == *"no accession"* ]] && bad "no accession in ORC-3 / OBR-3: the viewer could not open a study"
     else
         HOOKERR=$(dq "SELECT error_message FROM portal_failed_hooks ORDER BY id DESC LIMIT 1")
-        bad "no portal account was created from your order${HOOKERR:+ — $HOOKERR}"
-        note "Common causes: not an ORM^O01, no MRN in PID-3, or a PACS completion (ORC-1 SC + ORC-5 CM)."
+        bad "no portal account was created from your message${HOOKERR:+ — $HOOKERR}"
+        note "Common causes: not an ORM^O01, or no MRN in PID-3."
     fi
 fi
 

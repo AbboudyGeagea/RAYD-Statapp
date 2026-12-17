@@ -427,9 +427,9 @@ def _dry_run_hl7(message):
     add(bool(senders), "Allowed HL7 senders", senders or "any host — set HL7_ALLOWED_SENDERS in .env")
     last = db.session.execute(text("""
         SELECT MAX(received_at), COUNT(*) FILTER (WHERE received_at > NOW() - INTERVAL '24 hours')
-        FROM hl7_orders
+        FROM (SELECT received_at FROM hl7_orders UNION ALL SELECT received_at FROM hl7_scn_studies) m
     """)).fetchone()
-    add(None, "Last order received", f"{last[0].strftime('%Y-%m-%d %H:%M') if last[0] else 'never'} — {last[1]} in the last 24 h")
+    add(None, "Last order or completion received", f"{last[0].strftime('%Y-%m-%d %H:%M') if last[0] else 'never'} — {last[1]} in the last 24 h")
     failed = db.session.execute(text(
         "SELECT COUNT(*) FROM portal_failed_hooks WHERE NOT resolved AND created_at > NOW() - INTERVAL '7 days'"
     )).scalar() or 0
@@ -437,26 +437,28 @@ def _dry_run_hl7(message):
 
     msg = (message or "").replace("\r\n", "\r").replace("\n", "\r").strip()
     if not msg:
-        add(None, "Sample message", "paste an ORM message above to see what it would do")
+        add(None, "Sample message", "paste an order or a completion (SCN) above to see what it would do")
         return checks
 
-    if parse_pacs_completion(msg):
-        add(None, "Message type", "PACS study completion (ORC-1 SC, ORC-5 CM): marks the order done, no portal account")
-        return checks
+    scn = parse_pacs_completion(msg)
     parsed = parse_orm_o01(msg)
     if not parsed:
         add(False, "Message type", "not an ORM^O01: the portal ignores it")
         return checks
 
     # Same steps as the listener: field-map overrides, then the portal hook's PID parse.
-    field_map = _get_field_map(current_app._get_current_object())
+    # (the listener applies no field map to a completion message)
+    field_map = None if scn else _get_field_map(current_app._get_current_object())
     if field_map:
         segments = [s.strip() for s in msg.split("\r") if s.strip()]
         parsed = _apply_field_map({s.split("|")[0]: s for s in segments}, parsed, field_map)
     mrn, name, phone = _parse_pid_from_hl7(msg)
-    acc = parsed.get("accession_number")
+    acc = scn["accession_number"] if scn else parsed.get("accession_number")
+    seen = bool(scn) and db.session.execute(text(
+        "SELECT 1 FROM hl7_scn_studies WHERE accession_number = :a"), {"a": acc}).fetchone() is not None
 
-    add(True, "Message type", parsed.get("message_type"))
+    add(True, "Message type", "PACS study completion (SCN: ORC-1 SC, ORC-5 CM)" if scn
+        else f"{parsed.get('message_type')} (order)")
     add(bool(mrn), "MRN = patient username", mrn or "missing (PID-3): no portal account would be created")
     add(None, "Patient name", name or "—")
     add(bool(acc), "Accession", acc or "missing (ORC-3 / OBR-3): the viewer could not open a study")
@@ -465,7 +467,9 @@ def _dry_run_hl7(message):
     if mrn:
         existing = db.session.execute(text(
             "SELECT accession_number FROM patient_portal_users WHERE mrn = :m"), {"m": mrn}).fetchone()
-        if existing:
+        if existing and seen:
+            add(None, "Portal account", "exists, and this study was already received — nothing would change")
+        elif existing:
             add(None, "Portal account", f"exists — accession would change from {existing[0] or '—'} to {acc or '—'}; "
                                         "password unchanged, no WhatsApp")
         elif phone:
