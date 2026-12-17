@@ -111,7 +111,7 @@ if title:
 if "browsernotsupported" in url.lower():
     out("FAIL", "the viewer answers 'browser not supported'")
 if re.search(r"""<input\b[^>]*type=["']?password""", page, re.I):
-    out("WARN", "this page asks for a username and password: the link may not log in by itself. Check in a browser.")
+    out("FAIL", "the PACS asks for a login again after RAYD logged in. Next: sudo bash scripts/poc.sh probe")
 
 files = {urljoin(url, html.unescape(m)) for m in
          re.findall(r'<(?:script|link|img)\b[^>]*?\b(?:src|href)="([^"#]+)"', page, re.I) if not m.startswith("data:")}

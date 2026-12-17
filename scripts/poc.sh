@@ -5,6 +5,7 @@
 #   sudo bash scripts/poc.sh viewer       test patient + your REAL PACS viewer (asks for its address)
 #   sudo bash scripts/poc.sh scn ACCESSION MRN 'FAMILY^GIVEN'     complete another study
 #   sudo bash scripts/poc.sh report       what the browser did (after logging in with one)
+#   sudo bash scripts/poc.sh probe        how the PACS answers the viewer link (if it asks for a login)
 #   sudo bash scripts/poc.sh stop         remove the POC
 #
 # Cycle: simulated PACS completion (SCN) → RAYD creates the account → the login
@@ -70,8 +71,12 @@ case "$MODE" in
         docker logs ${PFX}_proxy 2>/dev/null | docker exec -i ${PFX}_app python3 /app/scripts/dry_test/poc_report.py
         docker logs ${PFX}_app 2>&1 | grep -E "PACS login failed|naming another" | tail -3
         exit 0 ;;
+    probe)
+        docker ps --format '{{.Names}}' | grep -qx ${PFX}_app || error "The POC is not running. Start it: sudo bash scripts/poc.sh viewer"
+        docker exec ${PFX}_app python3 /app/scripts/dry_test/pacs_probe.py
+        exit $? ;;
     demo|viewer) ;;
-    *) error "Unknown option '$MODE'. Use: (nothing), viewer, scn, report or stop." ;;
+    *) error "Unknown option '$MODE'. Use: (nothing), viewer, scn, report, probe or stop." ;;
 esac
 
 stack_find_image
