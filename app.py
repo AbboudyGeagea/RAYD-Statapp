@@ -262,6 +262,8 @@ def create_app():
         'pool_pre_ping': True,
     }
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 60  # browsers re-check static files every 60 s
+    from utils.sessions import LIFETIME as _SESSION_LIFETIME
+    app.config['PERMANENT_SESSION_LIFETIME'] = _SESSION_LIFETIME  # 7 days (operator, 2026-12-18)
     app.config['SESSION_COOKIE_HTTPONLY'] = True
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
     app.config['SESSION_COOKIE_SECURE'] = os.environ.get('SESSION_COOKIE_SECURE', 'true').lower() == 'true'

@@ -24,14 +24,7 @@ OPEN_TO_ANY_ACCOUNT = {
     # names of rooms, modalities...: the values of the filter panels; extras check their report
     'api.filter_options': 'filter values', 'hl7_orders.hl7_orders_count': 'two counts, polled by the sidebar',
     'report_23.conflict_count': 'one count, shown on the Super Report',
-    # no page permission exists for these: their cards show to every account (operator to decide, 2026-12-17)
-    'super_report.super_report_page': 'no permission', 'super_report.super_report': 'no permission',
-    'super_report.super_report_filters': 'no permission', 'super_report.super_report_sites': 'no permission',
-    'super_report.super_report_snapshots': 'no permission', 'super_report.get_layout': 'own layout',
-    'super_report.save_layout': 'own layout', 'super_report.list_saved_reports': 'own',
-    'super_report.save_super_report': 'own',
-    'capacity_ladder.capacity_ladder_page': 'no permission', 'capacity_ladder.overview': 'no permission',
-    'capacity_ladder.detail': 'no permission', 'capacity_ladder.suggestions': 'no permission',
+    # the Super Report and the Capacity Ladder were here until they became page ticks (2026-12-18)
     'ai_alerts.alerts': 'no permission, department totals',
 }
 OPEN_TO_NOBODY_SIGNED_IN = {

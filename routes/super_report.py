@@ -29,6 +29,16 @@ logger = logging.getLogger("SUPER_REPORT")
 super_report_bp = Blueprint("super_report", __name__)
 
 
+@super_report_bp.before_request
+def _page_gate():
+    """Every address of the Super Report needs its page tick (operator, 2026-12-18; open to every
+    account until then). Schedules ask for the settings capability on top."""
+    from flask import abort
+    from db import user_has_page
+    if current_user.is_authenticated and not user_has_page(current_user, 'super_report'):
+        abort(403)
+
+
 # ─────────────────────────────────────────────
 #  PAGE ROUTE
 # ─────────────────────────────────────────────

@@ -54,7 +54,10 @@ def _audit(action, target_user_id, detail=None, actor_id=None):
 
 
 def _open_session(user):
-    """Insert an active_sessions row and store the sid in the Flask session."""
+    """Insert an active_sessions row and store the sid in the Flask session. Sessions past their
+    lifetime go first (utils/sessions.py)."""
+    from utils.sessions import purge_expired, utc_now
+    purge_expired()
     sid = str(uuid.uuid4())
     session['sid'] = sid
     db.session.add(active_sessions(
@@ -62,6 +65,7 @@ def _open_session(user):
         user_id=user.id,
         role=user.role,
         ip_address=request.remote_addr,
+        login_time=utc_now(),
     ))
 
 

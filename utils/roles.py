@@ -95,6 +95,10 @@ PAGES = [
     ('report_ai',       'AI Reports'),
     ('financial',       'Revenue Intelligence'),
     ('cd_print',        'Patient CD Log'),
+    # open to every account until 2026-12-18 (operator: a tick each; migration 0200 ticked
+    # them for every User who had them then)
+    ('super_report',    'Super Report'),
+    ('capacity_ladder', 'Capacity Ladder'),
 ]
 PAGE_KEYS = [k for k, _ in PAGES]
 

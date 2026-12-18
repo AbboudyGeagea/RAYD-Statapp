@@ -82,10 +82,12 @@
                     <button onclick="toggleTab('ai')" id="tab-ai-btn" class="tab-btn pb-3 uppercase tracking-widest flex items-center gap-2">
                         <i class="bi bi-robot" style="color:#10b981;"></i> Report AI
                     </button>
+                    {% if current_user|user_has_page('super_report') %}
                     <button onclick="window.open('/viewer/super-report-page', '_blank')" id="tab-super-btn" class="tab-btn pb-3 uppercase tracking-widest flex items-center gap-2">
                         <i class="bi bi-lightning-charge-fill" style="color:#f97316;"></i> Super Report
                         <i class="bi bi-box-arrow-up-right text-[9px] text-zinc-500 mb-1"></i>
                     </button>
+                    {% endif %}
                 </div>
 
                 <!-- ── Yesterday Overview Tab ── -->
@@ -298,23 +300,27 @@
                         <a href="{{ url_for('report_ai.report_ai', tab='physician') }}" target="_blank" class="w-full py-3 bg-purple-600 text-white text-center text-xs font-black uppercase tracking-widest rounded-xl">Open Physician Intel</a>
                     </div>
 
+                    {% if current_user|user_has_page('capacity_ladder') %}
                     <div class="card-custom p-6 flex flex-col hover:border-[#60a5fa]/30 transition-colors">
                         <div class="p-2.5 bg-green-400/10 rounded-xl text-green-400 w-fit mb-4"><i class="bi bi-ladder text-xl"></i></div>
                         <h3 class="text-base font-bold text-white mb-2">Capacity Ladder</h3>
                         <p class="text-slate-400 text-xs leading-relaxed mb-6 flex-1">Visual daily schedule for every modality. Utilization bars per AE, drill-down timeline, and gap suggestions — which procedures fit in open slots based on your real device schedule.</p>
                         <a href="{{ url_for('capacity_ladder.capacity_ladder_page') }}" target="_blank" class="w-full py-3 bg-green-600 text-white text-center text-xs font-black uppercase tracking-widest rounded-xl">Open Capacity Ladder</a>
                     </div>
+                    {% endif %}
 
                 </div>
 
                 <!-- ── Super Report Tab ── -->
                 <div id="grid-super" class="hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {% if current_user|user_has_page('super_report') %}
                     <div class="card-custom p-6 flex flex-col hover:border-[#60a5fa]/30 transition-colors">
                         <div class="p-2.5 bg-yellow-400/10 rounded-xl text-yellow-400 w-fit mb-4"><i class="bi bi-lightning-charge-fill text-xl"></i></div>
                         <h3 class="text-base font-bold text-white mb-2">Super Report</h3>
                         <p class="text-slate-400 text-xs leading-relaxed mb-6 flex-1">Full cross-table analysis joining studies, patients, orders, storage and HL7 data. Filterable by every ETL dimension with automatic period comparison and executive summary.</p>
                         <a href="/viewer/super-report-page" target="_blank" class="w-full py-3 bg-yellow-500 text-[#0a1020] text-center text-xs font-black uppercase tracking-widest rounded-xl hover:brightness-110 transition-all">Open Super Report</a>
                     </div>
+                    {% endif %}
                 </div>
 
             </div>
@@ -340,8 +346,9 @@
             const grids = { favorites:'grid-favorites', yesterday:'grid-yesterday', clinical:'grid-clinical', it:'grid-it', ai:'grid-ai', super:'grid-super' };
             const btns  = { favorites:'tab-favorites-btn', yesterday:'tab-yesterday-btn', clinical:'tab-clinical-btn', it:'tab-it-btn', ai:'tab-ai-btn', super:'tab-super-btn' };
             Object.keys(grids).forEach(k => {
-                document.getElementById(grids[k]).classList.toggle('hidden', k !== tabName);
-                document.getElementById(btns[k]).classList.toggle('active', k === tabName);
+                // the Super Report's tab shows only with its page tick
+                document.getElementById(grids[k])?.classList.toggle('hidden', k !== tabName);
+                document.getElementById(btns[k])?.classList.toggle('active', k === tabName);
             });
             if (tabName === 'favorites') renderFavorites();
             if (tabName === 'yesterday' && !_yesterdayLoaded) loadYesterday();

@@ -611,6 +611,13 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
    through `can_manage`; 403s and failed sign-ins are in the audit log; a new CDN goes in
    `CONTENT_SECURITY_POLICY` (app.py) or its script does not load; no data file in `static/` (served
    without signing in).
+   2026-12-18 (operator): a sign-in lasts 7 days from the moment it was made, used or not
+   (`utils/sessions.LIFETIME`, the `active_sessions.login_time`, not the cookie, which renews itself).
+   The Super Report and the Capacity Ladder are page ticks (`super_report`, `capacity_ladder`;
+   migration 0200 ticked them for every User then). A server's own SECRET_KEY:
+   `scripts/rotate_secret_key.sh check | apply | rollback <stamp>` (stops the app, re-encrypts with
+   `scripts/rekey_secrets.py`, then writes .env). Something new encrypted with `utils/crypto` goes in
+   `rekey_secrets.TARGETS`, or a key change makes it unreadable.
 
 ## Dev Workflow
 

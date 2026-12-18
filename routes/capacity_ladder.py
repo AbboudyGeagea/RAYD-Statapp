@@ -22,6 +22,17 @@ from utils.ae_display import ae_display_sql
 logger = logging.getLogger("CAPACITY_LADDER")
 capacity_ladder_bp = Blueprint("capacity_ladder", __name__)
 
+
+@capacity_ladder_bp.before_request
+def _page_gate():
+    """Every address of the Capacity Ladder needs its page tick (operator, 2026-12-18; open to
+    every account until then)."""
+    from flask import abort
+    from flask_login import current_user
+    from db import user_has_page
+    if current_user.is_authenticated and not user_has_page(current_user, 'capacity_ladder'):
+        abort(403)
+
 def _get_default_start_hour():
     """Read default shift start hour from settings table (fallback 8)."""
     try:

@@ -40,6 +40,19 @@ def test_only_a_session_rayd_opened_for_this_account_is_live(people, ctx):  # no
     assert not session_is_live(mine, None)          # a cookie that carries no session
 
 
+def test_a_sign_in_lasts_seven_days_used_or_not(people, ctx):  # noqa: F811
+    from db import db
+    from utils.sessions import LIFETIME, session_is_live
+    mine = people('week', 'user')
+    sql("""INSERT INTO active_sessions (session_id, user_id, role, ip_address, login_time) VALUES
+           ('sc-young', :u, 'user', '10.0.0.1', (now() AT TIME ZONE 'UTC') - interval '6 days 23 hours'),
+           ('sc-old',   :u, 'user', '10.0.0.1', (now() AT TIME ZONE 'UTC') - interval '7 days 1 hour')""", u=mine)
+    assert session_is_live(mine, 'sc-young')
+    assert not session_is_live(mine, 'sc-old')
+    assert db.session.execute(text("SELECT COUNT(*) FROM active_sessions WHERE session_id = 'sc-old'")).scalar() == 0
+    assert LIFETIME.days == 7 and "app.config['PERMANENT_SESSION_LIFETIME'] = _SESSION_LIFETIME" in _read('app.py')
+
+
 def test_the_app_asks_for_a_live_session_on_every_request():
     source = _read('app.py')
     assert "if not session_is_live(current_user.id, flask_session.get('sid')):" in source
@@ -152,6 +165,36 @@ def test_an_account_somebody_uses_is_left_alone(ctx):  # noqa: F811
         "SELECT username, status FROM users WHERE username IN ('administrator', 'viewer', 'role')")).fetchall())
     db.session.rollback()
     assert rows == {'administrator': 'active', 'viewer': 'active', 'role': 'disabled'}
+
+
+# ── Super Report and Capacity Ladder: a page tick each (migration 0200) ──────────────
+
+@pytest.mark.parametrize('page, url', [('super_report', '/viewer/super-report-page'),
+                                       ('super_report', '/viewer/super-report/filters'),
+                                       ('capacity_ladder', '/viewer/capacity-ladder'),
+                                       ('capacity_ladder', '/viewer/capacity-ladder/overview?date=2026-12-01')])
+def test_the_super_report_and_the_ladder_need_their_tick(client, people, sites, page, url):  # noqa: F811
+    from db import db
+    uid = people(f'tick_{page}', 'user')
+    assert client.get(url, headers=hdr(uid)).status_code == 403
+    with client.application.app_context():
+        db.session.execute(text("""INSERT INTO user_page_permissions (user_id, site_id, page_key, is_enabled)
+                                   VALUES (:u, :s, :k, TRUE)"""), {'u': uid, 's': sites['RH'], 'k': page})
+        db.session.commit()
+    assert client.get(url, headers=hdr(uid)).status_code == 200
+    assert client.get(url, headers=hdr(people(f'admin_{page}', 'administrator'))).status_code == 200
+
+
+def test_every_user_keeps_them_on_the_day_they_become_ticks(people, sites, ctx):  # noqa: F811
+    from db import db
+    user = people('kept', 'user', ('RH', 'SJH'))
+    admin = people('kept_admin', 'administrator')
+    db.session.execute(text(_read('migrations/0200_super_report_capacity_ladder_pages.sql')))
+    rows = db.session.execute(text("""SELECT user_id, site_id, page_key FROM user_page_permissions
+        WHERE user_id = ANY(:u) AND is_enabled ORDER BY 1, 2, 3"""), {'u': [user, admin]}).fetchall()
+    db.session.rollback()
+    assert [tuple(r) for r in rows] == sorted(
+        (user, s, k) for s in (sites['RH'], sites['SJH']) for k in ('capacity_ladder', 'super_report'))
 
 
 # ── static/ ───────────────────────────────────────────────────────────────────

@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 import pytest
 from sqlalchemy import text
 
+from test_roles_access import hdr, people, sites  # noqa: F401
+
 ADMIN = {'X-Test-Role': 'administrator'}
 D1 = date(2026, 10, 5)
 
@@ -380,9 +382,15 @@ def test_the_page_tags_every_block_and_offers_the_choice(client):
     assert 'function srApplyBlocks' in js and 'srLoadLayout();' in js
 
 
-def test_a_layout_is_saved_for_me_and_for_everyone_by_the_settings_capability(client, app):
+def test_a_layout_is_saved_for_me_and_for_everyone_by_the_settings_capability(client, app, people, sites):  # noqa: F811
     from db import db
     url = '/viewer/super-report/layout'
+    # a User with the Super Report ticked (a page tick since 2026-12-18, migration 0200)
+    uid = people('sr_layout', 'user')
+    with app.app_context():
+        db.session.execute(text("""INSERT INTO user_page_permissions (user_id, site_id, page_key, is_enabled)
+                                   VALUES (:u, :s, 'super_report', TRUE)"""), {'u': uid, 's': sites['RH']})
+        db.session.commit()
     try:
         first = client.get(url, headers=ADMIN).get_json()
         assert first['mine'] is None and first['everyone'] is None and first['can_everyone'] is True
@@ -393,7 +401,8 @@ def test_a_layout_is_saved_for_me_and_for_everyone_by_the_settings_capability(cl
         assert client.get(url, headers=ADMIN).get_json()['mine'] == ['tat', 'summary']
 
         assert client.post(url, headers=ADMIN, json={'scope': 'me', 'blocks': ['nope']}).status_code == 400
-        user = {'X-Test-Role': 'user'}
+        assert client.get(url, headers={'X-Test-Role': 'user'}).status_code == 403   # no tick
+        user = hdr(uid)
         assert client.post(url, headers=user, json={'scope': 'everyone', 'blocks': ['tat']}).status_code == 403
         assert client.post(url, headers=ADMIN, json={'scope': 'everyone', 'blocks': ['volume']}).status_code == 200
         assert client.get(url, headers=user).get_json()['everyone'] == ['volume']
