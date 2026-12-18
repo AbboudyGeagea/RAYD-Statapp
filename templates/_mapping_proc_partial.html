@@ -8,6 +8,8 @@
                             </a>
                         </div>
                         <form action="{{ url_for('mapping.upload_procedure_map') }}" method="POST" enctype="multipart/form-data" id="procForm">
+                            <!-- loaded into the page after _header.html added the tokens -->
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <input type="file" name="file" id="procFile" class="hidden" onchange="document.getElementById('procForm').submit()">
                             <div onclick="document.getElementById('procFile').click()" class="upload-zone p-5 flex items-center gap-4">
                                 <i class="bi bi-calculator text-2xl text-slate-500"></i>

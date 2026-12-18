@@ -197,6 +197,54 @@ def test_every_user_keeps_them_on_the_day_they_become_ticks(people, sites, ctx):
         (user, s, k) for s in (sites['RH'], sites['SJH']) for k in ('capacity_ladder', 'super_report'))
 
 
+# ── CSRF: every form sends its token (2026-12-18) ─────────────────────────────
+
+def _token(html):
+    return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+
+
+def test_a_forced_password_change_goes_through_with_csrf_on(app, people, ctx, monkeypatch):  # noqa: F811
+    """profile_password.html had no token (no _header.html, whose script adds it): every save was
+    refused, sent to /login, and the forced change brought the account back: a loop."""
+    from werkzeug.security import generate_password_hash
+    from db import User, db
+    from utils.rate_limit import limiter
+    limiter.enabled = False
+    uid = people('forced', 'user')
+    sql("UPDATE users SET password_hash = :h, must_change_password = TRUE WHERE id = :u",
+        h=generate_password_hash('Old-pass-2026!'), u=uid)
+    app.config['WTF_CSRF_ENABLED'] = True
+    try:
+        client = app.test_client()
+        r = client.post('/login', data={'username': 'rt_forced', 'password': 'Old-pass-2026!',
+                                        'csrf_token': _token(client.get('/login').get_data(as_text=True))})
+        assert r.status_code == 302 and r.headers['Location'].endswith('/profile/password')
+        # the test app signs in by header with a stand-in user; this route needs the real account
+        monkeypatch.setattr(app.login_manager, '_request_callback',
+                            lambda req: db.session.get(User, uid) if req.headers.get('X-Test-Uid') else None)
+        page = client.get('/profile/password', headers=hdr(uid)).get_data(as_text=True)
+        r = client.post('/profile/password', headers=hdr(uid), data={'current_password': 'Old-pass-2026!',
+                                                   'new_password': 'Brand-new-pass-77', 'confirm_password': 'Brand-new-pass-77',
+                                                   'csrf_token': _token(page)})
+        assert r.status_code == 302 and r.headers['Location'].endswith('/login')
+    finally:
+        app.config['WTF_CSRF_ENABLED'] = False
+    db.session.rollback()
+    assert db.session.execute(text("SELECT must_change_password FROM users WHERE id = :u"), {'u': uid}).scalar() is False
+
+
+def test_a_page_without_the_header_script_puts_the_token_in_its_forms():
+    """_header.html adds the token to the forms present when the page loads; a page without it, or
+    a piece loaded into a page later, carries its own."""
+    missing = []
+    for name in sorted(n for n in os.listdir(os.path.join(ROOT, 'templates')) if n.endswith('.html')):
+        html = _read(f'templates/{name}')
+        if re.search(r'<form[^>]*method="post"', html, re.I) and "_header.html" not in html \
+                and 'csrf_token' not in html:
+            missing.append(name)
+    assert not missing, missing
+
+
 # ── static/ ───────────────────────────────────────────────────────────────────
 
 def test_static_holds_no_data_files():

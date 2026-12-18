@@ -38,6 +38,7 @@
             </div>
         {% else %}
             <form class="space-y-6" method="POST" action="{{ url_for('admin.config_setup') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div>
                     <label for="go_live_date" class="block text-sm font-medium text-gray-700">
                         Enter Go-Live Date (Required Format: DD-MMM-YY, e.g., 01-JAN-24)

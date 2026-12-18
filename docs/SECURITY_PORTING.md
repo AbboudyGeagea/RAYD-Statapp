@@ -18,7 +18,7 @@ section below says what to check on the target branch first.
 
 | Branch | Done | Open |
 |--------|------|------|
-| LAUMC | all of the sections below (1–12) | key rotation not yet run on the server |
+| LAUMC | all of the sections below (1–14) | key rotation not yet run on the server |
 | main, HL7, CHN, Bekaa, Mazloum, Farah, PortalSA | nothing | everything; all ship the same SECRET_KEY in install.sh (checked 17 Dec) |
 
 Update this table on LAUMC when a branch is done.
@@ -226,6 +226,21 @@ sudo bash /opt/rayd/scripts/rotate_secret_key.sh apply      # quiet hour, about 
 Then the hospital's DBA changes the PACS account's password on Oracle, and a CHT types it in DB Manager.
 
 **Test.** tests/test_rekey_secrets.py.
+
+## 14. Every POST form carries its CSRF token (fix, 18 Dec)
+
+**Why.** `_header.html` adds the token to the forms present when the page loads. Pages without it
+(`profile_password.html`, `register.html`, `config_page.html`) and a piece loaded later
+(`_mapping_proc_partial.html`, the procedure map upload) posted none: refused, sent to /login. Once
+migration 0199 forced admin to change its password, sign-in looped on /profile/password.
+
+**LAUMC.** `<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">` in those four forms.
+
+**Port with section 10, never after it**: forcing a password change on a branch whose password page
+has no token locks the account out. Check with the loop in the test below on that branch's templates.
+
+**Test.** `test_a_forced_password_change_goes_through_with_csrf_on`,
+`test_a_page_without_the_header_script_puts_the_token_in_its_forms`.
 
 ---
 
