@@ -18,8 +18,9 @@ section below says what to check on the target branch first.
 
 | Branch | Done | Open |
 |--------|------|------|
-| LAUMC | all of the sections below (1–14) | key rotation not yet run on the server |
-| main, HL7, CHN, Bekaa, Mazloum, Farah, PortalSA | nothing | everything; all ship the same SECRET_KEY in install.sh (checked 17 Dec) |
+| LAUMC | all of the sections below (1–15) | key rotation not yet run on the server |
+| CHN | 1–5, 7–15 on 19 Dec (`79296ef0`, `bd2f8b53`; migrations 0084–0086); 6 n/a (no sites) | not deployed; key rotation not run; viewer/viewer2 open Mapping and Report AI whatever their ticks (CHN's role rule, kept) |
+| main, HL7, Bekaa, Mazloum, Farah, PortalSA | nothing | everything; all ship the same SECRET_KEY in install.sh (checked 17 Dec) |
 
 Update this table on LAUMC when a branch is done.
 
@@ -241,6 +242,24 @@ has no token locks the account out. Check with the loop in the test below on tha
 
 **Test.** `test_a_forced_password_change_goes_through_with_csrf_on`,
 `test_a_page_without_the_header_script_puts_the_token_in_its_forms`.
+
+## 15. Every address of a numbered report needs the report (LAUMC, 14 Dec)
+
+**Why.** `/viewer/<id>` checked that the report was granted, but the same data at `/report/<id>/...`
+did not: an account without the report read it by URL. Not in the two commits above (it came with
+`0ac1ba87`), so easy to miss: CHN had the hole.
+
+**LAUMC.** `routes/report_registry.py`: `register_report()` adds a `before_request` to the report's
+blueprint (signed out → sign-in page; without the report → 403), once per blueprint.
+`open_endpoints` lists the addresses another page calls; each of those checks its own rule.
+
+**Port.** The branch's rule for `/viewer/<id>` is the rule (CHN: admin, or an enabled
+`report_access_control` row). List each report blueprint's routes and grep `static` and
+`templates` for them: an address another page calls goes in `open_endpoints` with its own check
+(CHN: `/patients/conflicts`, used by the Super Report: report 23 or the Super Report tick).
+
+**Test.** The access sweep (section 4) with an account that has no report; one test that an
+assigned report opens by URL and another does not.
 
 ---
 
