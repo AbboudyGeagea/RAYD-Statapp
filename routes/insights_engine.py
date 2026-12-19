@@ -311,6 +311,67 @@ def run_rad_insights(rad_cards: list[dict], signing_ts_df,
     return deduped
 
 
+def dept_checks(current: dict, previous: Optional[dict]) -> list[dict]:
+    """The six checks of run_dept_insights, each with this period's value and its thresholds,
+    for the Super Report's Clinical Insights card (customer, 2026-12-19: "all green" said nothing
+    of what was checked). state: ok | info | warning | critical | none (cannot be measured: no
+    comparison period, or no timed report). Same thresholds as run_dept_insights below."""
+    ck, ct, cs = current.get("kpis", {}), current.get("tat", {}), current.get("storage", {})
+    pk = (previous or {}).get("kpis", {})
+    ps = (previous or {}).get("storage", {})
+    out = []
+
+    def add(check, value, limit, state):
+        out.append({"check": check, "value": value, "limit": limit, "state": state})
+
+    cur_vol, prv_vol = float(ck.get("total_studies") or 0), float(pk.get("total_studies") or 0)
+    if previous is None or not prv_vol or not cur_vol:
+        why = "no comparison period" if previous is None else "nothing to compare with"
+        add("Volume drop", why, "alarm at −25 %", "none")
+        add("Volume rise", why, "note at +30 %", "none")
+    else:
+        chg = (cur_vol - prv_vol) / prv_vol * 100
+        val = f"{chg:+.0f} % ({int(cur_vol):,} vs {int(prv_vol):,})"
+        add("Volume drop", val, "alarm at −25 %", "critical" if chg <= -25 else "ok")
+        add("Volume rise", val, "note at +30 %", "info" if chg >= 30 else "ok")
+
+    med = float(ct.get("median_tat_min") or 0)
+    if not med:
+        add("Median turnaround", "no timed report", "warning over 8 h, alarm over 24 h", "none")
+    else:
+        add("Median turnaround", f"{med / 60:.1f} h", "warning over 8 h, alarm over 24 h",
+            "critical" if med > 1440 else "warning" if med > 480 else "ok")
+
+    mods = [r for r in ct.get("by_modality", []) if float(r.get("median_tat_min") or 0)]
+    if not mods:
+        add("Slowest modality's turnaround", "no timed report", "alarm over 24 h", "none")
+    else:
+        worst = max(mods, key=lambda r: float(r.get("median_tat_min") or 0))
+        w = float(worst.get("median_tat_min") or 0)
+        add("Slowest modality's turnaround", f"{worst.get('modality')} {w / 60:.1f} h", "alarm over 24 h",
+            "critical" if w > 1440 else "ok")
+
+    total = int(ck.get("total_studies") or 0)
+    if not total:
+        add("Reporting coverage", "no study", "warning under 80 %, alarm under 60 %", "none")
+    else:
+        rep = int(ct.get("reported_count") or 0)
+        cov = round(rep / total * 100, 1)
+        add("Reporting coverage", f"{cov} % ({rep:,} of {total:,} reported)",
+            "warning under 80 %, alarm under 60 %",
+            "critical" if cov < 60 else "warning" if cov < 80 else "ok")
+
+    cur_gb, prv_gb = float(cs.get("total_gb") or 0), float(ps.get("total_gb") or 0)
+    if previous is None or not prv_gb:
+        add("Storage growth", "no comparison period" if previous is None else "no storage figure before",
+            "warning at +40 %", "none")
+    else:
+        g = (cur_gb - prv_gb) / prv_gb * 100
+        add("Storage growth", f"{g:+.0f} % ({cur_gb:.1f} GB)", "warning at +40 %",
+            "warning" if g >= 40 else "ok")
+    return out
+
+
 def run_dept_insights(current: dict, previous: dict) -> list[dict]:
     signals = []
     ck = current.get("kpis", {})
@@ -349,9 +410,10 @@ def run_dept_insights(current: dict, previous: dict) -> list[dict]:
                                 f"{row.get('modality')} median TAT {m_tat/60:.1f}h — exceeds 24h target.",
                                 "insights-tat"))
 
+    # a period with no study has no coverage to judge (it read 0 %: a false "critical backlog")
     reported = int(ct.get("reported_count") or 0)
-    total_st = int(ck.get("total_studies") or 1)
-    cov = round(reported / total_st * 100, 1) if total_st else 0
+    total_st = int(ck.get("total_studies") or 0)
+    cov = round(reported / total_st * 100, 1) if total_st else 100
     if cov < 60:
         signals.append(_sig("low_coverage", "critical", "Department",
                             f"Reporting coverage {cov}% — critical backlog ({total_st - reported:,} unsigned).",

@@ -10,6 +10,8 @@ from db import User, UserPagePermission, UserAuditLog, active_sessions, db
 
 auth_bp = Blueprint('auth', __name__)
 
+_NO_SUCH_USER_HASH = generate_password_hash('no such user', method='pbkdf2:sha256')
+
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -43,7 +45,10 @@ def _audit(action, target_user_id, detail=None, actor_id=None):
 
 
 def _open_session(user):
-    """Insert an active_sessions row and store the sid in the Flask session."""
+    """Insert an active_sessions row and store the sid in the Flask session. Sessions past their
+    7 days go first (utils/sessions.py)."""
+    from utils.sessions import purge_expired, utc_now
+    purge_expired()
     sid = str(uuid.uuid4())
     session['sid'] = sid
     db.session.add(active_sessions(
@@ -51,6 +56,7 @@ def _open_session(user):
         user_id=user.id,
         role=user.role,
         ip_address=request.remote_addr,
+        login_time=utc_now(),
     ))
 
 
@@ -133,7 +139,15 @@ def login():
 
         user = User.query.filter_by(username=username).first()
 
-        if not (user and check_password_hash(user.password_hash, password)):
+        # An unknown name is checked against a dummy hash, so the answer takes as long as for a
+        # real account and does not tell which names exist.
+        password_ok = check_password_hash(user.password_hash if user else _NO_SUCH_USER_HASH, password)
+        if not (user and password_ok):
+            # The name typed is kept only as the account it matches: people type their password
+            # into the wrong box, and the log must not hold it.
+            _audit('login_failed', user.id if user else None,
+                   detail=None if user else {'account': 'unknown'})
+            db.session.commit()
             flash('Invalid username or password.', 'danger')
             return render_template('login.html')
 
@@ -143,6 +157,8 @@ def login():
             return render_template('login.html')
 
         if user.status == 'disabled':
+            _audit('login_failed', user.id, detail={'account': 'disabled'})
+            db.session.commit()
             flash('Your account has been disabled. Contact your administrator.', 'danger')
             return render_template('login.html')
 

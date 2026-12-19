@@ -381,6 +381,9 @@ class UserPagePermission(db.Model):
 ALL_FEATURE_KEYS = [
     'live_feed', 'hl7_orders', 'report_ai', 'oru', 'mapping',
     'referring_intel', 'custom_reports',
+    # open to every account until 2026-12-19, as on LAUMC: a tick each now. Migration 0084
+    # ticked them for every account other than viewer/viewer2 (whose defaults include them).
+    'super_report', 'capacity_ladder',
 ]
 
 # Default pages granted to each role at approval / role-change time.
@@ -518,6 +521,8 @@ class aetitle_modality_map(db.Model):
     daily_capacity_minutes = db.Column(Integer, default=480)
     display_aetitle = db.Column(String(100))
     exclude_from_stats = db.Column(db.Boolean, default=False)
+    # no longer used by the hospital: out of the lists built from this map (migration 0085)
+    retired = db.Column(db.Boolean, nullable=False, default=False, server_default='false')
     weekly_schedules = relationship("device_weekly_schedule", back_populates="device")
     exceptions = relationship("device_exceptions", back_populates="device")
 

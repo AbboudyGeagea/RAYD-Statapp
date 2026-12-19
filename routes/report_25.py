@@ -799,7 +799,7 @@ def report_25():
     # the entire page load.
     classes = locations = modalities = aetitles = []
     
-    tree_raw = db.session.execute(text("SELECT modality, aetitle FROM aetitle_modality_map")).all()
+    tree_raw = db.session.execute(text("SELECT modality, aetitle FROM aetitle_modality_map WHERE NOT retired")).all()
     tree_dict = {}
     for mod, ae in tree_raw:
         if mod not in tree_dict: tree_dict[mod] = []

@@ -20,6 +20,10 @@ from db import db
 logger = logging.getLogger("CAPACITY_LADDER")
 capacity_ladder_bp = Blueprint("capacity_ladder", __name__)
 
+from utils.permissions import gate_blueprint  # noqa: E402
+# A page tick of its own, as on LAUMC (open to every account until 2026-12-19; migration 0084)
+gate_blueprint(capacity_ladder_bp, "capacity_ladder")
+
 def _get_default_start_hour():
     """Read default shift start hour from settings table (fallback 8)."""
     try:
@@ -58,10 +62,11 @@ def overview():
         dow        = day.weekday()   # 0=Mon … 6=Sun
         result     = []
 
-        # Get all AEs
+        # Every modality in use (a retired one, migration 0085, has no schedule to show)
         aes = db.session.execute(text("""
             SELECT a.aetitle, a.modality, a.daily_capacity_minutes
             FROM aetitle_modality_map a
+            WHERE NOT a.retired
             ORDER BY a.modality, a.aetitle
         """)).mappings().fetchall()
 

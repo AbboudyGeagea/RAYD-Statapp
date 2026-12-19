@@ -21,9 +21,15 @@ Output: the narrative's section format the page already draws ({icon, color, tit
 "In three lines" first and "To act on this week" last; Clinical Insights (signals) kept for
 its own card. Only the blocks shown are written about (utils/super_report_blocks.py).
 """
+from contextvars import ContextVar
 from datetime import date
 
 from utils import super_report_blocks as sr_blocks
+
+# "No comparison" (customer, 2026-12-19): analyse() run with no comparison period writes the
+# period alone. change() then gives no change text and _changes() no list, so no sentence reads a
+# figure against an empty period ("new", "Up: ..."). Per thread/request, set by analyse().
+_COMPARE = ContextVar("super_report_compare", default=True)
 
 
 # ── numbers ─────────────────────────────────────────────────────────────────────
@@ -56,7 +62,7 @@ def _pct_text(p):
 def change(cur, prev, unit=""):
     """'+207, +18 %' / '+37' (a base under 10) / 'new' / 'no change' / ''."""
     c, p = num(cur), num(prev)
-    if c is None or p is None:
+    if c is None or p is None or not _COMPARE.get():
         return ""
     if p == 0:
         return "new" if c else "no change"
@@ -116,6 +122,8 @@ def _by(rows, key, val="cnt"):
 
 def _changes(cur_map, prev_map, limit=5):
     """Notable changes of a {name: count} pair, largest first: (ups, downs, how many more)."""
+    if not _COMPARE.get():
+        return [], [], 0
     rows = []
     for k in set(cur_map) | set(prev_map):
         c, p = cur_map.get(k, 0), prev_map.get(k, 0)
@@ -165,10 +173,11 @@ def referrer_changes(cur, prev):
 
 
 def compare_periods(cur, prev):
-    """What the page draws from both periods at once; None for a block that is hidden."""
+    """What the page draws from both periods at once; None for a block that is hidden.
+    prev None (no comparison): the procedures of the period alone, and no referrer changes."""
     has_procs = (cur or {}).get("procedures") is not None
-    return {"procedures": procedure_changes(cur, prev) if has_procs else None,
-            "referrers": referrer_changes(cur, prev)}
+    return {"procedures": procedure_changes(cur, prev or {}) if has_procs else None,
+            "referrers": referrer_changes(cur, prev) if prev is not None else None}
 
 
 def procedure_label(r):
@@ -294,7 +303,7 @@ class _Analysis:
                                f"{count(s - ps)} extra in all: others sent fewer.")
         if more:
             bullets.append(f"{more} more referring physicians changed by 10 % or more.")
-        if self.on("ref_changes"):
+        if self.on("ref_changes") and _COMPARE.get():
             changes = referrer_changes(self.cur, self.prev)
 
             def names(kind, side):
@@ -617,5 +626,9 @@ class _Analysis:
 
 def analyse(cur, prev, period=None, blocks=None):
     """The analysis as narrative sections. period: {'start', 'end', 'cmp_start', 'cmp_end'};
-    blocks: the blocks shown (None: all)."""
-    return _Analysis(cur, prev, period, blocks).run()
+    blocks: the blocks shown (None: all). prev None: no comparison period, the period alone."""
+    token = _COMPARE.set(prev is not None)
+    try:
+        return _Analysis(cur, prev, period, blocks).run()
+    finally:
+        _COMPARE.reset(token)

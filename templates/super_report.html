@@ -210,6 +210,11 @@
             </label>
             <input type="date" id="cmp-start" class="rfp-input mb-2" aria-label="Comparison from">
             <input type="date" id="cmp-end" class="rfp-input" aria-label="Comparison to">
+            {# off by default: left empty, the comparison is the same number of days just before (2026-12-19) #}
+            <label class="flex items-center gap-2 mt-2 text-[10px] text-slate-400 cursor-pointer"
+                   title="Show this period alone: no previous values, no % changes, and a written analysis without comparisons.">
+                <input type="checkbox" id="cmp-none" onchange="srToggleCompare()"> No comparison
+            </label>
         </div>
         {% endset %}
         {% set sr_extra %}

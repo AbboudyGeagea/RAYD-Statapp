@@ -57,10 +57,11 @@ def live_status():
         today = now.date()
         dow   = today.weekday()
 
-        # Distinct modalities from device map
+        # Distinct modalities from device map, the retired ones left out (migration 0085)
         mod_rows = db.session.execute(text("""
             SELECT DISTINCT modality
             FROM aetitle_modality_map
+            WHERE NOT retired
             ORDER BY modality
         """)).mappings().fetchall()
         modalities = [r["modality"] for r in mod_rows]

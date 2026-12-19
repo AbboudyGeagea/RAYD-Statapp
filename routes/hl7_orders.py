@@ -125,6 +125,8 @@ def hl7_orders_page():
 @login_required
 def hl7_orders_count():
     """Lightweight endpoint — today's order counts, used by sidebar badge."""
+    if not user_has_page(current_user, 'hl7_orders'):
+        return jsonify({"error": "no access"}), 403
     today = date.today().isoformat()
     performed, cancelled = _count_orders(today)
     return jsonify({"count": performed, "cancelled": cancelled})
@@ -133,6 +135,8 @@ def hl7_orders_count():
 @hl7_orders_bp.route('/hl7-orders/field-map', methods=['GET'])
 @login_required
 def hl7_orders_get_field_map():
+    if not user_has_page(current_user, 'hl7_orders'):
+        abort(403)
     """Return the active HL7→DB column mapping (from settings, else defaults)."""
     try:
         row = db.session.execute(

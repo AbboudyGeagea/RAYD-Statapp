@@ -128,6 +128,8 @@ def _get_user_page_columns():
         ('custom_reports',  'Custom Reports'),
         ('mapping',         'Modality / Procedures'),
         ('report_ai',       'AI Reports'),
+        ('super_report',    'Super Report'),
+        ('capacity_ladder', 'Capacity Ladder'),
     ]
 
 

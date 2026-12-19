@@ -10,6 +10,9 @@ from db import db
 
 oru_bp = Blueprint('oru', __name__, url_prefix='/oru')
 
+from utils.permissions import gate_blueprint  # noqa: E402
+gate_blueprint(oru_bp, 'oru')   # /oru/data and the NLP results answered any signed-in account
+
 
 def _modality_sql(alias='r'):
     """(expression, joins) for a report's modality.

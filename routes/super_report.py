@@ -29,7 +29,7 @@ from flask import Blueprint, current_app, request, jsonify, render_template
 from flask_login import login_required, current_user
 from sqlalchemy import text
 from db import db
-from routes.insights_engine import run_dept_insights
+from routes.insights_engine import dept_checks, run_dept_insights
 from routes.report_cache import cache_get, cache_put
 from utils.stats import _pct, _fmt
 from utils.radiologist_sql import (ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE,
@@ -50,6 +50,11 @@ def _ae_label(alias):
 
 logger = logging.getLogger("SUPER_REPORT")
 super_report_bp = Blueprint("super_report", __name__)
+
+from utils.permissions import gate_blueprint  # noqa: E402
+# A page tick of its own, as on LAUMC (open to every account until 2026-12-19; migration 0084
+# ticked it for everyone who had it then)
+gate_blueprint(super_report_bp, "super_report")
 
 
 # ─────────────────────────────────────────────
@@ -310,7 +315,7 @@ def save_super_report():
     except Exception as e:
         db.session.rollback()
         logger.error(f"Save report error: {e}", exc_info=True)
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "error": "The preset was not saved; see the application log."}), 500
 
 
 @super_report_bp.route("/viewer/super-report/saved")
@@ -357,7 +362,7 @@ def list_saved_reports():
 
     except Exception as e:
         logger.error(f"List saved reports error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "The presets could not be read; see the application log."}), 500
 
 
 @super_report_bp.route("/viewer/super-report/saved/<int:report_id>", methods=["DELETE"])
@@ -385,7 +390,7 @@ def delete_saved_report(report_id):
     except Exception as e:
         db.session.rollback()
         logger.error(f"Delete saved report error: {e}", exc_info=True)
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "error": "The preset was not deleted; see the application log."}), 500
 
 
 @super_report_bp.route("/viewer/super-report/snapshots")
@@ -429,7 +434,7 @@ def super_report_snapshots():
 
     except Exception as e:
         logger.error(f"Snapshots error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "The snapshots could not be read; see the application log."}), 500
 
 
 @super_report_bp.route("/viewer/super-report/filters")
@@ -526,7 +531,7 @@ def super_report_filters():
         return jsonify(data)
     except Exception as e:
         logger.error(f"Filters error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "The filter lists could not be read; see the application log."}), 500
 
 
 # ─────────────────────────────────────────────
@@ -561,7 +566,13 @@ def super_report():
     if d_end < d_start:
         return jsonify({"error": "the end date is before the start date"}), 400
     delta = (d_end - d_start).days + 1
-    if not cmp_start or not cmp_end:
+    # "No comparison" (customer, 2026-12-19): compare=0 reads the period alone. No previous
+    # values, no changes, and the written analysis describes the period without "before".
+    compare = request.args.get("compare", "1") != "0"
+    if not compare:
+        cmp_start = cmp_end = None
+        cmp_days = 0
+    elif not cmp_start or not cmp_end:
         d_cmp_end = d_start - timedelta(days=1)
         d_cmp_start = d_cmp_end - timedelta(days=delta - 1)
         cmp_start = d_cmp_start.strftime("%Y-%m-%d")
@@ -571,7 +582,8 @@ def super_report():
             jsonify({"error": "the comparison end date is before its start date"}),
             400,
         )
-    cmp_days = (d_cmp_end - d_cmp_start).days + 1
+    if compare:
+        cmp_days = (d_cmp_end - d_cmp_start).days + 1
 
     from utils.audit import log_event
 
@@ -597,6 +609,7 @@ def super_report():
     cache_key = {
         "start": start,
         "end": end,
+        "compare": compare,
         "cmp_start": cmp_start,
         "cmp_end": cmp_end,
         **{k: (sorted(v) if isinstance(v, list) else v) for k, v in filters.items()},
@@ -607,20 +620,24 @@ def super_report():
         return jsonify(cached)
 
     try:
-        current, previous = _collect_periods(
-            ((start, end), (cmp_start, cmp_end)), filters, sections
-        )
+        if compare:
+            current, previous = _collect_periods(
+                ((start, end), (cmp_start, cmp_end)), filters, sections
+            )
+        else:
+            (current,), previous = _collect_periods(((start, end),), filters, sections), None
         narrative = _generate_narrative(
             current, previous, start, end, cmp_start, cmp_end, cmp_days, blocks=blocks,
         )
         # the two full lists leave the page's data as one list of changes each
         changes = compare_periods(current, previous)
-        for period in (current, previous):
+        for period in (current, previous or {}):
             period.pop("physicians_all", None)
             period.pop("procedures", None)
         result = {
             "current": current,
-            "previous": previous,
+            "previous": previous if compare else {},
+            "compare": compare,
             "changes": changes,
             "narrative": narrative,
             "cmp_start": cmp_start,
@@ -633,9 +650,9 @@ def super_report():
         }
         cache_put("super_report", cache_key, result)
         return jsonify(result)
-    except Exception as e:
-        logger.error(f"Super report error: {e}", exc_info=True)
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        logger.exception("Super report error")
+        return jsonify({"error": "The report could not be computed; see the application log."}), 500
 
 
 def _collect_periods(periods, filters, sections):
@@ -1118,7 +1135,8 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .fetchone()
     )
 
-    # Most idle configured AE (fewest studies in period — includes 0-study AEs)
+    # Most idle configured AE (fewest studies in period — includes 0-study AEs). A retired
+    # modality (Modality / Procedures, migration 0085: CR) is not a candidate: it is always 0.
     _idle_params = {"start": start, "end": end}
     ae_idle_row = (
         db.session.execute(
@@ -1133,7 +1151,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
               AND {local_sql(None)}
             GROUP BY original_storing_ae
         ) sub ON UPPER(TRIM(sub.original_storing_ae)) = UPPER(TRIM(am.aetitle))
-        WHERE am.modality != 'SR'
+        WHERE am.modality != 'SR' AND NOT am.retired
         ORDER BY cnt ASC LIMIT 1
     """
             ),
@@ -1482,7 +1500,7 @@ def _generate_narrative(cur, prev, start, end, cmp_start, cmp_end, cmp_days, blo
 
     if "insights" in blocks:
         try:
-            dept_signals = run_dept_insights(cur, prev)
+            dept_signals = run_dept_insights(cur, prev or {})
             severity_order = {"critical": 0, "warning": 1, "info": 2}
             dept_signals.sort(key=lambda s: severity_order.get(s.get("severity", "info"), 2))
             sections.append({
@@ -1491,6 +1509,8 @@ def _generate_narrative(cur, prev, start, end, cmp_start, cmp_end, cmp_days, blo
                 "title": "Clinical Insights",
                 "bullets": [s.get("message", "") for s in dept_signals],
                 "signals": dept_signals,
+                # every check with its value, shown when none trips (customer, 2026-12-19)
+                "checks": dept_checks(cur, prev),
             })
         except Exception as _ins_e:
             logger.warning(f"Clinical insights error: {_ins_e}")

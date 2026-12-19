@@ -191,10 +191,16 @@
                                 </thead>
                                 <tbody class="divide-y divide-[#28332e]">
 {% for map in modality_mappings %}
-<tr class="hover:bg-[#1d2521]/40 transition">
+<tr class="hover:bg-[#1d2521]/40 transition{% if map.retired %} opacity-50{% endif %}">
     <td class="px-6 py-3">
         <div class="font-mono text-xs font-bold text-white">{{ (map.aetitle or '')|upper }}</div>
         <div class="text-[9px] text-[#60a5fa] font-black uppercase tracking-widest">{{ (map.modality or '')|upper }}</div>
+        <label class="flex items-center gap-1.5 mt-1 text-[9px] font-bold uppercase tracking-wider text-slate-400 cursor-pointer"
+               title="No longer used by the hospital: left out of Quietest modality, the Capacity Ladder, the Live Feed and the modality lists. Its studies still count.">
+            <input type="checkbox" {% if map.retired %}checked{% endif %}
+                   onchange="saveAeRetired('{{ map.aetitle.upper() }}', this)">
+            Retired
+        </label>
         {% if map.room_name %}<div class="text-[9px] text-[#34d399] mt-0.5">{{ map.room_name }}</div>{% endif %}
         <input type="text"
                class="proc-input mt-1 w-full px-2 py-1 text-[10px]"
@@ -551,6 +557,28 @@
                 alert('Failed to save description.');
                 el.classList.remove('saving');
             }
+        }
+
+        // ── Retired modality (migration 0085) ─────────────────────────
+        async function saveAeRetired(aetitle, el) {
+            el.disabled = true;
+            try {
+                const res = await fetch('/mapping/ae/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ aetitle, retired: el.checked })
+                });
+                if (res.ok) {
+                    el.closest('tr').classList.toggle('opacity-50', el.checked);
+                } else {
+                    el.checked = !el.checked;
+                    alert('Failed to save the Retired tick.');
+                }
+            } catch (e) {
+                el.checked = !el.checked;
+                alert('Failed to save the Retired tick.');
+            }
+            el.disabled = false;
         }
 
         // ── Inline AE display alias save ──────────────────────────────

@@ -15,6 +15,9 @@ from utils.imported_studies import local_sql
 logger = logging.getLogger("REFERRING_INTEL")
 referring_intel_bp = Blueprint("referring_intel", __name__)
 
+from utils.permissions import gate_blueprint  # noqa: E402
+gate_blueprint(referring_intel_bp, "referring_intel")   # only the sidebar link was hidden
+
 _MJ = "LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle"
 # Every study query here goes through _SR, so it also keeps imported studies
 # (accession "Import-…") out: their outside senders ("NINI LABORATORY"…) are not CHN

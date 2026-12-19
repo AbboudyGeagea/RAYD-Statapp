@@ -61,6 +61,16 @@ function updateCmpDates() {
     document.getElementById('cmp-end').value   = ce.toISOString().split('T')[0];
     document.getElementById('cmp-start').value = cs.toISOString().split('T')[0];
     document.getElementById('cmp-auto-label').textContent = `auto · ${delta}d prior`;
+    srToggleCompare();
+}
+
+// "No comparison" (2026-12-19): the period alone. The comparison dates are kept but unused.
+function srNoCompare() { return document.getElementById('cmp-none').checked; }
+function srToggleCompare() {
+    const off = srNoCompare();
+    ['cmp-start', 'cmp-end'].forEach(id => { document.getElementById(id).disabled = off; });
+    if (off) document.getElementById('cmp-auto-label').textContent = 'none';
+    else if (document.getElementById('cmp-auto-label').textContent === 'none') updateCmpDates();
 }
 
 // ── Load the dropdowns' options ───────────────────────────────────
@@ -119,8 +129,12 @@ function buildQS() {
     const p = new URLSearchParams();
     p.set('start',     $start().value);
     p.set('end',       $end().value);
-    p.set('cmp_start', document.getElementById('cmp-start').value);
-    p.set('cmp_end',   document.getElementById('cmp-end').value);
+    if (srNoCompare()) {
+        p.set('compare', '0');
+    } else {
+        p.set('cmp_start', document.getElementById('cmp-start').value);
+        p.set('cmp_end',   document.getElementById('cmp-end').value);
+    }
 
     // a dropdown counts only while its "Apply filter" tick is on
     panelSelects().forEach(sel => applied(sel).forEach(v => p.append(sel.name, v)));
@@ -168,7 +182,9 @@ function renderFilterBanner() {
         <span class="fb-date">${escHtml(start)}</span>
         <span class="fb-sep">→</span>
         <span class="fb-date">${escHtml(end)}</span>`;
-    if (cmpS && cmpE) {
+    if (srNoCompare()) {
+        html += `<span class="fb-cmp" style="margin-left:6px;">no comparison</span>`;
+    } else if (cmpS && cmpE) {
         html += `<span class="fb-sep" style="margin-left:6px;">vs</span>
         <span class="fb-cmp">${escHtml(cmpS)} → ${escHtml(cmpE)}</span>`;
     }
@@ -233,11 +249,24 @@ async function runSuperReport() {
 }
 
 // ── Render ────────────────────────────────────────────────────────
-function render(d) {
-    const cur = d.current, prev = d.previous;
+// false while a report runs with "No comparison": pct() and srDiff() then give nothing, and
+// srTable() drops the columns marked cmp, so no previous value is shown anywhere
+let SR_CMP = true;
 
-    document.getElementById('period-label').textContent =
-        `${d.delta_days} days · comparing to ${dmy(d.cmp_start)} → ${dmy(d.cmp_end)}`;
+function render(d) {
+    SR_CMP = d.compare !== false;
+    const cur = d.current;
+    // with no comparison, an empty period with the sections the cards read
+    const prev = SR_CMP ? d.previous : {kpis: {}, imported: {}, storage: {}, orders: {}, volume: {},
+                                        tat: {}, demographics: {}, ae_ops: {}};
+
+    // "the 31 days before" only when it is: same length, ending the day before the start
+    const dayBefore = new Date($start().value); dayBefore.setDate(dayBefore.getDate() - 1);
+    const justBefore = d.cmp_days === d.delta_days && d.cmp_end === dayBefore.toISOString().split('T')[0];
+    document.getElementById('period-label').textContent = SR_CMP
+        ? `${d.delta_days} days · compared with ${dmy(d.cmp_start)} → ${dmy(d.cmp_end)} ` +
+          `(${justBefore ? `the ${d.cmp_days} days before` : `${d.cmp_days} days`})`
+        : `${d.delta_days} days · no comparison`;
 
     // Split Clinical Insights out of narrative before typewriter renders it
     const insightsSection = (d.narrative || []).find(s => s.title === 'Clinical Insights');
@@ -370,6 +399,12 @@ let _srProcedures = [];
 
 // cells: a plain value is escaped; {html} is markup built here, {v} a value with a class
 function srTable(heads, rows) {
+    // a column marked cmp (Before, Change) is about the comparison period: gone without one
+    if (!SR_CMP && heads.some(h => h.cmp)) {
+        const keep = heads.map((h, i) => h.cmp ? -1 : i).filter(i => i >= 0);
+        heads = keep.map(i => heads[i]);
+        rows = rows.map(r => keep.map(i => r[i]));
+    }
     const cell = (c, i) => {
         const num = heads[i].n ? 'n' : '';
         if (c && typeof c === 'object') return `<td class="${num} ${c.cls || ''}">${c.html !== undefined ? c.html : escHtml(c.v)}</td>`;
@@ -379,10 +414,11 @@ function srTable(heads, rows) {
         <thead><tr>${heads.map(h => `<th class="${h.n ? 'n' : ''}">${escHtml(h.t)}</th>`).join('')}</tr></thead>
         <tbody>${rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
-const srCol = t => ({t}), srNum = t => ({t, n: true});
+const srCol = t => ({t}), srNum = t => ({t, n: true}), srCmp = t => ({t, n: true, cmp: true});
 
 // "+12 (+20%)", "+3" on a base under 10, "new", as the written analysis says it
 function srDiff(c, p) {
+    if (!SR_CMP) return '';
     const d = c - p;
     if (!d) return {v: '0'};
     const share = p >= 10 ? ` (${d > 0 ? '+' : ''}${Math.round(d / p * 100)}%)` : (p === 0 ? ' (new)' : '');
@@ -403,7 +439,8 @@ function srRenderBlocks(cur, prev, changes) {
     put('super-er',          cur.er ? srErHtml(cur.er, prev.er || {}) : '');
     put('super-hl7-orders',  cur.hl7_orders ? srHl7Html(cur.hl7_orders, prev.hl7_orders || {}) : '');
     put('super-rad-perf',    cur.rad_perf ? srPerfHtml(cur.rad_perf, prev.rad_perf || []) : '');
-    put('super-ref-changes', changes.referrers ? srReferrersHtml(changes.referrers) : '');
+    put('super-ref-changes', changes.referrers ? srReferrersHtml(changes.referrers)
+        : SR_CMP ? '' : '<p class="sr-muted" style="font-size:11px;">Changes need a comparison period: untick "No comparison".</p>');
     _srProcedures = changes.procedures || [];
     const mods = [...new Set(_srProcedures.map(p => p.modality))].sort();
     put('sr-px-modality', '<option value="">All modalities</option>' +
@@ -442,9 +479,9 @@ function srErHtml(e, p) {
         row('Median first open → final', srMinutes(e.median_tat_min), null) +
         row('Median, other studies', srMinutes(e.non_er_median_tat_min), null) +
         row(`Final within ${e.limit_min} min`, `${fmt(e.in_limit)} of ${fmt(e.timed)} timed (${srShare(e.in_limit, e.timed)})`, null) +
-        row(`Final within ${e.limit_min} min, before`, p.timed ? srShare(p.in_limit, p.timed) : '—', null) +
+        (SR_CMP ? row(`Final within ${e.limit_min} min, before`, p.timed ? srShare(p.in_limit, p.timed) : '—', null) : '') +
         `<p class="sr-sub" style="margin-top:12px;">By modality</p>` + srTable(
-            [srCol('Modality'), srNum('ER'), srNum('Share of its studies'), srNum('Before'), srNum('Change')],
+            [srCol('Modality'), srNum('ER'), srNum('Share of its studies'), srCmp('Before'), srCmp('Change')],
             e.by_modality.map(m => [m.modality, fmt(m.cnt), srShare(m.cnt, m.total),
                                     fmt(before[m.modality] || 0), srDiff(m.cnt, before[m.modality] || 0)]));
 }
@@ -455,13 +492,14 @@ function srHl7Html(o, p) {
     const cmp = p.covered;                            // the whole comparison period is after the feed's start
     return row('Orders due', fmt(o.total), cmp ? pct(o.total, p.total) : null) +
         row('Without a study', `${fmt(o.missing)} (${srShare(o.missing, o.total)})`, null) +
-        row('Without a study, before', cmp ? `${fmt(p.missing)} (${srShare(p.missing, p.total)})` : '—', null) +
+        (SR_CMP ? row('Without a study, before', cmp ? `${fmt(p.missing)} (${srShare(p.missing, p.total)})` : '—', null) : '') +
         subSection('Due', row('Today', fmt(o.by_age.today), null) + row('1 to 2 days ago', fmt(o.by_age.d1_2), null) +
             row('3 to 7 days ago', fmt(o.by_age.d3_7), null) + row('More than 7 days ago', fmt(o.by_age.gt7), null)) +
         (o.by_modality.length ? `<p class="sr-sub" style="margin-top:12px;">By modality</p>` + srTable(
             [srCol('Modality'), srNum('Without a study'), srNum('Orders'), srNum('Share')],
             o.by_modality.map(m => [m.modality, fmt(m.cnt), fmt(m.total), srShare(m.cnt, m.total)])) : '') +
-        (o.covered && cmp ? '' : `<p class="sr-note">${since}${o.covered ? ' The comparison period starts before, so it is not compared.' : ''}</p>`);
+        (o.covered && (cmp || !SR_CMP) ? '' :
+            `<p class="sr-note">${since}${o.covered && SR_CMP ? ' The comparison period starts before, so it is not compared.' : ''}</p>`);
 }
 
 function srPerfHtml(rows, before) {
@@ -470,7 +508,7 @@ function srPerfHtml(rows, before) {
     // RVU says nothing while every procedure weighs 1: it repeats the number of reports
     const rvu = rows.some(r => Math.abs(r.rvu - r.cnt) > 0.05);
     return srTable(
-        [srCol('Radiologist'), srNum('Final reports'), srNum('Before'), srNum('Change'), srNum('Median time'), srNum('Before'),
+        [srCol('Radiologist'), srNum('Final reports'), srCmp('Before'), srCmp('Change'), srNum('Median time'), srCmp('Before'),
          srNum('Timed'), ...(rvu ? [srNum('RVU')] : []), srNum('With addendum'), srNum('Addendum %')],
         rows.map(r => {
             const o = old[r.radiologist] || {cnt: 0, median_tat_min: null};
@@ -500,12 +538,13 @@ window.srDrawProcedures = function() {
     const mod = document.getElementById('sr-px-modality').value, sort = document.getElementById('sr-px-sort').value;
     const top = parseInt(document.getElementById('sr-px-top').value, 10);
     let rows = _srProcedures.filter(p => !mod || p.modality === mod);
-    if (sort === 'up')        rows = rows.filter(p => p.cur > p.prev).sort((a, b) => (b.cur - b.prev) - (a.cur - a.prev));
+    if (!SR_CMP)              rows = rows.filter(p => p.cur > 0);   // no up or down without a comparison
+    else if (sort === 'up')   rows = rows.filter(p => p.cur > p.prev).sort((a, b) => (b.cur - b.prev) - (a.cur - a.prev));
     else if (sort === 'down') rows = rows.filter(p => p.cur < p.prev).sort((a, b) => (a.cur - a.prev) - (b.cur - b.prev));
     else                      rows = rows.filter(p => p.cur > 0);
     const shown = rows.slice(0, top);
     el.innerHTML = shown.length ? srTable(
-        [srCol('Procedure'), srCol('Code'), srCol('Modality'), srNum('Now'), srNum('Before'), srNum('Change')],
+        [srCol('Procedure'), srCol('Code'), srCol('Modality'), srNum('Now'), srCmp('Before'), srCmp('Change')],
         shown.map(p => [p.name || p.code, p.code, p.modality, fmt(p.cur), fmt(p.prev), srDiff(p.cur, p.prev)])) +
         `<p class="sr-note">${fmt(shown.length)} of ${fmt(rows.length)} procedures.</p>` : SR_NONE;
 };
@@ -880,10 +919,20 @@ function renderInsights(sec) {
     card.style.display = '';
 
     if (!signals.length) {
+        // what was checked, with this period's value and where it would turn amber or red
+        // (2026-12-19: "all green" alone said nothing of what was checked)
+        const checks = sec.checks || [];
+        const icon = st => st === 'none' ? 'bi-dash-circle text-slate-500' : 'bi-check-circle-fill text-emerald-400';
         box.innerHTML = `<div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
             <i class="bi bi-check-circle-fill text-emerald-400 shrink-0"></i>
-            <p class="text-xs text-emerald-300">All department metrics within normal thresholds — no anomalies detected.</p>
-        </div>`;
+            <p class="text-xs text-emerald-300">No check below crossed its threshold.</p>
+        </div>` + (checks.length ? `<div class="mt-2 space-y-1">${checks.map(c => `
+            <div class="flex items-start gap-2 text-xs" title="${escHtml(c.limit)}">
+                <i class="bi ${icon(c.state)} mt-0.5 shrink-0"></i>
+                <span class="text-zinc-300 shrink-0">${escHtml(c.check)}:</span>
+                <span class="font-mono text-white">${escHtml(c.value)}</span>
+                <span class="text-slate-500 ml-auto text-right">${escHtml(c.limit)}</span>
+            </div>`).join('')}</div>` : '');
         return;
     }
 
@@ -919,6 +968,7 @@ function _round(x, d) {
     return parseFloat(x.toFixed(d));                           // exact value, like round()
 }
 function pct(a, b) {
+    if (!SR_CMP) return null;                 // "No comparison": no % change anywhere
     a = parseFloat(a||0); b = parseFloat(b||0);
     return (b && Number.isFinite(a) && Number.isFinite(b)) ? _round((a-b)/b*100, 1) : null;
 }
@@ -1038,6 +1088,7 @@ function collectFilters() {
         end:        $end().value,
         cmp_start:  document.getElementById('cmp-start').value,
         cmp_end:    document.getElementById('cmp-end').value,
+        no_compare: srNoCompare(),
         age_min:    document.getElementById('age-min').value,
         age_max:    document.getElementById('age-max').value,
         has_report: document.getElementById('f-has_report').value,
@@ -1077,6 +1128,9 @@ function applyFilters(f) {
     // the comparison dates the preset was saved with, when it has them
     if (f.cmp_start) document.getElementById('cmp-start').value = f.cmp_start;
     if (f.cmp_end)   document.getElementById('cmp-end').value   = f.cmp_end;
+    // presets saved before 2026-12-19 have no no_compare: they compare, as they did
+    document.getElementById('cmp-none').checked = f.no_compare === true;
+    srToggleCompare();
 }
 
 // Simple toast

@@ -260,8 +260,11 @@ def install_driver():
     _guard()
     data    = request.get_json() or {}
     package = (data.get('pip') or '').strip()
-    if not package or any(c in package for c in (';', '&', '|', '`', '$')):
-        return jsonify({'error': 'Invalid package name'}), 400
+    # Only the drivers this page offers: any other name (or a pip option such as --index-url)
+    # would install and run somebody else's code in the application (security, from LAUMC).
+    from ETL_JOBS.schema_discovery import DRIVER_REGISTRY
+    if package not in {d['pip'] for d in DRIVER_REGISTRY.values()}:
+        return jsonify({'error': 'Not one of the drivers RAYD offers'}), 400
 
     try:
         result = subprocess.run(
@@ -273,8 +276,9 @@ def install_driver():
         return jsonify({'ok': False, 'error': result.stderr[-500:]}), 500
     except subprocess.TimeoutExpired:
         return jsonify({'error': 'Install timed out after 120 s'}), 500
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('driver install failed')
+        return jsonify({'error': 'The install failed; see the application log.'}), 500
 
 
 # ── Schema discovery ─────────────────────────────────────────────────────────

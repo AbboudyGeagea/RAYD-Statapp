@@ -1,3 +1,5 @@
+import logging
+
 from flask import Blueprint, jsonify
 from sqlalchemy import text
 
@@ -19,8 +21,9 @@ def readiness():
     try:
         db.session.execute(text("SELECT 1"))
         checks["db"] = "ok"
-    except Exception as e:
-        checks["db"] = f"error: {e}"
+    except Exception:                    # public address: no exception text out
+        logging.getLogger(__name__).exception("readiness: database check failed")
+        checks["db"] = "error"
         all_ready = False
 
     # NLP worker check (indirect — last hl7_oru_analysis row)
@@ -37,8 +40,9 @@ def readiness():
                 checks["nlp_worker"] = "ok"
             else:
                 checks["nlp_worker"] = f"stale: last_analyzed_at={row[0].isoformat()}"
-    except Exception as e:
-        checks["nlp_worker"] = f"error: {e}"
+    except Exception:
+        logging.getLogger(__name__).exception("readiness: NLP worker check failed")
+        checks["nlp_worker"] = "error"
 
     status_code = 200 if all_ready else 503
     return jsonify({

@@ -20,3 +20,6 @@ instance/
 graphify-out/
 RAYD-Statapp/
 .last_req_hash
+
+# SECRET_KEY rotation backups (scripts/rotate_secret_key.sh): old keys and encrypted secrets
+backups/

@@ -18,13 +18,46 @@ The registry is consumed by:
 _REPORTS = {}  # {report_id: {"bp": blueprint, "view": fn, "export": fn}}
 
 
-def register_report(report_id, blueprint, view_fn, export_fn=None):
-    """Register a report module. Called at import time by each report file."""
+def can_open_report(user, report_id):
+    """The rule /viewer/<id> applies (routes/viewer_controller.py): admin, or the report assigned
+    to the account (report_access_control, enabled)."""
+    if not getattr(user, 'is_authenticated', False):
+        return False
+    if user.role == 'admin':
+        return True
+    from db import ReportAccessControl
+    return ReportAccessControl.query.filter_by(
+        user_id=user.id, report_template_id=int(report_id), is_enabled=True).first() is not None
+
+
+def register_report(report_id, blueprint, view_fn, export_fn=None, open_endpoints=()):
+    """Register a report module. Called at import time by each report file.
+
+    Every address of the report's blueprint needs the report's own access, checked here once for
+    all of them (ported from LAUMC, 2026-12-19): /viewer/<id> checked it, but the same data at
+    /report/<id>/... did not, so an account without the report could read it by URL.
+    open_endpoints names the routes another page uses with its own rule (they check it).
+    """
     _REPORTS[report_id] = {
         "bp": blueprint,
         "view": view_fn,
         "export": export_fn,
     }
+    if getattr(blueprint, '_rayd_report_gate', None) is None:
+        blueprint._rayd_report_gate = report_id
+        exempt = frozenset(open_endpoints)
+
+        @blueprint.before_request
+        def _report_access():
+            from flask import abort, current_app, request
+            from flask_login import current_user
+            if request.endpoint in exempt:
+                return None
+            if not current_user.is_authenticated:      # signed out: to the sign-in page, not a 403
+                return current_app.login_manager.unauthorized()
+            if not can_open_report(current_user, report_id):
+                abort(403)
+            return None
 
 
 def get_all_reports():

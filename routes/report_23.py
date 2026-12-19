@@ -8,6 +8,7 @@ from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
 from utils.imported_studies import uid_sql
+from utils.permissions import permission_required
 
 report_23_bp = Blueprint('report_23', __name__)
 
@@ -366,9 +367,21 @@ _CONFLICT_SQL = """
 """
 
 
+def _may_see_conflicts():
+    """The conflicts card is on Report 23 and on the Super Report: either one opens it (these two
+    addresses are open_endpoints of the report's gate, routes/report_registry.py)."""
+    from flask_login import current_user
+    from db import user_has_page
+    from routes.report_registry import can_open_report
+    return can_open_report(current_user, 23) or user_has_page(current_user, 'super_report')
+
+
 @report_23_bp.route('/patients/conflicts')
 @login_required
 def conflict_count():
+    from flask import abort
+    if not _may_see_conflicts():
+        abort(403)
     try:
         count = db.session.execute(text(
             "SELECT COUNT(*) FROM etl_patient_view WHERE fallback_id LIKE '%$$$%'"
@@ -376,15 +389,21 @@ def conflict_count():
 
         from flask import jsonify
         return jsonify({'count': int(count), 'error': None})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
+        import logging
+        logging.getLogger(__name__).exception('conflict count failed')
         from flask import jsonify
-        return jsonify({'count': 0, 'error': str(e)})
+        return jsonify({'count': 0, 'error': 'The count could not be read.'})
 
 
 @report_23_bp.route('/patients/conflicts/export')
 @login_required
+@permission_required('can_export')
 def conflict_export():
+    from flask import abort
+    if not _may_see_conflicts():
+        abort(403)
     # Fetch all rows and close the DB transaction before streaming the CSV.
     with db.engine.connect() as conn:
         rows = conn.execute(text(_CONFLICT_SQL)).mappings().fetchall()
@@ -409,4 +428,5 @@ def conflict_export():
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report
-register_report(23, report_23_bp, report_23, export_report_23)
+register_report(23, report_23_bp, report_23, export_report_23,
+                open_endpoints=('report_23.conflict_count', 'report_23.conflict_export'))

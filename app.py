@@ -105,6 +105,29 @@ def trigger_initial_etl(app):
 
 
 # ---------------------------------------------------------
+# CONTENT SECURITY POLICY (ported from LAUMC 2026-12-19)
+# ---------------------------------------------------------
+# Scripts only from RAYD and the four CDNs the templates load from; data sent only back to RAYD, so
+# an injected script has nowhere to send patient data. 'unsafe-inline' stays while the pages keep
+# their scripts and on... handlers inline, 'unsafe-eval' for Tailwind and Alpine. A new CDN goes here
+# or its script does not load (tests/test_security_controls.py reads the templates).
+_CDNS = 'https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://code.jquery.com'
+CONTENT_SECURITY_POLICY = '; '.join((
+    "default-src 'self'",
+    f"script-src 'self' 'unsafe-inline' 'unsafe-eval' {_CDNS}",
+    f"style-src 'self' 'unsafe-inline' {_CDNS}",
+    f"font-src 'self' data: {_CDNS}",
+    "img-src 'self' data: blob:",
+    "connect-src 'self' data: blob:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+))
+
+
+# ---------------------------------------------------------
 # CREATE APP
 # ---------------------------------------------------------
 def create_app():
@@ -113,9 +136,11 @@ def create_app():
     if not app.secret_key:
         raise RuntimeError("SECRET_KEY environment variable is required")
 
-    # Sits behind nginx which terminates TLS — trust one level of X-Forwarded-* headers
+    # Sits behind nginx which terminates TLS — trust the two X-Forwarded-* headers nginx itself
+    # writes (nginx/conf.d). Not -Host or -Prefix: nginx passes those on as the browser sent them,
+    # so anyone could choose the address RAYD thinks it is on.
     from werkzeug.middleware.proxy_fix import ProxyFix
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0, x_prefix=0)
 
     # --- LOAD FEATURE FLAGS FROM config.py ---
     app.config.from_object(app_config)
@@ -215,6 +240,8 @@ def create_app():
     app.config['SQLALCHEMY_DATABASE_URI'] = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{dbname}"
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 60  # browsers re-check static files every 60 s
+    from utils.sessions import LIFETIME as _SESSION_LIFETIME
+    app.config['PERMANENT_SESSION_LIFETIME'] = _SESSION_LIFETIME  # 7 days, as on LAUMC
     app.config['SESSION_COOKIE_HTTPONLY'] = True
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
     app.config['SESSION_COOKIE_SECURE'] = os.environ.get('SESSION_COOKIE_SECURE', 'true').lower() == 'true'
@@ -284,6 +311,9 @@ def create_app():
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
         response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        response.headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY
+        from utils.audit import log_denied
+        log_denied(response)
         return response
 
     # --- AUTH CHECKS ---
@@ -298,18 +328,17 @@ def create_app():
         if not current_user.is_authenticated:
             return redirect(url_for('auth.login'))
 
-        # Validate the session is still tracked in active_sessions
-        sid = flask_session.get('sid')
-        if sid:
-            from db import active_sessions as ActiveSessions
-            row = ActiveSessions.query.get(sid)
-            if row is None:
-                # Session was revoked by admin
-                logout_user()
-                flask_session.clear()
-                from flask import flash as _flash
-                _flash('Your session has been terminated by an administrator.', 'warning')
-                return redirect(url_for('auth.login'))
+        # A session RAYD opened for this account, still within its 7 days (utils/sessions.py).
+        # A cookie without a session id used to pass: with the shared SECRET_KEY anyone could
+        # forge one naming any account.
+        from utils.sessions import session_is_live
+        if not session_is_live(current_user.id, flask_session.get('sid')):
+            # Ended by an administrator, a password change or its 7 days, or never opened by RAYD
+            logout_user()
+            flask_session.clear()
+            from flask import flash as _flash
+            _flash('Your session has ended. Please sign in again.', 'warning')
+            return redirect(url_for('auth.login'))
 
         # Force password change wall
         if current_user.must_change_password and ep != 'auth.profile_password':

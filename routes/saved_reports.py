@@ -76,9 +76,9 @@ def run_saved_report(saved_id):
     # Private reports from other users are never accessible regardless of base access.
     if current_user.role == 'admin':
         pass
-    elif sr.owner_user_id == current_user.id:
-        pass
-    elif sr.is_public:
+    elif sr.owner_user_id == current_user.id or sr.is_public:
+        # one's own too: access to the report may have been taken away since it was saved
+        # (security, from LAUMC 2026-12-19)
         access = ReportAccessControl.query.filter_by(
             user_id=current_user.id,
             report_template_id=sr.base_report_id,

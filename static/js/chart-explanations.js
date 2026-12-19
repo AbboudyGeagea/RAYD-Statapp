@@ -394,9 +394,9 @@ const ChartExplanations = {
     },
     'sr-insights': {
       title: 'Clinical Insights',
-      purpose: 'Automatic signals from comparing this period with the comparison period.',
-      valueMeaning: '⚠ = critical, ▲ = warning, ℹ = information, most serious first.',
-      interpretation: 'These are rule-based checks on the numbers in this report, not clinical judgements.'
+      purpose: 'Six fixed checks on this report\'s own numbers, run every time the report runs: volume drop (red at −25 % against the comparison period), volume rise (note at +30 %), median turnaround (amber over 8 h, red over 24 h), the slowest modality\'s turnaround (red over 24 h), reporting coverage, the share of studies with a final report (amber under 80 %, red under 60 %), and storage growth (amber at +40 %).',
+      valueMeaning: 'A check that crosses its threshold is listed, most serious first: red = alarm, amber = warning, blue = for information. When none does, the card is green and lists every check with this period\'s value next to its threshold. A grey dash means the check could not be made: with "No comparison", or no report could be timed.',
+      interpretation: 'These are simple rules on the figures of this report, not clinical judgements, and they say nothing about a single patient. Green means no threshold was crossed, not that every figure is good: read the values. Turnaround is from the first open by a radiologist to the final report.'
     },
     'reports-per-radiologist': {
       title: 'Reports per Radiologist',

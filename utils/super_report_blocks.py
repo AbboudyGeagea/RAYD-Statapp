@@ -36,7 +36,9 @@ BLOCKS = (
     ('er', 'Emergency (ER)', ('er', 'tat')),
     ('hl7_orders', 'Orders without a study (HL7)', ('hl7_orders',)),
     ('demographics', 'Patient demographics', ()),
-    ('insights', 'Clinical insights', ()),
+    # its turnaround and coverage checks read the tat section: without it they read 0 and the
+    # card raised a "critical backlog" whenever the Turnaround block was hidden (2026-12-19)
+    ('insights', 'Clinical insights', ('tat',)),
     ('radiologists', 'Reports per radiologist', ('rad_matrix', 'tat')),
     ('rad_perf', 'Radiologist performance', ('rad_perf',)),
 )

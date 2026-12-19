@@ -72,6 +72,21 @@ def _report_in(allowed, report_id: int) -> bool:
     return False
 
 
+def gate_blueprint(bp, page_key: str):
+    """Every address of a page's blueprint needs the page, not only the page itself (security,
+    ported from LAUMC 2026-12-19): only the sidebar link was hidden, and the data addresses
+    answered any signed-in account. Signed-out requests are left to app.check_auth."""
+    from flask import abort
+    from flask_login import current_user
+
+    @bp.before_request
+    def _page_gate():
+        from db import user_has_page
+        if current_user.is_authenticated and not user_has_page(current_user, page_key):
+            abort(403)
+    return _page_gate
+
+
 def permission_required(permission: str):
     """Route decorator: deny with 403 / redirect if user lacks the permission."""
     from functools import wraps

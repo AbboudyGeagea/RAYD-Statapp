@@ -753,11 +753,22 @@ def update_ae_entry():
         if 'display_aetitle' in data:
             val = str(data['display_aetitle']).strip().upper()
             entry.display_aetitle = val or None
+        if 'retired' in data:
+            # a real true/false only: "false" as text would read as True
+            if not isinstance(data['retired'], bool):
+                return jsonify({"status": "error", "message": "retired must be true or false"}), 400
+            if entry.retired != data['retired']:
+                from utils.audit import log_event
+                log_event('modality_retired' if data['retired'] else 'modality_unretired',
+                          category='config', resource_type='aetitle_modality_map',
+                          detail={'aetitle': ae})
+            entry.retired = data['retired']
         db.session.commit()
         return jsonify({"status": "success"})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"status": "error", "message": str(e)}), 500
+        logging.getLogger(__name__).exception('AE update failed')
+        return jsonify({"status": "error", "message": "The change was not saved."}), 500
 
 
 @mapping_bp.route('/canonical/rename-cluster', methods=['POST'])
