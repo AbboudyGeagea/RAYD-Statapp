@@ -34,8 +34,6 @@ OPEN_TO_ANY_ACCOUNT = {
     '/saved/list': "the account's own saved reports",
     '/user/favorites': "the account's own favourites",
     '/profile/password': "the account's own password",
-    '/er': 'the ER panel: no page tick of its own on CHN (decision pending)',
-    '/er/data': 'the ER panel data: no page tick of its own on CHN (decision pending)',
 }
 
 # viewer and viewer2 open Mapping and Report AI whatever their ticks (routes/mapping_controller.py,

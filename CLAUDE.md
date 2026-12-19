@@ -193,7 +193,7 @@ procedure_exceptions    — legacy exceptions table (see device_exceptions for c
 7. **hl7_oru_analysis** — written only by `nlp_worker/worker.py`; route handlers read it but never write it.
 8. **Qwen prompt format** — ChatML: `<|im_start|>system\n...<|im_end|>\n<|im_start|>user\n...<|im_end|>\n<|im_start|>assistant\n`
 9. **Password encryption** — Oracle and external DB passwords are encrypted via `utils/crypto.py` using `SECRET_KEY`.
-10. **Access** — a page tick per blueprint (`utils.permissions.gate_blueprint`; keys in `db.ALL_FEATURE_KEYS`, incl. `super_report` and `capacity_ladder` since migration 0084). Every address of a numbered report needs the report assigned (`report_access_control`), checked once in `routes/report_registry.register_report`. `tests/test_access_sweep.py` fails on any new ungated GET address.
+10. **Access** — a page tick per blueprint (`utils.permissions.gate_blueprint`; keys in `db.ALL_FEATURE_KEYS`, incl. `super_report` and `capacity_ladder` since migration 0084, `er` since 0086). Every address of a numbered report needs the report assigned (`report_access_control`), checked once in `routes/report_registry.register_report`. `tests/test_access_sweep.py` fails on any new ungated GET address.
 
 ## Dev Workflow
 

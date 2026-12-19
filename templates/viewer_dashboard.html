@@ -205,7 +205,7 @@
                     {% endfor %}
 
                     <!-- ER Dashboard card -->
-                    {% if current_user.role != 'tec' %}
+                    {% if current_user|user_has_page('er') %}
                     <div class="card-custom p-6 flex flex-col hover:border-[#f43f5e]/30 transition-colors" style="border-top:2px solid #f43f5e;">
                         <div class="flex items-start justify-between mb-4">
                             <div class="p-2.5 rounded-xl" style="background:rgba(244,63,94,0.1);">

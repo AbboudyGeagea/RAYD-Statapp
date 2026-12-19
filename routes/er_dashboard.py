@@ -6,6 +6,11 @@ from datetime import date, timedelta
 
 er_bp = Blueprint('er', __name__)
 
+from utils.permissions import gate_blueprint  # noqa: E402
+# A page tick of its own (customer, 2026-12-19): only the tec role was refused before, and
+# nothing could be unticked per account. Migration 0086 keeps it for everyone who had it.
+gate_blueprint(er_bp, 'er')
+
 _ER_WHERE = "s.patient_class = 'E'"
 
 _STUDY_DT = """(
@@ -27,8 +32,6 @@ _STUDY_DT = """(
 @er_bp.route('/er')
 @login_required
 def er_page():
-    if current_user.role == 'tec':
-        abort(403)
     default_end   = date.today().isoformat()
     default_start = (date.today() - timedelta(days=30)).isoformat()
     return render_template('er_dashboard.html',
@@ -39,8 +42,6 @@ def er_page():
 @er_bp.route('/er/data')
 @login_required
 def er_data():
-    if current_user.role == 'tec':
-        abort(403)
 
     start     = request.args.get('start', (date.today() - timedelta(days=30)).isoformat())
     end       = request.args.get('end',   date.today().isoformat())

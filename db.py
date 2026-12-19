@@ -384,6 +384,8 @@ ALL_FEATURE_KEYS = [
     # open to every account until 2026-12-19, as on LAUMC: a tick each now. Migration 0084
     # ticked them for every account other than viewer/viewer2 (whose defaults include them).
     'super_report', 'capacity_ladder',
+    # the ER panel: every account but tec until 2026-12-19 (a role rule); migration 0086
+    'er',
 ]
 
 # Default pages granted to each role at approval / role-change time.
@@ -392,7 +394,7 @@ ROLE_PAGE_DEFAULTS = {
     'viewer':  set(ALL_FEATURE_KEYS),
     'viewer2': set(ALL_FEATURE_KEYS),
     'tec':       {'live_feed', 'hl7_orders'},
-    'secretary': {'live_feed'},
+    'secretary': {'live_feed', 'er'},
 }
 
 def user_has_page(user, page_key):

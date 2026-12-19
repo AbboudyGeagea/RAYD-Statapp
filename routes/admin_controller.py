@@ -130,6 +130,7 @@ def _get_user_page_columns():
         ('report_ai',       'AI Reports'),
         ('super_report',    'Super Report'),
         ('capacity_ladder', 'Capacity Ladder'),
+        ('er',              'ER Dashboard'),
     ]
 
 

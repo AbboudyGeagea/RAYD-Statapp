@@ -89,6 +89,9 @@ def test_a_signed_in_browser_is_signed_out_after_seven_days(app, people):
     ('referring_intel', '/viewer/referring-intel/list'),
     ('oru', '/oru/'),
     ('hl7_orders', '/hl7-orders/field-map'),
+    ('hl7_orders', '/hl7-orders/count'),
+    ('er', '/er'),
+    ('er', '/er/data'),
 ])
 def test_a_page_and_its_data_need_its_tick(app, people, page, url):
     without = sign_in(app, people(f'no_{page}', 'viewer', {page: False}))
@@ -110,6 +113,16 @@ def test_everyone_keeps_the_super_report_and_ladder_on_the_day(app, people, ctx)
         assert user_has_page(user, 'super_report') and user_has_page(user, 'capacity_ladder')
     rows = sql("SELECT COUNT(*) FROM user_page_permissions WHERE user_id = :u", u=admin).scalar()
     assert rows == 0                                   # admin opens every page without rows
+
+
+def test_everyone_who_opened_the_er_panel_keeps_it(app, people, ctx):
+    """Migration 0086: every account but tec opened /er before the tick; each keeps it."""
+    from db import db, User, user_has_page
+    sec, viewer, tec = people('er_sec', 'secretary'), people('er_viewer', 'viewer'), people('er_tec', 'tec')
+    sql(_read('migrations/0086_er_page_tick.sql').split('INSERT', 1)[1].join(['INSERT', '']))
+    assert user_has_page(db.session.get(User, sec), 'er')
+    assert user_has_page(db.session.get(User, viewer), 'er')
+    assert not user_has_page(db.session.get(User, tec), 'er')
 
 
 # ── audit log ─────────────────────────────────────────────────────────────────
