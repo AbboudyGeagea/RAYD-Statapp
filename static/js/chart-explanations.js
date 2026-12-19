@@ -340,9 +340,10 @@ const ChartExplanations = {
     },
     'sr-orders': {
       title: 'Orders & Fulfillment',
-      purpose: 'Orders scheduled in the period and how many produced a PACS study.',
-      valueMeaning: 'Fulfilled = orders linked to a study. Fulfillment % = fulfilled ÷ total. Only the order modality and order control filters apply here.',
-      interpretation: 'Below 85% is flagged. Unfulfilled orders are cancelled exams, no-shows, or exams whose study never linked to the order.'
+      purpose: 'Orders scheduled in the period, how many produced a PACS study, and where the others went: why Orders and Studies differ.',
+      valueMeaning: 'Fulfilled = orders linked to a study. Fulfillment % = fulfilled ÷ total. Where the orders went: became a study; cancelled with a study attached (cancelled after the exam was done); cancelled with no study; the patient’s study that day is under another order (several procedures done as one study); study found, not linked = a candidate: a study of the same patient, of the same modality (DX, DR and CR count as one), within a day, that no order holds; no study within a day. Studies side: the studies of the period that no order holds. Only the order modality and order control filters apply to the orders.',
+      interpretation: 'Below 85% is flagged. Orders exceed studies mainly by cancelled orders and by procedures done together in one study. Candidates are the only orders that could be linked: “show” lists them with the study’s accession, to check and link in the PACS.',
+      caveats: 'The patient is matched through the PACS patient record (99.5% of linked orders measured in November 2026). A study within a day of another of the patient’s orders can be the wrong match: check before linking.'
     },
     'sr-ref-changes': {
       title: 'Referring Physician Changes',

@@ -503,6 +503,15 @@ class _Analysis:
                    f"{num(o.get('fulfillment_pct')) or 0:g} % became a study"
                    + (f" ({num(po.get('fulfillment_pct')):g} % before)." if num(po.get("fulfillment_pct")) is not None else "."),
                    f"{with_change(missing, pmissing, noun='orders')} without a study."]
+        b = o.get("breakdown") or {}
+        if missing and b:
+            parts = [(b.get("cancelled"), "cancelled"),
+                     (b.get("other_study"), "the patient's study that day is under another order"),
+                     (b.get("candidates"), "a study of the patient not linked (candidates to link)"),
+                     (b.get("no_study"), "no study within a day")]
+            bullets.append("Of those: " + "; ".join(f"{count(n)} {what}" for n, what in parts if n) + ".")
+            if b.get("cancelled_with_study"):
+                bullets.append(f"{count(b['cancelled_with_study'])} cancelled orders have a study attached.")
         if missing >= 10 and pmissing and pct_change(missing, pmissing) >= 10:
             self.act(4, f"{count(missing)} orders did not become a study ({change(missing, pmissing)}).",
                      "Check Report 27 for orders the PACS never received.")

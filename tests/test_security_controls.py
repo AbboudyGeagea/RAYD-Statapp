@@ -84,6 +84,7 @@ def test_a_signed_in_browser_is_signed_out_after_seven_days(app, people):
 @pytest.mark.parametrize('page, url', [
     ('super_report', '/viewer/super-report-page'),
     ('super_report', '/viewer/super-report/filters'),
+    ('super_report', '/viewer/super-report/order-candidates?start=2026-11-10&end=2026-11-10'),
     ('capacity_ladder', '/viewer/capacity-ladder'),
     ('capacity_ladder', '/viewer/capacity-ladder/overview?date=2026-12-01'),
     ('referring_intel', '/viewer/referring-intel/list'),

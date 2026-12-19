@@ -342,6 +342,7 @@ function render(d) {
         row('Total', fmt(o.total), pct(o.total, po.total)) +
         row('Fulfilled', fmt(o.fulfilled), null) +
         rowWarn('Fulfillment %', fmtD(o.fulfillment_pct)+'%', parseFloat(o.fulfillment_pct||0) < 85) +
+        srOrderGap(o.breakdown) +
         subSection('By Modality', (o.by_modality||[]).map(m=>row(m.modality, fmt(m.cnt), null)).join(''));
 
     // Turnaround Time
@@ -986,6 +987,52 @@ function row(label, val, pctVal) {
 function rowWarn(label, val, warn) {
     return `<div class="row-stat"><span class="lbl">${label}</span><span class="val ${warn?'warn':''}">${val}</span></div>`;
 }
+// Where every order went (customer, 2026-12-19): the gap between Orders and Studies, split.
+// A candidate: a study of the order's patient, of its modality, within a day, under no order.
+function srOrderGap(b) {
+    if (!b) return '';
+    const cand = b.candidates
+        ? `${fmt(b.candidates)} <a href="#" onclick="srOrderCandidates(event)" class="text-orange-400 underline" style="font-size:10px;">show</a>`
+        : fmt(0);
+    return subSection('Where the orders went',
+        row('Became a study', fmt(b.performed), null) +
+        row('Cancelled, a study attached', fmt(b.cancelled_with_study), null) +
+        row('Cancelled, no study', fmt(b.cancelled), null) +
+        row('Patient’s study that day is under another order', fmt(b.other_study), null) +
+        rowWarn('Study found, not linked (candidates)', cand, b.candidates > 0) +
+        row('No study within a day', fmt(b.no_study), null)) +
+        subSection('Studies side',
+        row('Studies without an order', fmt(b.studies_without_order), null) +
+        row('…of which a candidate above', fmt(b.candidate_studies), null)) +
+        '<div id="sr-order-cand"></div>';
+}
+
+async function srOrderCandidates(ev) {
+    ev.preventDefault();
+    const box = document.getElementById('sr-order-cand');
+    if (box.dataset.open) { box.innerHTML = ''; delete box.dataset.open; return; }
+    box.dataset.open = '1';
+    box.innerHTML = '<p class="text-slate-500 text-xs mt-2">Loading…</p>';
+    try {
+        const r = await fetch('/viewer/super-report/order-candidates?' + buildQS());
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'failed');
+        const rows = (d.pairs || []).map(p => `<tr>
+            <td>${escHtml(dmy(p.scheduled))}</td><td>${escHtml(p.order_modality || '')}</td>
+            <td>${escHtml(p.procedure || '')}</td>
+            <td>${escHtml(dmy(p.study_date))}</td><td>${escHtml(p.study_modality || '')}</td>
+            <td>${escHtml(p.accession || '')}</td><td>${escHtml(p.study_description || '')}</td></tr>`).join('');
+        box.innerHTML = `<div class="mt-2 overflow-x-auto"><table class="w-full text-[10px] text-slate-300">
+            <thead class="text-slate-500"><tr><th class="text-left">Order</th><th class="text-left">Mod.</th>
+            <th class="text-left">Procedure</th><th class="text-left">Study</th><th class="text-left">Mod.</th>
+            <th class="text-left">Accession</th><th class="text-left">Description</th></tr></thead>
+            <tbody>${rows}</tbody></table>
+            ${d.more ? '<p class="text-slate-500 text-[10px]">The first 500 only: narrow the dates.</p>' : ''}</div>`;
+    } catch (e) {
+        box.innerHTML = '<p class="text-red-400 text-xs mt-2">The list could not be loaded.</p>';
+    }
+}
+
 function subSection(title, html) {
     return `<div class="pt-2 mt-1 border-t border-[#1a2420]">
         <p class="text-[9px] text-slate-600 font-bold uppercase tracking-widest mb-1">${title}</p>

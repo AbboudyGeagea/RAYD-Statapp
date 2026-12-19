@@ -119,3 +119,76 @@ def test_an_empty_period_raises_no_backlog_alarm():
     assert not [s for s in run_dept_insights({'kpis': {'total_studies': 0}}, {}) if s['signal'] == 'low_coverage']
     low = run_dept_insights({'kpis': {'total_studies': 10}, 'tat': {'reported_count': 5}}, {})
     assert [s['severity'] for s in low if s['signal'] == 'low_coverage'] == ['critical']
+
+
+# ── Orders: where they went (customer, 2026-12-19) ────────────────────────────
+
+@pytest.fixture
+def orders(studies):
+    """Patient 1 is '501' on the orders side (etl_patient_view.mdl_patient_dbid). One order per
+    row of the card, and a free DR study for a DX order (plain X-ray: one group)."""
+    sql("DELETE FROM etl_orders WHERE order_dbid BETWEEN 880001 AND 880099")
+    sql("DELETE FROM etl_patient_view WHERE patient_db_uid IN (1)")
+    sql("INSERT INTO etl_patient_view (patient_db_uid, id, mdl_patient_dbid) VALUES (1, 'MRN1', '501')")
+    sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, study_date, study_modality,
+                                         original_storing_ae, accession_number, study_description)
+           VALUES (990004, 1, :d, 'DR', 'DR', 'T990004', 'CHEST PA')""", d=DAY)
+    for oid, pat, mod, ctl, study in ((880001, '501', 'CT', 'SC', 990001),   # became a study
+                                      (880002, '501', 'MR', 'CA', 990003),   # cancelled, study attached
+                                      (880003, '501', 'CT', 'CA', None),     # cancelled, no study
+                                      (880004, '501', 'CT', 'SC', None),     # candidate: 990002 is free
+                                      (880005, '501', 'MR', 'SC', None),     # MR study held by 880002
+                                      (880006, '999', 'US', 'SC', None),     # nobody: no study
+                                      (880007, '501', 'DX', 'SC', None)):    # candidate: DR 990004
+        sql("""INSERT INTO etl_orders (order_dbid, patient_dbid, study_db_uid, scheduled_datetime,
+                                       order_status, modality, has_study, order_control, proc_text)
+               VALUES (:o, :p, :s, :d, 'IP', :m, :h, :c, :t)""",
+            o=oid, p=pat, s=study, d=DAY + ' 09:00', m=mod, h=study is not None, c=ctl, t=f'PROC {oid}')
+    yield
+    sql("DELETE FROM etl_orders WHERE order_dbid BETWEEN 880001 AND 880099")
+    sql("DELETE FROM etl_patient_view WHERE patient_db_uid IN (1)")
+
+
+def test_every_order_is_accounted_for(app, people, orders):
+    client = sign_in(app, people('sr_orders', 'admin'))
+    o = _run(client, compare='0')['current']['orders']
+    b = o['breakdown']
+    assert o['total'] == 7
+    assert (b['performed'], b['cancelled_with_study'], b['cancelled'], b['candidates'],
+            b['other_study'], b['no_study']) == (1, 1, 1, 2, 1, 1)
+    assert sum(b[k] for k in ('performed', 'cancelled_with_study', 'cancelled', 'candidates',
+                              'other_study', 'no_study')) == o['total']
+    assert b['candidate_studies'] == 2 and b['studies_without_order'] == 2   # 990002, 990004
+
+
+def test_the_candidates_list_the_study_to_link_without_the_patient(app, people, orders):
+    client = sign_in(app, people('sr_cand', 'admin'))
+    r = client.get('/viewer/super-report/order-candidates', query_string={'start': DAY, 'end': DAY})
+    assert r.status_code == 200
+    pairs = r.get_json()['pairs']
+    assert sorted((p['order_modality'], p['accession']) for p in pairs) == [('CT', 'T990002'), ('DX', 'T990004')]
+    assert not [k for p in pairs for k in p if 'patient' in k or 'mrn' in k.lower()]
+    assert client.get('/viewer/super-report/order-candidates?start=x&end=y').status_code == 400
+
+
+def test_the_analysis_says_where_the_orders_went(app, people, orders):
+    client = sign_in(app, people('sr_orders_txt', 'admin'))
+    text = json.dumps([s for s in _run(client, compare='0')['narrative'] if s.get('title') == 'Orders'])
+    assert '2 a study of the patient not linked' in text and '1 cancelled orders have a study' in text
+
+
+def test_migration_0087_ignores_imported_cr_studies(ctx, studies):
+    """CHN's recent CR studies are all imported: CR is retired all the same; a local one keeps it."""
+    from conftest import ROOT
+    import os
+    with open(os.path.join(ROOT, 'migrations', '0087_retire_cr_imported_only.sql'), encoding='utf8') as f:
+        update = [s for s in f.read().split(';') if 'UPDATE' in s][0]
+    sql("UPDATE aetitle_modality_map SET retired = FALSE WHERE aetitle = 'CR'")
+    sql("INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, study_date, study_modality, original_storing_ae, accession_number) "
+        "VALUES (990060, 1, CURRENT_DATE - 10, 'CR', 'CR', 'Import-7C543AD421.'), (990061, 1, CURRENT_DATE - 20, 'CR', 'CR', 'A123')")
+    sql(update)
+    assert sql("SELECT retired FROM aetitle_modality_map WHERE aetitle = 'CR'").scalar() is False   # A123 is local
+    sql("DELETE FROM etl_didb_studies WHERE study_db_uid = 990061")
+    sql(update)
+    assert sql("SELECT retired FROM aetitle_modality_map WHERE aetitle = 'CR'").scalar() is True
+    sql("DELETE FROM etl_didb_studies WHERE study_db_uid = 990060")

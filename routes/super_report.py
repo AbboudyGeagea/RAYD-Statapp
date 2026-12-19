@@ -865,6 +865,110 @@ def _once_done(*names):
         db.session.execute(text(f"DROP TABLE IF EXISTS pg_temp.{name}"))
 
 
+# ── Orders without a study (customer, 2026-12-19) ─────────────────────────
+# Measured on CHN, November 2026 (3,128 orders, 2,832 studies):
+#   - an order's patient is the PACS patient through etl_patient_view.mdl_patient_dbid
+#     (2,851 of 2,866 linked pairs); etl_orders.patient_dbid never equals patient_db_uid
+#   - an unlinked order carries no Study Instance UID: the UID cannot match anything
+#   - orders and studies name modalities alike, but for plain X-ray (DX, DR, CR: one group here)
+# A candidate is a study of the order's patient, of its modality, within a day of the order,
+# that no order holds. 16 of the 137 scheduled orders without a study had one; most others are
+# a patient whose study that day is already under another order (procedures done together).
+def _xr(col):
+    return f"(CASE WHEN UPPER(TRIM({col})) IN ('DX', 'DR', 'CR') THEN 'XR' ELSE UPPER(TRIM({col})) END)"
+
+
+def _order_near_sql(order_where):
+    """The unlinked, not-cancelled orders of order_where, each beside the studies of its patient
+    within a day (SR and imported studies out). is_match: the study is free and of its modality."""
+    return f"""
+        o AS MATERIALIZED (
+            SELECT o.order_dbid, o.patient_dbid, o.modality, o.proc_text, o.order_status,
+                   o.scheduled_datetime, o.scheduled_datetime::date AS d,
+                   (COALESCE(o.order_control, '') = 'CA') AS cancelled,
+                   COALESCE(o.has_study, FALSE) AS has_study
+            FROM etl_orders o WHERE {order_where}
+        ),
+        near AS MATERIALIZED (
+            SELECT u.order_dbid, s.study_db_uid, s.study_date, s.accession_number, s.study_description,
+                   COALESCE(s.original_storing_ae, s.study_modality) AS study_modality,
+                   (NOT EXISTS (SELECT 1 FROM etl_orders o2 WHERE o2.study_db_uid = s.study_db_uid)
+                    AND {_xr("COALESCE(s.original_storing_ae, s.study_modality)")} = {_xr("u.modality")}) AS is_match
+            FROM o u
+            JOIN etl_patient_view p ON p.mdl_patient_dbid = u.patient_dbid
+            JOIN etl_didb_studies s ON s.patient_db_uid = p.patient_db_uid
+                                   AND s.study_date BETWEEN u.d - 1 AND u.d + 1
+            WHERE NOT u.has_study AND NOT u.cancelled
+              AND COALESCE(s.original_storing_ae, s.study_modality, '') <> 'SR' AND {local_sql("s")}
+        )"""
+
+
+def _order_breakdown(order_where, params, studies_src):
+    """Where every order of the period went, and the studies of the period with no order."""
+    row = db.session.execute(text(f"""
+        WITH {_order_near_sql(order_where)},
+        per AS (SELECT order_dbid, BOOL_OR(is_match) AS is_match FROM near GROUP BY 1)
+        SELECT COUNT(*) FILTER (WHERE o.has_study AND NOT o.cancelled)                AS performed,
+               COUNT(*) FILTER (WHERE o.has_study AND o.cancelled)                    AS cancelled_with_study,
+               COUNT(*) FILTER (WHERE NOT o.has_study AND o.cancelled)                AS cancelled,
+               COUNT(*) FILTER (WHERE NOT o.has_study AND NOT o.cancelled AND per.is_match)      AS candidates,
+               COUNT(*) FILTER (WHERE NOT o.has_study AND NOT o.cancelled AND NOT per.is_match)  AS other_study,
+               COUNT(*) FILTER (WHERE NOT o.has_study AND NOT o.cancelled AND per.order_dbid IS NULL) AS no_study,
+               (SELECT COUNT(DISTINCT study_db_uid) FROM near WHERE is_match)            AS candidate_studies
+        FROM o LEFT JOIN per USING (order_dbid)
+    """), params).mappings().fetchone()
+    out = {k: int(v or 0) for k, v in dict(row).items()}
+    out["studies_without_order"] = int(db.session.execute(text(f"""
+        SELECT COUNT(DISTINCT s.study_db_uid) FROM {studies_src} s
+        WHERE NOT EXISTS (SELECT 1 FROM etl_orders o WHERE o.study_db_uid = s.study_db_uid)
+    """)).scalar() or 0)
+    return out
+
+
+@super_report_bp.route("/viewer/super-report/order-candidates")
+@login_required
+def order_candidates():
+    """The candidate pairs of the Orders card: an order without a study, and the study of its
+    patient that could be its own. For checking, and linking, in the PACS. No patient identity."""
+    start, end = request.args.get("start"), request.args.get("end")
+    try:
+        datetime.strptime(start or "", "%Y-%m-%d")
+        datetime.strptime(end or "", "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"error": "dates must be YYYY-MM-DD"}), 400
+    filters = _request_filters()
+    op = {"start": start, "end": end}
+    oc = ["o.scheduled_datetime::date BETWEEN :start AND :end"]
+    if filters.get("order_modality"):
+        oc.append("o.modality = ANY(:order_modality)")
+        op["order_modality"] = filters["order_modality"]
+    if filters.get("order_control"):
+        oc.append("o.order_control = ANY(:order_control)")
+        op["order_control"] = filters["order_control"]
+    try:
+        rows = db.session.execute(text(f"""
+            WITH {_order_near_sql(" AND ".join(oc))}
+            SELECT o.scheduled_datetime, o.modality AS order_modality, o.proc_text, o.order_status,
+                   n.study_date, n.study_modality, n.accession_number, n.study_description
+            FROM near n JOIN o USING (order_dbid)
+            WHERE n.is_match
+            ORDER BY o.scheduled_datetime, n.study_date
+            LIMIT 501
+        """), op).mappings().fetchall()
+    except Exception:
+        db.session.rollback()
+        logger.exception("order candidates failed")
+        return jsonify({"error": "The list could not be read."}), 500
+    pairs = [{
+        "scheduled": r["scheduled_datetime"].strftime("%Y-%m-%d %H:%M") if r["scheduled_datetime"] else None,
+        "order_modality": r["order_modality"], "procedure": r["proc_text"], "order_status": r["order_status"],
+        "study_date": r["study_date"].isoformat() if r["study_date"] else None,
+        "study_modality": r["study_modality"], "accession": r["accession_number"],
+        "study_description": r["study_description"],
+    } for r in rows[:500]]
+    return jsonify({"pairs": pairs, "more": len(rows) > 500})
+
+
 def _collect_data(start, end, filters, include_rollups=True, sections=None):
     """sections: the slow data sections to compute (utils/super_report_blocks.sections of the
     blocks shown); None computes all. Items 42/43 (26 Nov): the comparison period is computed
@@ -957,6 +1061,8 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
         .mappings()
         .fetchone()
     )
+
+    order_gap = _order_breakdown(" AND ".join(oc), op, src)
 
     # storage
     sp = {"start": start, "end": end}
@@ -1412,7 +1518,7 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
             "total": sum(int(r["cnt"]) for r in imported_by_mod),
             "by_modality": [dict(r) for r in imported_by_mod],
         },
-        "orders": dict(orders),
+        "orders": {**dict(orders), "breakdown": order_gap},
         "storage": {**dict(storage), "by_modality": [dict(r) for r in storage_by_mod]},
         "volume": {
             "avg_per_day": dict(avg_day).get("avg_per_day", 0),
