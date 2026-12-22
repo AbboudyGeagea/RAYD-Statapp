@@ -1096,16 +1096,28 @@ const ChartExplanations = {
       interpretation: 'A red bar is a person to talk to; a long grey bar means the time cannot be checked (reports signed without opening the images in the PACS). Wet reads signed by a radiologist are not counted under the residents. Someone who left reads Former staff and is not counted in the compliant headcount.'
     },
     'er-trend': {
-      title: 'Daily Median Time to Report',
-      purpose: 'Per study date: the median time from a reader’s own first open to their step, for radiologists and residents, beside two study clocks to the approval.',
-      valueMeaning: 'Radiologists = their own first open to their approval, residents = their own first open to their wet read, both from the PACS audit trail. Dashed: first open → approved = from the study’s first open by any resident or radiologist to the approval; arrival → approved = from the images reaching the PACS (insert time) to the approval. Approval = the PACS audit trail’s, else the PACS final timestamp. Bars = ER studies that day. Hover for each day’s share within the target.',
-      interpretation: 'The gap between the two dashed lines is the time ER studies wait before anyone opens them; first open → approved is the whole reading, wet read and approval together. A median is not moved by one very late report; the share within the target is in the CSV.'
+      title: 'Daily Median Reading Time',
+      purpose: 'Per study date: the median time from a reader’s own first open to their step, for radiologists and residents, against the reporting target.',
+      valueMeaning: 'Radiologists = their own first open (after the resident’s wet read) to their approval, residents = their own first open to their wet read, both from the PACS audit trail. The dashed amber line is the target. Bars = ER studies that day. Hover for each day’s share within the target.',
+      interpretation: 'This is each person’s own work, in minutes. The time a study waits for someone to open it is not in it: that is on the chart below, per study.'
+    },
+    'er-trend-study': {
+      title: 'Daily Median Time to Approval',
+      purpose: 'Per study date: how long ER studies took to be approved, in hours, from two starting points.',
+      valueMeaning: 'First open → approved = from the study’s first open by any resident or radiologist to the approval. Arrival → approved (dashed) = from the images reaching the PACS (insert time) to the approval. Approval = the PACS audit trail’s, else the PACS final timestamp. Bars = ER studies that day.',
+      interpretation: 'The gap between the two lines is the wait before anyone opens a study. When first open → approved is hours long while the reading times above are minutes, studies wait between the wet read and the radiologist opening them.'
     },
     'er-modality': {
-      title: 'Median Time to Report by Modality',
-      purpose: 'The median ER reading time per modality, for radiologists and residents, beside first open → approved and arrival → approved (the approval: PACS audit trail, else PACS final).',
+      title: 'Median Reading Time by Modality',
+      purpose: 'The median ER reading time per modality, for radiologists and residents: each person’s own first open to their step.',
       valueMeaning: 'Each bar = the median minutes of that step for the modality’s ER studies; the dashed line is the reporting target. Hover for the share within the target. Most studies first.',
       interpretation: 'CT and X-ray carry most ER work; a slow modality with few studies may be a handful of complex cases: check its count in the CSV.'
+    },
+    'er-modality-study': {
+      title: 'Median Time to Approval by Modality',
+      purpose: 'Per modality: how long ER studies took to be approved, in hours, from their first open and from the images’ arrival.',
+      valueMeaning: 'First open → approved = from the study’s first open by any resident or radiologist to the approval; arrival → approved = from the PACS insert time to the approval. Approval = the PACS audit trail’s, else the PACS final timestamp. The dashed line is the target.',
+      interpretation: 'Compare with the reading times beside it: the difference is the time studies wait, not the time spent reading them.'
     },
     'er-distribution': {
       title: 'How Long Reading Took',

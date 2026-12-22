@@ -134,24 +134,43 @@
                 </div>
             </div>
 
-            <!-- 3. Daily trend -->
+            <!-- 3. Daily trend, in two: each person's own step (minutes) and the study's clocks to the
+                 approval (hours); one axis cannot show both (operator, 2026-12-22, production screenshots) -->
             <div class="card p-5">
                 <div class="card-head">
-                    <p class="section-title"><i class="bi bi-graph-up mr-1"></i> Daily median time to report<i class="bi bi-info-circle chart-info-icon" data-explain="er-trend" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                    <p class="section-title"><i class="bi bi-graph-up mr-1"></i> Daily median reading time — residents and radiologists<i class="bi bi-info-circle chart-info-icon" data-explain="er-trend" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
                     <button type="button" class="btn-csv" data-csv="trend"><i class="bi bi-filetype-csv"></i> CSV</button>
                 </div>
-                <div id="chart-trend" style="height:280px;"></div>
+                <div id="chart-trend" style="height:270px;"></div>
+            </div>
+            <div class="card p-5">
+                <div class="card-head">
+                    <p class="section-title"><i class="bi bi-hourglass-split mr-1"></i> Daily median time to approval — per study<i class="bi bi-info-circle chart-info-icon" data-explain="er-trend-study" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                    <button type="button" class="btn-csv" data-csv="trend"><i class="bi bi-filetype-csv"></i> CSV</button>
+                </div>
+                <div id="chart-trend-study" style="height:270px;"></div>
             </div>
 
-            <!-- 4. Modality + distribution -->
+            <!-- 4. By modality, the same two -->
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
                 <div class="card p-5">
                     <div class="card-head">
-                        <p class="section-title"><i class="bi bi-bar-chart-horizontal mr-1"></i> Median time to report by modality<i class="bi bi-info-circle chart-info-icon" data-explain="er-modality" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                        <p class="section-title"><i class="bi bi-bar-chart-horizontal mr-1"></i> Median reading time by modality<i class="bi bi-info-circle chart-info-icon" data-explain="er-modality" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
                         <button type="button" class="btn-csv" data-csv="modality"><i class="bi bi-filetype-csv"></i> CSV</button>
                     </div>
                     <div id="chart-modality" style="height:300px;"></div>
                 </div>
+                <div class="card p-5">
+                    <div class="card-head">
+                        <p class="section-title"><i class="bi bi-bar-chart-horizontal mr-1"></i> Median time to approval by modality<i class="bi bi-info-circle chart-info-icon" data-explain="er-modality-study" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                        <button type="button" class="btn-csv" data-csv="modality"><i class="bi bi-filetype-csv"></i> CSV</button>
+                    </div>
+                    <div id="chart-modality-study" style="height:300px;"></div>
+                </div>
+            </div>
+
+            <!-- 5. Distribution and hour of day -->
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
                 <div class="card p-5">
                     <div class="card-head">
                         <p class="section-title"><i class="bi bi-bar-chart mr-1"></i> How long reading took<i class="bi bi-info-circle chart-info-icon" data-explain="er-distribution" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
@@ -159,15 +178,13 @@
                     </div>
                     <div id="chart-distribution" style="height:300px;"></div>
                 </div>
-            </div>
-
-            <!-- 5. Hour of day -->
-            <div class="card p-5">
-                <div class="card-head">
-                    <p class="section-title"><i class="bi bi-clock-history mr-1"></i> ER volume and compliance by hour of arrival<i class="bi bi-info-circle chart-info-icon" data-explain="er-hour" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
-                    <button type="button" class="btn-csv" data-csv="hour"><i class="bi bi-filetype-csv"></i> CSV</button>
+                <div class="card p-5">
+                    <div class="card-head">
+                        <p class="section-title"><i class="bi bi-clock-history mr-1"></i> ER volume and compliance by hour of arrival<i class="bi bi-info-circle chart-info-icon" data-explain="er-hour" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                        <button type="button" class="btn-csv" data-csv="hour"><i class="bi bi-filetype-csv"></i> CSV</button>
+                    </div>
+                    <div id="chart-hour" style="height:300px;"></div>
                 </div>
-                <div id="chart-hour" style="height:280px;"></div>
             </div>
 
             <!-- 6. Critical results in the ER (2026-12-13): studies whose report holds a finding ticked
@@ -216,7 +233,6 @@ function fmtMin(m) {
     if (t < 60) return t + ' min';
     return Math.floor(t / 60) + ' h' + (t % 60 ? ' ' + String(t % 60).padStart(2, '0') : '');
 }
-const axisMin = v => v >= 60 ? (v / 60).toFixed(v % 60 ? 1 : 0) + ' h' : v + ' min';
 const pctTxt = v => v === null || v === undefined ? '—' : v + '%';
 const pctColor = p => p === null || p === undefined ? '' : p >= 90 ? 'green' : p >= 75 ? 'amber' : 'red';
 
@@ -245,14 +261,18 @@ async function loadData() {
     renderKPIs(d);
     renderPeople();
     renderTrend(d.by_day, d.target);
+    renderTrendStudy(d.by_day, d.target);
     renderModality(d.by_modality, d.target);
+    renderModalityStudy(d.by_modality, d.target);
     renderDistribution(d.distribution);
     renderHour(d.by_hour);
     renderCritical(d.critical);
 
     _addExportOverlay('chart-people',       'ER studies read per person',     'er_people');
-    _addExportOverlay('chart-trend',        'Daily median time to report',    'er_trend');
-    _addExportOverlay('chart-modality',     'Median time to report by modality', 'er_modality');
+    _addExportOverlay('chart-trend',        'Daily median reading time',      'er_trend');
+    _addExportOverlay('chart-trend-study',  'Daily median time to approval',  'er_trend_approval');
+    _addExportOverlay('chart-modality',     'Median reading time by modality', 'er_modality');
+    _addExportOverlay('chart-modality-study', 'Median time to approval by modality', 'er_modality_approval');
     _addExportOverlay('chart-distribution', 'How long reading took',          'er_distribution');
     _addExportOverlay('chart-hour',         'ER volume and compliance by hour', 'er_hourly');
 }
@@ -421,70 +441,109 @@ function renderPeople() {
         </tr>`).join('') : `<tr><td colspan="9" class="muted py-3">No ${PEOPLE} in these dates.</td></tr>`;
 }
 
-// ── 3. Trend ────────────────────────────────────────────────────────────────────────────────
+// ── 3. Trend: reading steps in minutes, the study's clocks in hours ─────────────────────────
+// Minutes as minutes, hours as whole hours ("1 h", "1 h 30"); the target is always on the axis.
+const toH = m => m === null || m === undefined ? null : Math.round(m / 6) / 10;
+const withTarget = target => v => Math.ceil(Math.max(v.max, target * 1.2) / 10) * 10;
+const volumeAxis = {type:'value', name:'studies', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10}, splitLine:{show:false}};
+const volumeBars = rows => ({name:'ER studies', type:'bar', yAxisIndex:1, data:rows.map(r => r.studies), barMaxWidth:12,
+    itemStyle:{color:'rgba(96,165,250,0.15)', borderColor:'rgba(96,165,250,0.5)', borderWidth:1, borderRadius:2}});
+const dayAxis = rows => ({type:'category', data:rows.map(r => r.day), axisLabel:{color:CHART_TEXT, fontSize:10, rotate:30}, axisLine:{lineStyle:{color:CHART_LINE}}});
+const trendLine = (name, data, color, dashed) => ({name, type:'line', data, connectNulls:true, symbol:'circle', symbolSize:4,
+    lineStyle:{color, width:2, type: dashed ? 'dashed' : 'solid'}, itemStyle:{color}});
+const targetLine = (axis, value, label) => ({silent:true, symbol:'none', data:[{[axis]:value,
+    label: label ? {formatter:label, position:'insideEndTop', color:AMBER, fontSize:9} : {show:false},
+    lineStyle:{color:AMBER, type:'dashed', width:1}}]});
+
 function renderTrend(rows, target) {
     const c = ec('chart-trend');
-    const line = (name, data, color, dashed) => ({name, type:'line', data, connectNulls:true, symbol:'circle', symbolSize:4,
-        lineStyle:{color, width:2, type: dashed ? 'dashed' : 'solid'}, itemStyle:{color}});
     c.setOption({
         backgroundColor:'transparent',
         tooltip:{trigger:'axis', formatter: p => {
             const r = rows[p[0].dataIndex];
             return `<b>${r.day}</b> · ${r.studies} ER studies<br>`
                  + `<span style="color:${RAD}">Radiologists</span>: median ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within (${r.radiologist.n})<br>`
-                 + `<span style="color:${RES}">Residents</span>: median ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within (${r.resident.n})<br>`
-                 + `<span style="color:${OPN}">First open → approved</span>: median ${fmtMin(r.open.median)} · ${pctTxt(r.open.pct)} within (${r.open.n})<br>`
-                 + `<span style="color:${ARR}">Arrival → approved</span>: median ${fmtMin(r.arrival.median)} · ${pctTxt(r.arrival.pct)} within (${r.arrival.n})`;
+                 + `<span style="color:${RES}">Residents</span>: median ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within (${r.resident.n})`;
         }},
-        legend:{data:['Radiologists','Residents','First open → approved','Arrival → approved','ER studies'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
-        grid:{top:20, right:55, bottom:50, left:60},
-        xAxis:{type:'category', data:rows.map(r => r.day), axisLabel:{color:CHART_TEXT, fontSize:10, rotate:30}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        legend:{data:['Radiologists','Residents','ER studies'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        grid:{top:25, right:20, bottom:30, left:10, containLabel:true},
+        xAxis:dayAxis(rows),
         yAxis:[
-            {type:'value', name:'time', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10, formatter:axisMin}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
-            {type:'value', name:'studies', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10}, splitLine:{show:false}},
+            {type:'value', min:0, max:withTarget(target), name:'reading time', nameTextStyle:{color:CHART_TEXT, fontSize:9},
+             axisLabel:{color:CHART_TEXT, fontSize:10, formatter:fmtMin}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+            volumeAxis,
         ],
         series:[
-            {...line('Radiologists', rows.map(r => r.radiologist.median), RAD),
-             markLine:{silent:true, symbol:'none', data:[{yAxis:target, label:{formatter:`Target ${fmtMin(target)}`, position:'insideEndTop', color:AMBER, fontSize:9}, lineStyle:{color:AMBER, type:'dashed', width:1}}]}},
-            line('Residents', rows.map(r => r.resident.median), RES),
-            line('First open → approved', rows.map(r => r.open.median), OPN, true),
-            line('Arrival → approved', rows.map(r => r.arrival.median), ARR, true),
-            {name:'ER studies', type:'bar', yAxisIndex:1, data:rows.map(r => r.studies), barMaxWidth:12,
-             itemStyle:{color:'rgba(96,165,250,0.15)', borderColor:'rgba(96,165,250,0.5)', borderWidth:1, borderRadius:2}},
+            {...trendLine('Radiologists', rows.map(r => r.radiologist.median), RAD), markLine:targetLine('yAxis', target, `Target ${fmtMin(target)}`)},
+            trendLine('Residents', rows.map(r => r.resident.median), RES),
+            volumeBars(rows),
         ],
     });
 }
 
-// ── 4. Modality and distribution ────────────────────────────────────────────────────────────
-function renderModality(rows, target) {
-    const el = document.getElementById('chart-modality');
-    el.style.height = Math.max(240, rows.length * 60 + 70) + 'px';
-    const c = ec('chart-modality');
-    const bar = (name, key, color) => ({name, type:'bar', barMaxWidth:12, data:rows.map(r => r[key].median),
-        itemStyle:{color, borderRadius:3}, label:{show:true, position:'right', color:CHART_TEXT, fontSize:9, formatter:p => p.value == null ? '' : fmtMin(p.value)}});
+function renderTrendStudy(rows, target) {
+    const c = ec('chart-trend-study');
     c.setOption({
         backgroundColor:'transparent',
-        tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter: p => {
+        tooltip:{trigger:'axis', formatter: p => {
             const r = rows[p[0].dataIndex];
-            return `<b>${esc(r.modality)}</b> · ${r.studies} ER studies<br>`
-                 + `<span style="color:${RAD}">Radiologists</span>: ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within<br>`
-                 + `<span style="color:${RES}">Residents</span>: ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within<br>`
-                 + `<span style="color:${OPN}">First open → approved</span>: ${fmtMin(r.open.median)} · ${pctTxt(r.open.pct)} within<br>`
-                 + `<span style="color:${ARR}">Arrival → approved</span>: ${fmtMin(r.arrival.median)} · ${pctTxt(r.arrival.pct)} within`;
+            return `<b>${r.day}</b> · ${r.studies} ER studies<br>`
+                 + `<span style="color:${OPN}">First open → approved</span>: median ${fmtMin(r.open.median)} · ${pctTxt(r.open.pct)} within (${r.open.n})<br>`
+                 + `<span style="color:${ARR}">Arrival → approved</span>: median ${fmtMin(r.arrival.median)} · ${pctTxt(r.arrival.pct)} within (${r.arrival.n})`;
         }},
-        legend:{data:['Radiologists','Residents','First open → approved','Arrival → approved'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
-        // the dashed amber line is the target (no label: it would sit on the axis' own hour label)
-        grid:{top:10, right:70, bottom:35, left:10, containLabel:true},
-        xAxis:{type:'value', axisLabel:{color:CHART_TEXT, fontSize:10, formatter:axisMin}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
-        yAxis:{type:'category', inverse:true, data:rows.map(r => r.modality), axisLabel:{color:CHART_TEXT, fontSize:11, fontWeight:'bold'}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        legend:{data:['First open → approved','Arrival → approved','ER studies'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        grid:{top:25, right:20, bottom:30, left:10, containLabel:true},
+        xAxis:dayAxis(rows),
+        yAxis:[
+            {type:'value', min:0, minInterval:1, name:'hours', nameTextStyle:{color:CHART_TEXT, fontSize:9},
+             axisLabel:{color:CHART_TEXT, fontSize:10, formatter:v => v + ' h'}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+            volumeAxis,
+        ],
         series:[
-            {...bar('Radiologists', 'radiologist', RAD),
-             markLine:{silent:true, symbol:'none', data:[{xAxis:target, label:{show:false}, lineStyle:{color:AMBER, type:'dashed', width:1}}]}},
-            bar('Residents', 'resident', RES),
-            bar('First open → approved', 'open', 'rgba(45,212,191,0.6)'),
-            bar('Arrival → approved', 'arrival', 'rgba(148,163,184,0.55)'),
+            {...trendLine('First open → approved', rows.map(r => toH(r.open.median)), OPN), markLine:targetLine('yAxis', target / 60, `Target ${fmtMin(target)}`)},
+            trendLine('Arrival → approved', rows.map(r => toH(r.arrival.median)), ARR, true),
+            volumeBars(rows),
         ],
     });
+}
+
+// ── 4. By modality, the same two ────────────────────────────────────────────────────────────
+function modalityChart(id, rows, series, tooltip, xAxis) {
+    const el = document.getElementById(id);
+    el.style.height = Math.max(220, rows.length * 44 + 70) + 'px';
+    const c = ec(id);
+    c.setOption({
+        backgroundColor:'transparent',
+        tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter: p => tooltip(rows[p[0].dataIndex])},
+        legend:{data:series.map(s => s.name), textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        grid:{top:10, right:70, bottom:35, left:10, containLabel:true},
+        xAxis:{type:'value', min:0, ...xAxis, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+        yAxis:{type:'category', inverse:true, data:rows.map(r => r.modality), axisLabel:{color:CHART_TEXT, fontSize:11, fontWeight:'bold'}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        series,
+    });
+}
+const modBar = (name, data, color, fmt) => ({name, type:'bar', barMaxWidth:12, barGap:'20%', data,
+    itemStyle:{color, borderRadius:3}, label:{show:true, position:'right', color:CHART_TEXT, fontSize:9, formatter:p => p.value == null ? '' : fmt(p.value)}});
+
+function renderModality(rows, target) {
+    modalityChart('chart-modality', rows, [
+        {...modBar('Radiologists', rows.map(r => r.radiologist.median), RAD, fmtMin), markLine:targetLine('xAxis', target)},
+        modBar('Residents', rows.map(r => r.resident.median), RES, fmtMin),
+    ], r => `<b>${esc(r.modality)}</b> · ${r.studies} ER studies<br>`
+          + `<span style="color:${RAD}">Radiologists</span>: ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within<br>`
+          + `<span style="color:${RES}">Residents</span>: ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within`,
+       {max:withTarget(target), axisLabel:{color:CHART_TEXT, fontSize:10, formatter:fmtMin}});
+}
+
+function renderModalityStudy(rows, target) {
+    const hm = v => fmtMin(v * 60);
+    modalityChart('chart-modality-study', rows, [
+        {...modBar('First open → approved', rows.map(r => toH(r.open.median)), 'rgba(45,212,191,0.75)', hm), markLine:targetLine('xAxis', target / 60)},
+        modBar('Arrival → approved', rows.map(r => toH(r.arrival.median)), 'rgba(148,163,184,0.6)', hm),
+    ], r => `<b>${esc(r.modality)}</b> · ${r.studies} ER studies<br>`
+          + `<span style="color:${OPN}">First open → approved</span>: ${fmtMin(r.open.median)} · ${pctTxt(r.open.pct)} within<br>`
+          + `<span style="color:${ARR}">Arrival → approved</span>: ${fmtMin(r.arrival.median)} · ${pctTxt(r.arrival.pct)} within`,
+       {minInterval:1, axisLabel:{color:CHART_TEXT, fontSize:10, formatter:v => v + ' h'}});
 }
 
 function renderDistribution(bands) {
