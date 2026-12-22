@@ -121,8 +121,14 @@ routes/
                                    bands; per finding, month, modality, patient type
   report_38.py                  — (one card with Report 37 on the dashboard, a button each, 0197)
                                    Report 38, the ER dashboard (until 2026-11-14 the page /er,
-                                   routes/er_dashboard.py; /er redirects): TAT, target compliance,
-                                   unread ER studies; migration 0150. Section "Critical results in
+                                   routes/er_dashboard.py; /er redirects); migration 0150. Reworked
+                                   2026-12-22 (utils/er_reading.py, operator): each person's OWN step
+                                   from the PACS audit trail, resident first open -> wet read,
+                                   radiologist first open (after the wet read) -> approval, vs the
+                                   panel's target (1 h); compliant = 100 % within (COMPLIANT_PCT);
+                                   studies read within / outside per person; arrival -> report kept
+                                   beside it (old_*); a CSV per chart + one row per study
+                                   (/report/38/export.csv?part=). Unread list and K-means gone. Section "Critical results in
                                    the ER" (2026-12-13): Report 36's critical tab for ER studies
                                    (utils/critical_tat.build, within_h = the page's target)
   report_39.py                  — Report 39, Staff status (item 9, migration 0157): everyone on the

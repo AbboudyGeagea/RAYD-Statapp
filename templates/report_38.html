@@ -14,40 +14,45 @@
         :root { --accent:#60a5fa; }
         body  { font-family:'Inter',sans-serif; background:#181f1c; color:#e2e8f0; }
         .card { background:#232b28; border:1px solid #28332e; border-radius:1.25rem; }
-        .kpi-card { background:#232b28; border:1px solid #28332e; border-radius:1rem; padding:1.25rem 1.5rem; }
+        .kpi-card { background:#232b28; border:1px solid #28332e; border-radius:1rem; padding:1.1rem 1.25rem; }
         .kpi-card.red   { border-color:rgba(244,63,94,0.35);  background:rgba(244,63,94,0.06); }
         .kpi-card.green { border-color:rgba(34,197,94,0.35);  background:rgba(34,197,94,0.06); }
         .kpi-card.amber { border-color:rgba(251,191,36,0.35); background:rgba(251,191,36,0.06); }
-        .kpi-card.blue  { border-color:rgba(96,165,250,0.35); background:rgba(96,165,250,0.06); }
-        .sidebar-item { transition:all 0.2s; border-radius:0.75rem; margin-bottom:0.25rem; cursor:pointer; text-decoration:none!important; color:#94a3b8; }
-        .sidebar-item:hover { background:#1d2522; color:var(--accent)!important; }
-        .sidebar-item.active { background:#1d2522; color:var(--accent)!important; border-left:4px solid var(--accent); }
-        .section-title { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.15em; color:var(--accent); margin-bottom:0.75rem; }
+        .kpi-label { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.12em; color:#64748b; margin-bottom:0.35rem; }
+        .kpi-value { font-size:1.6rem; font-weight:900; color:#fff; line-height:1.1; }
+        .kpi-sub   { font-size:11px; color:#94a3b8; margin-top:0.35rem; }
+        .section-title { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.15em; color:var(--accent); margin:0; }
+        .card-head { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem; }
+        .card-note { font-size:11px; color:#94a3b8; margin:-0.25rem 0 0.75rem; }
         .badge-er { background:rgba(244,63,94,0.15); color:#f43f5e; border:1px solid rgba(244,63,94,0.3); font-size:9px; font-weight:900; padding:2px 8px; border-radius:4px; text-transform:uppercase; letter-spacing:0.08em; }
-        .tat-ok   { color:#22c55e; }
-        .tat-warn { color:#fbbf24; }
-        .tat-bad  { color:#f43f5e; }
-        .dot { width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:6px; }
-        .dot-green { background:#22c55e; }
-        .dot-amber { background:#fbbf24; }
-        .dot-red   { background:#f43f5e; animation:pulse 1.5s infinite; }
-        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+        .btn-csv { display:inline-flex; align-items:center; gap:4px; padding:4px 10px; border:1px solid #3f4a45; border-radius:6px; background:transparent; color:#94a3b8; font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.06em; cursor:pointer; }
+        .btn-csv:hover { border-color:#22c55e; color:#22c55e; }
+        .btn-csv[disabled] { opacity:0.5; cursor:wait; }
+        .seg { display:inline-flex; border:1px solid #3f4a45; border-radius:8px; overflow:hidden; }
+        .seg button { padding:5px 14px; font-size:11px; font-weight:800; color:#94a3b8; background:transparent; }
+        .seg button.on { background:#60a5fa; color:#0f172a; }
+        .legend-dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+        table.people th { font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:0.1em; color:#60a5fa; padding:0 0.75rem 0.6rem; white-space:nowrap; }
+        table.people td { padding:0.45rem 0.75rem; font-size:13px; white-space:nowrap; }
+        table.people td.num, table.people th.num { text-align:right; }
+        .ok   { color:#22c55e; font-weight:800; }
+        .bad  { color:#f43f5e; font-weight:800; }
+        .muted{ color:#64748b; }
+        #csv-msg { position:fixed; bottom:20px; right:20px; z-index:60; background:#7f1d1d; color:#fff; padding:10px 14px; border-radius:8px; font-size:13px; display:none; }
         /* Light mode */
         body.light { background:#f0f4f8; color:#1a202c; }
         body.light aside, body.light header { background:#ffffff!important; border-color:#e2e8f0!important; }
-        body.light .sidebar-item { color:#4a5568; }
-        body.light .sidebar-item:hover, body.light .sidebar-item.active { background:#e2e8f0!important; color:#c0392b!important; }
         body.light .card, body.light .kpi-card { background:#ffffff; border-color:#e2e8f0; }
         body.light .kpi-card.red   { background:#fff5f5; border-color:#fca5a5; }
         body.light .kpi-card.green { background:#f0fdf4; border-color:#86efac; }
         body.light .kpi-card.amber { background:#fffbeb; border-color:#fcd34d; }
-        body.light .kpi-card.blue  { background:#eff6ff; border-color:#93c5fd; }
-        body.light table thead tr { border-color:#e2e8f0; }
+        body.light .kpi-value { color:#1a202c; }
+        body.light .kpi-sub, body.light .card-note { color:#4a5568; }
         body.light table tbody tr { border-color:#e2e8f0; }
-        body.light table tbody tr:hover { background:rgba(0,0,0,0.03)!important; }
         body.light .text-slate-400 { color:#4a5568!important; }
         body.light .text-slate-500 { color:#718096!important; }
         body.light .text-white { color:#1a202c!important; }
+        body.light main { background:#f0f4f8!important; }
         body.light input, body.light select { background:#f8fafc!important; border-color:#e2e8f0!important; color:#1a202c!important; }
     </style>
     <script src="{{ url_for('static', filename='js/chart-explanations.js') }}" defer></script>
@@ -63,203 +68,252 @@
 
     <main class="flex-1 overflow-y-auto bg-[#181f1c] p-8">
 
-        <!-- Header -->
-        <div class="flex items-center justify-between mb-8">
+        <!-- Header: what is measured, in one sentence -->
+        <div class="flex items-start justify-between flex-wrap gap-4 mb-6">
             <div>
                 <div class="flex items-center gap-3 mb-1">
                     <span class="badge-er">Emergency</span>
                     <h1 class="text-2xl font-black text-white tracking-tight">ER Analytics Dashboard</h1>
                 </div>
-                <p class="text-slate-400 text-sm">Turnaround time, SLA compliance, and workload for emergency patients.</p>
+                <p class="text-slate-400 text-sm">
+                    Target: an ER study is reported within <b class="text-white" id="target-label">—</b> of the reader's own first open.
+                    Residents: first open → wet read. Radiologists: first open → approval.
+                </p>
+                <p id="coverage-note" class="text-[11px] text-slate-500 mt-1 hidden"></p>
             </div>
+            <button type="button" class="btn-csv" data-csv="studies" title="Every ER study of the period, one row each, with all its times">
+                <i class="bi bi-filetype-csv"></i> All ER studies (CSV)
+            </button>
         </div>
 
-        <!-- Loading state -->
         <div id="loading" class="text-center py-20 text-slate-500 text-sm font-bold uppercase tracking-widest">
             <i class="bi bi-hourglass-split animate-spin text-2xl block mb-3"></i>Loading ER data…
         </div>
 
         <div id="content" class="hidden space-y-6">
 
-            <!-- KPI Row -->
-            <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4" id="kpi-row"></div>
+            <!-- 1. Headline figures -->
+            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4" id="kpi-row"></div>
 
-            <!-- Unread Today Alert -->
-            <div id="unread-section" class="hidden">
-                <p class="section-title"><i class="bi bi-exclamation-triangle-fill mr-1"></i> Currently Unread ER Studies — Today<i class="bi bi-info-circle chart-info-icon" data-explain="er-unread" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
-                <div class="card overflow-hidden">
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-left">
-                            <thead>
-                                <tr class="border-b border-[#28332e] text-[#60a5fa] text-[10px] uppercase tracking-widest font-black">
-                                    <th class="pb-3 px-4 pt-3">Accession</th>
-                                    <th class="pb-3 px-4 pt-3">Modality</th>
-                                    <th class="pb-3 px-4 pt-3">Waiting</th>
-                                    <th class="pb-3 px-4 pt-3">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody id="unread-body" class="divide-y divide-[#28332e] text-sm"></tbody>
-                        </table>
+            <!-- 2. Who read what: per radiologist / per resident, within and outside the target -->
+            <div class="card p-5">
+                <div class="card-head">
+                    <p class="section-title"><i class="bi bi-people-fill mr-1"></i> ER studies read per person — within and outside the target<i class="bi bi-info-circle chart-info-icon" data-explain="er-people" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                    <div class="flex items-center gap-3">
+                        <div class="seg" role="tablist" aria-label="Radiologists or residents">
+                            <button type="button" class="on" data-people="radiologists" role="tab">Radiologists</button>
+                            <button type="button" data-people="residents" role="tab">Residents</button>
+                        </div>
+                        <button type="button" class="btn-csv" data-csv="people"><i class="bi bi-filetype-csv"></i> CSV</button>
                     </div>
+                </div>
+                <p class="card-note" id="people-note"></p>
+                <div class="flex items-center gap-4 mb-2" style="font-size:11px;color:#94a3b8;">
+                    <span><span class="legend-dot" style="background:#22c55e"></span>Within target</span>
+                    <span><span class="legend-dot" style="background:#f43f5e"></span>Outside target</span>
+                    <span><span class="legend-dot" style="background:#475569"></span>Not measured</span>
+                </div>
+                <div id="chart-people" style="height:300px;"></div>
+                <div class="overflow-x-auto mt-4">
+                    <table class="people w-full text-left">
+                        <thead><tr>
+                            <th>Name</th><th class="num">Studies read</th><th class="num">Within</th><th class="num">Outside</th>
+                            <th class="num">Not measured</th><th class="num">% within</th><th class="num">Median</th><th class="num">90th pct.</th>
+                            <th>Compliant ({{ compliant_pct }} %)</th>
+                        </tr></thead>
+                        <tbody id="people-body" class="divide-y divide-[#28332e]"></tbody>
+                    </table>
                 </div>
             </div>
 
-            <!-- Critical results in the ER (2026-12-13): studies whose report holds a finding ticked
-                 critical on the ORU page, next to every other ER study; Report 36's tab, for the ER -->
-            <div id="critical-section" class="card p-5 hidden">
-                <p class="section-title" style="color:#f87171"><i class="bi bi-exclamation-diamond-fill mr-1"></i> Critical Results in the ER<i class="bi bi-info-circle chart-info-icon" data-explain="er-critical" role="button" tabindex="0" aria-label="About this section" title="About this section"></i></p>
-                <div id="critical-body"></div>
-            </div>
-
-            <!-- Trend chart -->
+            <!-- 3. Daily trend -->
             <div class="card p-5">
-                <p class="section-title"><i class="bi bi-graph-up mr-1"></i> Daily Average TAT (hours)<i class="bi bi-info-circle chart-info-icon" data-explain="er-trend" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
-                <div id="chart-trend" style="height:260px;"></div>
-            </div>
-
-            <!-- TAT Distribution — full width for readability with 10 clusters -->
-            <div class="card p-5">
-                <div class="flex items-center justify-between flex-wrap gap-2 mb-1">
-                    <p class="section-title mb-0">
-                        <i class="bi bi-bar-chart mr-1"></i> TAT Distribution<i class="bi bi-info-circle chart-info-icon" data-explain="er-histogram" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i>
-                        <span id="tat-cluster-note" style="font-size:10px;font-weight:400;color:#64748b;"></span>
-                    </p>
-                    <div class="flex items-center gap-4" style="font-size:10px;color:#94a3b8;">
-                        <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#22c55e;margin-right:4px;"></span>Within SLA</span>
-                        <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#fbbf24;margin-right:4px;"></span>Up to 1.5&times; SLA</span>
-                        <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#f43f5e;margin-right:4px;"></span>Over 1.5&times; SLA</span>
-                    </div>
+                <div class="card-head">
+                    <p class="section-title"><i class="bi bi-graph-up mr-1"></i> Daily median time to report<i class="bi bi-info-circle chart-info-icon" data-explain="er-trend" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                    <button type="button" class="btn-csv" data-csv="trend"><i class="bi bi-filetype-csv"></i> CSV</button>
                 </div>
-                <div id="chart-histogram" style="height:340px;"></div>
+                <div id="chart-trend" style="height:280px;"></div>
             </div>
 
-            <!-- Charts row 2: Modality + Hour -->
+            <!-- 4. Modality + distribution -->
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
                 <div class="card p-5">
-                    <p class="section-title"><i class="bi bi-bar-chart-horizontal mr-1"></i> Average TAT by Modality<i class="bi bi-info-circle chart-info-icon" data-explain="er-modality" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
-                    <div id="chart-modality" style="height:260px;"></div>
+                    <div class="card-head">
+                        <p class="section-title"><i class="bi bi-bar-chart-horizontal mr-1"></i> Median time to report by modality<i class="bi bi-info-circle chart-info-icon" data-explain="er-modality" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                        <button type="button" class="btn-csv" data-csv="modality"><i class="bi bi-filetype-csv"></i> CSV</button>
+                    </div>
+                    <div id="chart-modality" style="height:300px;"></div>
                 </div>
                 <div class="card p-5">
-                    <p class="section-title"><i class="bi bi-clock-history mr-1"></i> ER Volume by Hour of Day<i class="bi bi-info-circle chart-info-icon" data-explain="er-hour" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
-                    <div id="chart-hour" style="height:260px;"></div>
+                    <div class="card-head">
+                        <p class="section-title"><i class="bi bi-bar-chart mr-1"></i> How long reading took<i class="bi bi-info-circle chart-info-icon" data-explain="er-distribution" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                        <button type="button" class="btn-csv" data-csv="distribution"><i class="bi bi-filetype-csv"></i> CSV</button>
+                    </div>
+                    <div id="chart-distribution" style="height:300px;"></div>
                 </div>
             </div>
 
-            <!-- Radiologist TAT -->
+            <!-- 5. Hour of day -->
             <div class="card p-5">
-                <p class="section-title"><i class="bi bi-person-badge mr-1"></i> Average TAT by Radiologist<i class="bi bi-info-circle chart-info-icon" data-explain="er-radiologist" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
-                <div id="chart-radiologist" style="height:280px;"></div>
+                <div class="card-head">
+                    <p class="section-title"><i class="bi bi-clock-history mr-1"></i> ER volume and compliance by hour of arrival<i class="bi bi-info-circle chart-info-icon" data-explain="er-hour" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></p>
+                    <button type="button" class="btn-csv" data-csv="hour"><i class="bi bi-filetype-csv"></i> CSV</button>
+                </div>
+                <div id="chart-hour" style="height:280px;"></div>
+            </div>
+
+            <!-- 6. Critical results in the ER (2026-12-13): studies whose report holds a finding ticked
+                 critical on the ORU page, next to every other ER study; Report 36's tab, for the ER -->
+            <div id="critical-section" class="card p-5 hidden">
+                <div class="card-head">
+                    <p class="section-title" style="color:#f87171"><i class="bi bi-exclamation-diamond-fill mr-1"></i> Critical Results in the ER<i class="bi bi-info-circle chart-info-icon" data-explain="er-critical" role="button" tabindex="0" aria-label="About this section" title="About this section"></i></p>
+                    <button type="button" class="btn-csv" data-csv="critical"><i class="bi bi-filetype-csv"></i> CSV</button>
+                </div>
+                <div id="critical-body"></div>
             </div>
 
         </div><!-- #content -->
     </main>
 </div>
+<div id="csv-msg" role="status"></div>
 
 <script>
-const CHART_BG   = '#181f1c';
 const CHART_TEXT = '#94a3b8';
 const CHART_LINE = '#28332e';
-const RED        = '#f43f5e';
-const GREEN      = '#22c55e';
-const AMBER      = '#fbbf24';
-const BLUE       = '#60a5fa';
+const RED   = '#f43f5e';
+const GREEN = '#22c55e';
+const AMBER = '#fbbf24';
+const GREY  = '#475569';
+const RAD   = '#60a5fa';      // radiologists
+const RES   = '#c084fc';      // residents
+const OLD   = '#94a3b8';      // images arrival -> report, the former clock
+const QUERY = window.location.search.replace(/^\?/, '');
 
-let charts = {};
+let charts = {}, DATA = null, PEOPLE = 'radiologists';
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 
 function ec(id) {
     if (charts[id]) charts[id].dispose();
     charts[id] = echarts.init(document.getElementById(id), null, {renderer:'canvas'});
     return charts[id];
 }
+window.addEventListener('resize', () => Object.values(charts).forEach(c => c.resize()));
 
-// All TAT figures come from the backend in minutes; this page displays them in
-// hours (radiology TAT convention), so every render function converts at the
-// display boundary rather than the backend recomputing/re-querying in hours.
-function fmtHours(m) {
+// Every time arrives in minutes: under an hour as minutes, else hours and minutes.
+function fmtMin(m) {
     if (m === null || m === undefined || isNaN(m)) return '—';
-    return (m / 60).toFixed(1) + 'h';
+    const t = Math.round(m);
+    if (t < 60) return t + ' min';
+    return Math.floor(t / 60) + ' h' + (t % 60 ? ' ' + String(t % 60).padStart(2, '0') : '');
 }
-
-function tatColor(min, sla) {
-    if (min <= sla * 0.75) return GREEN;
-    if (min <= sla)        return AMBER;
-    return RED;
-}
+const axisMin = v => v >= 60 ? (v / 60).toFixed(v % 60 ? 1 : 0) + ' h' : v + ' min';
+const pctTxt = v => v === null || v === undefined ? '—' : v + '%';
+const pctColor = p => p === null || p === undefined ? '' : p >= 90 ? 'green' : p >= 75 ? 'amber' : 'red';
 
 async function loadData() {
-    // The filters are those in the page address (the panel's Generate puts them there);
-    // the target arrives in hours and comes back in minutes as kpi.sla_limit.
-    const r = await fetch(`{{ url_for('report_38.data') }}?${window.location.search.replace(/^\?/, '')}`);
-    const d = await r.json();
-
-    if (d.error) {
+    const r = await fetch(`{{ url_for('report_38.data') }}?${QUERY}`);
+    let d = null;
+    try { d = await r.json(); } catch (e) { d = {error: 'The server could not answer. Try again in a few minutes.'}; }
+    if (!r.ok || d.error) {
         document.getElementById('loading').innerHTML =
-            `<i class="bi bi-exclamation-triangle text-red-400 text-2xl block mb-3"></i><span class="text-red-400">${d.error}</span>`;
+            `<i class="bi bi-exclamation-triangle text-red-400 text-2xl block mb-3"></i><span class="text-red-400">${esc(d.error || 'The ER figures could not be loaded.')}</span>`;
         return;
     }
-
+    DATA = d;
     document.getElementById('loading').classList.add('hidden');
     document.getElementById('content').classList.remove('hidden');
+    document.getElementById('target-label').textContent = fmtMin(d.target);
 
-    renderKPIs(d.kpi);
-    renderUnread(d.unread, d.kpi.sla_limit);
-    renderCritical(d.critical);
-    renderTrend(d.trend, d.kpi.sla_limit);
-    renderHistogram(d.histogram, d.kpi.sla_limit);
-    renderModality(d.by_modality, d.kpi.sla_limit);
+    const note = document.getElementById('coverage-note');
+    if (d.kpi.not_known) {
+        note.textContent = d.open_known_from
+            ? `First opens are known from ${d.open_known_from.split('-').reverse().join('/')}: ${d.kpi.not_known.toLocaleString()} ER studies of the period arrived before and are not measured.`
+            : 'The PACS audit trail has not been copied yet: no first open is known, so nothing is measured.';
+        note.classList.remove('hidden');
+    }
+
+    renderKPIs(d);
+    renderPeople();
+    renderTrend(d.by_day, d.target);
+    renderModality(d.by_modality, d.target);
+    renderDistribution(d.distribution);
     renderHour(d.by_hour);
-    renderRadiologist(d.by_radiologist, d.kpi.sla_limit);
+    renderCritical(d.critical);
 
-    _addExportOverlay('chart-trend',       'ER Study Volume Trend',          'er_trend',       '#181f1c');
-    _addExportOverlay('chart-histogram',   'TAT Distribution (Histogram)',   'er_histogram',   '#181f1c');
-    _addExportOverlay('chart-modality',    'Studies by Modality',            'er_modality',    '#181f1c');
-    _addExportOverlay('chart-hour',        'Volume by Hour of Day',          'er_hourly',      '#181f1c');
-    _addExportOverlay('chart-radiologist', 'Radiologist Performance',        'er_radiologist', '#181f1c');
+    _addExportOverlay('chart-people',       'ER studies read per person',     'er_people');
+    _addExportOverlay('chart-trend',        'Daily median time to report',    'er_trend');
+    _addExportOverlay('chart-modality',     'Median time to report by modality', 'er_modality');
+    _addExportOverlay('chart-distribution', 'How long reading took',          'er_distribution');
+    _addExportOverlay('chart-hour',         'ER volume and compliance by hour', 'er_hourly');
 }
 
+// ── CSV: the server writes each chart's full table for the filters in the address ──────────
+function csvMessage(text) {
+    const el = document.getElementById('csv-msg');
+    el.textContent = text; el.style.display = 'block';
+    setTimeout(() => { el.style.display = 'none'; }, 6000);
+}
+async function downloadCsv(part, btn) {
+    btn.disabled = true;
+    try {
+        const r = await fetch(`{{ url_for('report_38.export_csv') }}?part=${encodeURIComponent(part)}&${QUERY}`);
+        if (!r.ok) {
+            let msg = 'The CSV file could not be made.';
+            try { msg = (await r.json()).error || msg; } catch (e) {}
+            csvMessage(msg); return;
+        }
+        const blob = await r.blob();
+        const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = m ? m[1] : `er_${part}.csv`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) {
+        csvMessage('The CSV file could not be downloaded.');
+    } finally {
+        btn.disabled = false;
+    }
+}
+document.querySelectorAll('[data-csv]').forEach(b => b.addEventListener('click', () => downloadCsv(b.dataset.csv, b)));
+
+// ── PNG / PDF of a chart ────────────────────────────────────────────────────────────────────
 function _exportBtnStyle(btn) {
     btn.style.cssText = 'display:inline-flex;align-items:center;gap:3px;padding:3px 8px;background:rgba(0,0,0,0.65);border:1px solid #52525b;border-radius:5px;color:#71717a;font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:0.06em;cursor:pointer;backdrop-filter:blur(4px);transition:all 0.15s;font-family:inherit;line-height:1;';
     btn.onmouseover = () => { btn.style.borderColor='#f87171'; btn.style.color='#f87171'; };
     btn.onmouseout  = () => { btn.style.borderColor='#52525b'; btn.style.color='#71717a'; };
 }
-
-function _addExportOverlay(chartId, title, filename, bg) {
+function _addExportOverlay(chartId, title, filename) {
+    const bg = '#181f1c';
     const el = document.getElementById(chartId);
     if (!el || el.dataset.exportBtn) return;
     el.dataset.exportBtn = '1';
-
     const wrap = document.createElement('div');
     wrap.style.cssText = 'position:absolute;top:6px;right:6px;z-index:20;display:flex;gap:4px;';
-
+    const shot = () => { const inst = echarts.getInstanceByDom(el); return inst ? inst.getDataURL({type:'png', pixelRatio:2, backgroundColor:bg}) : null; };
     const pngBtn = document.createElement('button');
+    pngBtn.type = 'button';
     pngBtn.innerHTML = '<i class="bi bi-file-earmark-image"></i> PNG';
     _exportBtnStyle(pngBtn);
     pngBtn.onclick = () => {
-        const inst = echarts.getInstanceByDom(el);
-        if (!inst) return;
-        const url = inst.getDataURL({ type:'png', pixelRatio:2, backgroundColor:bg });
+        const url = shot(); if (!url) return;
         const a = document.createElement('a');
-        a.href = url;
-        a.download = `${filename}_${new Date().toISOString().slice(0,10)}.png`;
-        a.click();
+        a.href = url; a.download = `${filename}_${new Date().toISOString().slice(0,10)}.png`; a.click();
     };
-
     const pdfBtn = document.createElement('button');
+    pdfBtn.type = 'button';
     pdfBtn.innerHTML = '<i class="bi bi-file-earmark-pdf"></i> PDF';
     _exportBtnStyle(pdfBtn);
     pdfBtn.onclick = () => {
-        const inst = echarts.getInstanceByDom(el);
-        if (!inst) return;
-        const url = inst.getDataURL({ type:'png', pixelRatio:2, backgroundColor:bg });
+        const url = shot(); if (!url) return;
         const img = new Image();
         img.onload = () => {
             const { jsPDF } = window.jspdf;
             const doc = new jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
             const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight(), mg = 12;
             const imgW = pw - mg*2, imgH = Math.min(imgW*(img.naturalHeight/img.naturalWidth), ph - mg*2 - 14);
-            const rgb = bg.replace('#','');
-            doc.setFillColor(parseInt(rgb.slice(0,2),16), parseInt(rgb.slice(2,4),16), parseInt(rgb.slice(4,6),16));
-            doc.rect(0,0,pw,ph,'F');
+            doc.setFillColor(24, 31, 28); doc.rect(0,0,pw,ph,'F');
             doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(226,232,240);
             doc.text(title, mg, mg+5);
             doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(100,116,139);
@@ -269,53 +323,216 @@ function _addExportOverlay(chartId, title, filename, bg) {
         };
         img.src = url;
     };
-
-    wrap.appendChild(pngBtn);
-    wrap.appendChild(pdfBtn);
+    wrap.appendChild(pngBtn); wrap.appendChild(pdfBtn);
     el.style.position = 'relative';
     el.appendChild(wrap);
 }
 
-function renderKPIs(k) {
-    const slaColor = k.sla_pct >= 90 ? 'green' : k.sla_pct >= 75 ? 'amber' : 'red';
-    const tatColor = k.avg_tat <= k.sla_limit ? 'green' : k.avg_tat <= k.sla_limit * 1.5 ? 'amber' : 'red';
-    document.getElementById('kpi-row').innerHTML = `
-        <div class="kpi-card col-span-1">
-            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">ER Studies</p>
-            <p class="text-2xl font-black text-white">${k.total.toLocaleString()}</p>
-            <p class="text-[10px] text-slate-500 mt-1">${k.reported} reported</p>
-        </div>
-        <div class="kpi-card ${tatColor} col-span-1">
-            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Avg TAT</p>
-            <p class="text-2xl font-black text-white">${fmtHours(k.avg_tat)}</p>
-            <p class="text-[10px] text-slate-500 mt-1">SLA: ${fmtHours(k.sla_limit)}</p>
-        </div>
-        <div class="kpi-card ${slaColor} col-span-1">
-            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">SLA Compliance</p>
-            <p class="text-2xl font-black text-white">${k.sla_pct}%</p>
-            <p class="text-[10px] text-slate-500 mt-1">${k.within_sla} within ${fmtHours(k.sla_limit)}</p>
-        </div>
-        <div class="kpi-card ${k.breached > 0 ? 'red' : 'green'} col-span-1">
-            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">SLA Breaches</p>
-            <p class="text-2xl font-black text-white">${k.breached.toLocaleString()}</p>
-            <p class="text-[10px] text-slate-500 mt-1">exceeded ${fmtHours(k.sla_limit)}</p>
-        </div>
-        <div class="kpi-card ${k.unread_today > 0 ? 'red' : 'green'} col-span-1 xl:col-span-3">
-            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                <span class="dot ${k.unread_today > 0 ? 'dot-red' : 'dot-green'}"></span>Unread ER — Right Now
-            </p>
-            <p class="text-2xl font-black text-white">${k.unread_today}</p>
-            <p class="text-[10px] text-slate-500 mt-1">${k.unread_today === 0 ? 'All ER studies reported ✓' : 'studies awaiting a radiologist today'}</p>
-        </div>
-    `;
+// ── 1. Headline figures ─────────────────────────────────────────────────────────────────────
+function renderKPIs(d) {
+    const k = d.kpi, res = k.resident, rad = k.radiologist, old = k.old;
+    const head = (h) => h.measured ? `${h.compliant} / ${h.measured}` : '—';
+    const headColor = (h) => !h.measured ? '' : h.compliant === h.measured ? 'green' : h.compliant * 2 >= h.measured ? 'amber' : 'red';
+    const card = (label, value, sub, color) => `
+        <div class="kpi-card ${color || ''}">
+            <p class="kpi-label">${label}</p>
+            <p class="kpi-value">${value}</p>
+            <p class="kpi-sub">${sub}</p>
+        </div>`;
+    const t = fmtMin(d.target);
+    document.getElementById('kpi-row').innerHTML =
+        card('ER studies', k.studies.toLocaleString(), `${k.reported.toLocaleString()} reported`) +
+        card('Radiologists within target', pctTxt(rad.pct),
+             `${rad.within.toLocaleString()} of ${rad.n.toLocaleString()} approvals within ${t} · median ${fmtMin(rad.median)}`, pctColor(rad.pct)) +
+        card('Residents within target', pctTxt(res.pct),
+             `${res.within.toLocaleString()} of ${res.n.toLocaleString()} wet reads within ${t} · median ${fmtMin(res.median)}`, pctColor(res.pct)) +
+        card('Radiologists compliant', head(k.radiologists),
+             `all their studies within ${t} (${d.compliant_pct}%)`, headColor(k.radiologists)) +
+        card('Residents compliant', head(k.residents),
+             `all their studies within ${t} (${d.compliant_pct}%)`, headColor(k.residents)) +
+        card('Arrival → report', fmtMin(old.median),
+             `median, images arrival to report · ${pctTxt(old.pct)} within ${t}`);
 }
 
+// ── 2. Per person ───────────────────────────────────────────────────────────────────────────
+document.querySelectorAll('[data-people]').forEach(b => b.addEventListener('click', () => {
+    PEOPLE = b.dataset.people;
+    document.querySelectorAll('[data-people]').forEach(x => x.classList.toggle('on', x === b));
+    renderPeople();
+}));
+
+function renderPeople() {
+    const rows = DATA[PEOPLE] || [];
+    const isRad = PEOPLE === 'radiologists';
+    const h = DATA.kpi[PEOPLE];
+    document.getElementById('people-note').textContent =
+        (isRad ? 'Radiologist: from their own first open (after the wet read) to their approval. '
+               : 'Resident: from their own first open to their wet read. ')
+        + (h.measured ? `${h.compliant} of ${h.measured} ${PEOPLE} had every measured ER study within ${fmtMin(DATA.target)}.` : '')
+        + (!isRad && DATA.kpi.wet_by_radiologist ? ` ${DATA.kpi.wet_by_radiologist} wet reads signed by a radiologist are not counted here.` : '');
+
+    const el = document.getElementById('chart-people');
+    el.style.height = Math.max(160, rows.length * 26 + 40) + 'px';
+    const c = ec('chart-people');
+    if (!rows.length) {
+        c.setOption({title:{text:`No ${PEOPLE} in these dates`, left:'center', top:'middle', textStyle:{color:CHART_TEXT, fontSize:13}}});
+    } else {
+        const seg = (name, key, color) => ({name, type:'bar', stack:'all', barMaxWidth:18, data:rows.map(r => r[key]),
+            itemStyle:{color}, label:{show:true, color:'#0f172a', fontSize:10, fontWeight:'bold', formatter:p => p.value ? p.value : ''}});
+        c.setOption({
+            backgroundColor:'transparent',
+            tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter: p => {
+                const r = rows[p[0].dataIndex];
+                return `<b>${esc(r.name)}</b><br>${r.read} ER studies read<br>`
+                     + `<span style="color:${GREEN}">Within: ${r.within}</span> · <span style="color:${RED}">Outside: ${r.outside}</span> · Not measured: ${r.not_measured}<br>`
+                     + `${pctTxt(r.pct)} within · median ${fmtMin(r.median)}`;
+            }},
+            grid:{top:5, right:30, bottom:10, left:10, containLabel:true},
+            xAxis:{type:'value', axisLabel:{color:CHART_TEXT, fontSize:10}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+            yAxis:{type:'category', inverse:true, data:rows.map(r => r.name), axisLabel:{color:CHART_TEXT, fontSize:11}, axisLine:{lineStyle:{color:CHART_LINE}}},
+            series:[seg('Within target', 'within', GREEN), seg('Outside target', 'outside', RED), seg('Not measured', 'not_measured', GREY)],
+        });
+    }
+
+    document.getElementById('people-body').innerHTML = rows.length ? rows.map(r => `
+        <tr>
+            <td class="font-bold text-white">${esc(r.name)}</td>
+            <td class="num">${r.read}</td>
+            <td class="num ok">${r.within}</td>
+            <td class="num ${r.outside ? 'bad' : 'muted'}">${r.outside}</td>
+            <td class="num muted">${r.not_measured}</td>
+            <td class="num">${pctTxt(r.pct)}</td>
+            <td class="num">${fmtMin(r.median)}</td>
+            <td class="num">${fmtMin(r.p90)}</td>
+            <td>${!r.n ? '<span class="muted">not measured</span>' : r.compliant
+                    ? '<span class="ok"><i class="bi bi-check-circle-fill"></i> Yes</span>'
+                    : '<span class="bad"><i class="bi bi-x-circle-fill"></i> No</span>'}</td>
+        </tr>`).join('') : `<tr><td colspan="9" class="muted py-3">No ${PEOPLE} in these dates.</td></tr>`;
+}
+
+// ── 3. Trend ────────────────────────────────────────────────────────────────────────────────
+function renderTrend(rows, target) {
+    const c = ec('chart-trend');
+    const line = (name, data, color, dashed) => ({name, type:'line', data, connectNulls:true, symbol:'circle', symbolSize:4,
+        lineStyle:{color, width:2, type: dashed ? 'dashed' : 'solid'}, itemStyle:{color}});
+    c.setOption({
+        backgroundColor:'transparent',
+        tooltip:{trigger:'axis', formatter: p => {
+            const r = rows[p[0].dataIndex];
+            return `<b>${r.day}</b> · ${r.studies} ER studies<br>`
+                 + `<span style="color:${RAD}">Radiologists</span>: median ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within (${r.radiologist.n})<br>`
+                 + `<span style="color:${RES}">Residents</span>: median ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within (${r.resident.n})<br>`
+                 + `<span style="color:${OLD}">Arrival → report</span>: median ${fmtMin(r.old.median)}`;
+        }},
+        legend:{data:['Radiologists','Residents','Arrival → report','ER studies'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        grid:{top:20, right:55, bottom:50, left:60},
+        xAxis:{type:'category', data:rows.map(r => r.day), axisLabel:{color:CHART_TEXT, fontSize:10, rotate:30}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        yAxis:[
+            {type:'value', name:'time', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10, formatter:axisMin}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+            {type:'value', name:'studies', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10}, splitLine:{show:false}},
+        ],
+        series:[
+            {...line('Radiologists', rows.map(r => r.radiologist.median), RAD),
+             markLine:{silent:true, symbol:'none', data:[{yAxis:target, label:{formatter:`Target ${fmtMin(target)}`, position:'insideEndTop', color:AMBER, fontSize:9}, lineStyle:{color:AMBER, type:'dashed', width:1}}]}},
+            line('Residents', rows.map(r => r.resident.median), RES),
+            line('Arrival → report', rows.map(r => r.old.median), OLD, true),
+            {name:'ER studies', type:'bar', yAxisIndex:1, data:rows.map(r => r.studies), barMaxWidth:12,
+             itemStyle:{color:'rgba(96,165,250,0.15)', borderColor:'rgba(96,165,250,0.5)', borderWidth:1, borderRadius:2}},
+        ],
+    });
+}
+
+// ── 4. Modality and distribution ────────────────────────────────────────────────────────────
+function renderModality(rows, target) {
+    const el = document.getElementById('chart-modality');
+    el.style.height = Math.max(220, rows.length * 48 + 70) + 'px';
+    const c = ec('chart-modality');
+    const bar = (name, key, color) => ({name, type:'bar', barMaxWidth:12, data:rows.map(r => r[key].median),
+        itemStyle:{color, borderRadius:3}, label:{show:true, position:'right', color:CHART_TEXT, fontSize:9, formatter:p => p.value == null ? '' : fmtMin(p.value)}});
+    c.setOption({
+        backgroundColor:'transparent',
+        tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter: p => {
+            const r = rows[p[0].dataIndex];
+            return `<b>${esc(r.modality)}</b> · ${r.studies} ER studies<br>`
+                 + `<span style="color:${RAD}">Radiologists</span>: ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within<br>`
+                 + `<span style="color:${RES}">Residents</span>: ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within<br>`
+                 + `<span style="color:${OLD}">Arrival → report</span>: ${fmtMin(r.old.median)}`;
+        }},
+        legend:{data:['Radiologists','Residents','Arrival → report'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        // the dashed amber line is the target (no label: it would sit on the axis' own hour label)
+        grid:{top:10, right:70, bottom:35, left:10, containLabel:true},
+        xAxis:{type:'value', axisLabel:{color:CHART_TEXT, fontSize:10, formatter:axisMin}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+        yAxis:{type:'category', inverse:true, data:rows.map(r => r.modality), axisLabel:{color:CHART_TEXT, fontSize:11, fontWeight:'bold'}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        series:[
+            {...bar('Radiologists', 'radiologist', RAD),
+             markLine:{silent:true, symbol:'none', data:[{xAxis:target, label:{show:false}, lineStyle:{color:AMBER, type:'dashed', width:1}}]}},
+            bar('Residents', 'resident', RES),
+            bar('Arrival → report', 'old', 'rgba(148,163,184,0.55)'),
+        ],
+    });
+}
+
+function renderDistribution(bands) {
+    const c = ec('chart-distribution');
+    const lastWithin = bands.reduce((acc, b, i) => b.within ? i : acc, -1);
+    const bar = (name, key, color) => ({name, type:'bar', barMaxWidth:26, data:bands.map(b => b[key].n),
+        itemStyle:{color, borderRadius:3}, label:{show:true, position:'top', color:CHART_TEXT, fontSize:9, formatter:p => p.value || ''}});
+    c.setOption({
+        backgroundColor:'transparent',
+        tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter: p => {
+            const b = bands[p[0].dataIndex];
+            return `<b>${esc(b.label)}</b> · ${b.within ? '<span style="color:' + GREEN + '">within target</span>' : '<span style="color:' + RED + '">outside target</span>'}<br>`
+                 + `<span style="color:${RAD}">Radiologists</span>: ${b.radiologist.n} (${pctTxt(b.radiologist.pct)})<br>`
+                 + `<span style="color:${RES}">Residents</span>: ${b.resident.n} (${pctTxt(b.resident.pct)})`;
+        }},
+        legend:{data:['Radiologists','Residents'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        grid:{top:25, right:15, bottom:45, left:45},
+        xAxis:{type:'category', data:bands.map(b => b.label), axisLabel:{color:CHART_TEXT, fontSize:10, interval:0}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        yAxis:{type:'value', name:'studies', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+        series:[
+            {...bar('Radiologists', 'radiologist', RAD),
+             markArea: lastWithin >= 0 ? {silent:true, itemStyle:{color:'rgba(34,197,94,0.07)'},
+                 label:{show:true, position:'insideTop', color:GREEN, fontSize:9, formatter:'within target'},
+                 data:[[{xAxis:bands[0].label}, {xAxis:bands[lastWithin].label}]]} : undefined},
+            bar('Residents', 'resident', RES),
+        ],
+    });
+}
+
+// ── 5. Hour of day ──────────────────────────────────────────────────────────────────────────
+function renderHour(rows) {
+    const c = ec('chart-hour');
+    const pctLine = (name, key, color) => ({name, type:'line', yAxisIndex:1, connectNulls:true, symbol:'circle', symbolSize:4,
+        data:rows.map(r => r[key].pct), lineStyle:{color, width:2}, itemStyle:{color}});
+    c.setOption({
+        backgroundColor:'transparent',
+        tooltip:{trigger:'axis', formatter: p => {
+            const r = rows[p[0].dataIndex];
+            return `<b>${String(r.hour).padStart(2,'0')}:00</b> · ${r.studies} ER studies<br>`
+                 + `<span style="color:${RAD}">Radiologists</span>: ${pctTxt(r.radiologist.pct)} within (${r.radiologist.within} of ${r.radiologist.n})<br>`
+                 + `<span style="color:${RES}">Residents</span>: ${pctTxt(r.resident.pct)} within (${r.resident.within} of ${r.resident.n})`;
+        }},
+        legend:{data:['ER studies','Radiologists % within','Residents % within'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        grid:{top:20, right:50, bottom:55, left:45},
+        xAxis:{type:'category', data:rows.map(r => String(r.hour).padStart(2,'0') + ':00'), axisLabel:{color:CHART_TEXT, fontSize:9, rotate:45}, axisLine:{lineStyle:{color:CHART_LINE}}},
+        yAxis:[
+            {type:'value', name:'studies', nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
+            {type:'value', name:'% within', min:0, max:100, nameTextStyle:{color:CHART_TEXT, fontSize:9}, axisLabel:{color:CHART_TEXT, fontSize:10, formatter:'{value}%'}, splitLine:{show:false}},
+        ],
+        series:[
+            {name:'ER studies', type:'bar', data:rows.map(r => r.studies), barMaxWidth:20, itemStyle:{color:'rgba(96,165,250,0.35)', borderRadius:2}},
+            pctLine('Radiologists % within', 'radiologist', RAD),
+            pctLine('Residents % within', 'resident', RES),
+        ],
+    });
+}
+
+// ── 6. Critical results ─────────────────────────────────────────────────────────────────────
 function renderCritical(c) {
     // Critical results in the ER (utils/critical_tat.build): times in hours; the first result is
     // measured against the reporting target in the panel.
     const sec = document.getElementById('critical-section'), body = document.getElementById('critical-body');
     sec.classList.remove('hidden');
-    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     const h = v => v == null ? '—' : Number(v).toFixed(1) + 'h';
     const pct = w => !w || w.pct == null ? '—' : w.pct + '%';
     if (!c) { body.innerHTML = '<p class="text-sm text-slate-500">This section could not be worked out; try again in a few minutes.</p>'; return; }
@@ -325,18 +542,18 @@ function renderCritical(c) {
     const share = (100 * c.critical / c.reported).toFixed(1);
     const kpi = (v, label, sub, color) => `
         <div class="kpi-card ${color || ''}">
-            <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">${label}</p>
-            <p class="text-2xl font-black text-white">${v}</p>
-            <p class="text-[10px] text-slate-500 mt-1">${sub}</p>
+            <p class="kpi-label">${label}</p>
+            <p class="kpi-value">${v}</p>
+            <p class="kpi-sub">${sub}</p>
         </div>`;
     const wColor = w.pct == null ? '' : w.pct >= 90 ? 'green' : w.pct >= 75 ? 'amber' : 'red';
     const rows = c.by_label.map(r => `
         <tr>
-            <td class="py-2 px-4 font-bold">${esc(r.label)}</td>
-            <td class="py-2 px-4">${r.n}</td>
-            <td class="py-2 px-4">${h(r.first.median)}</td>
-            <td class="py-2 px-4">${pct(r.first_within)}</td>
-            <td class="py-2 px-4">${h(r.final.median)}</td>
+            <td class="font-bold">${esc(r.label)}</td>
+            <td class="num">${r.n}</td>
+            <td class="num">${h(r.first.median)}</td>
+            <td class="num">${pct(r.first_within)}</td>
+            <td class="num">${h(r.final.median)}</td>
         </tr>`).join('');
     body.innerHTML = `
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
@@ -346,160 +563,16 @@ function renderCritical(c) {
             ${kpi(h(cr.final.median), 'Final report, median', `other ER studies ${h(ot.final.median)}`)}
         </div>
         <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm">
-                <thead><tr class="border-b border-[#28332e] text-[#f87171] text-[10px] uppercase tracking-widest font-black">
-                    <th class="pb-3 px-4">Critical finding</th><th class="pb-3 px-4">Studies</th>
-                    <th class="pb-3 px-4">First result, median</th><th class="pb-3 px-4">Within ${w.limit}h</th>
-                    <th class="pb-3 px-4">Final report, median</th>
+            <table class="people w-full text-left">
+                <thead><tr>
+                    <th style="color:#f87171">Critical finding</th><th class="num" style="color:#f87171">Studies</th>
+                    <th class="num" style="color:#f87171">First result, median</th><th class="num" style="color:#f87171">Within ${w.limit}h</th>
+                    <th class="num" style="color:#f87171">Final report, median</th>
                 </tr></thead>
                 <tbody class="divide-y divide-[#28332e]">${rows}</tbody>
             </table>
         </div>
         <p class="text-[10px] text-slate-500 italic mt-3">From RIS exam done (else when the images reached PACS). First result = the preliminary report or the final one, whichever came first. A study with two critical findings counts under each. The findings are read from the report text by the NLP: no one checked them report by report.</p>`;
-}
-
-function renderUnread(rows, sla) {
-    const sec = document.getElementById('unread-section');
-    const filtered = rows.filter(r => (r.modality || '').toUpperCase() !== 'SR');
-    if (!filtered.length) { sec.classList.add('hidden'); return; }
-    sec.classList.remove('hidden');
-    document.getElementById('unread-body').innerHTML = filtered.map(r => {
-        const w = Math.round(r.waiting_min);
-        const cls = w > sla * 2 ? 'text-red-400 font-black' : w > sla ? 'text-amber-400 font-bold' : 'text-slate-300';
-        return `<tr class="hover:bg-[#1d2522]/50">
-            <td class="py-3 px-4 font-mono text-xs text-slate-300">${r.accession_number || '—'}</td>
-            <td class="py-3 px-4 text-xs font-bold text-white">${r.modality}</td>
-            <td class="py-3 px-4 text-xs font-bold ${cls}">${fmtHours(w)}</td>
-            <td class="py-3 px-4 text-xs">
-                ${w > sla ? `<span style="background:rgba(244,63,94,0.15);color:#f43f5e;padding:2px 8px;border-radius:4px;font-size:9px;font-weight:900;text-transform:uppercase;">SLA BREACH</span>` :
-                            `<span style="background:rgba(251,191,36,0.15);color:#fbbf24;padding:2px 8px;border-radius:4px;font-size:9px;font-weight:900;text-transform:uppercase;">Pending</span>`}
-            </td>
-        </tr>`;
-    }).join('');
-}
-
-function renderTrend(rows, sla) {
-    const c = ec('chart-trend');
-    const days = rows.map(r => r.day);
-    const tats = rows.map(r => r.avg_tat || null);
-    const vols = rows.map(r => r.total);
-    c.setOption({
-        backgroundColor: 'transparent',
-        tooltip: { trigger:'axis', formatter: p => `${p[0].axisValue}<br>Avg TAT: <b>${p[0].data ? fmtHours(p[0].data) : '—'}</b><br>Studies: <b>${p[1]?.data || 0}</b>` },
-        legend: { data:['Avg TAT','Volume'], textStyle:{color:CHART_TEXT,fontSize:10}, bottom:0 },
-        grid: { top:10, right:60, bottom:40, left:60 },
-        xAxis: { type:'category', data:days, axisLabel:{color:CHART_TEXT,fontSize:10,rotate:30}, axisLine:{lineStyle:{color:CHART_LINE}} },
-        yAxis: [
-            // Underlying data stays in minutes (as returned by the backend); only the
-            // tick labels are rescaled to hours for display.
-            { type:'value', name:'h', nameTextStyle:{color:CHART_TEXT,fontSize:9}, axisLabel:{color:CHART_TEXT,fontSize:10,formatter:v=>(v/60).toFixed(1)}, splitLine:{lineStyle:{color:CHART_LINE,type:'dashed'}} },
-            { type:'value', name:'studies', nameTextStyle:{color:CHART_TEXT,fontSize:9}, axisLabel:{color:CHART_TEXT,fontSize:10}, splitLine:{show:false} },
-        ],
-        series: [
-            { name:'Avg TAT', type:'line', data:tats, smooth:true, symbol:'circle', symbolSize:4,
-              lineStyle:{color:BLUE,width:2}, itemStyle:{color:BLUE},
-              areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:'rgba(96,165,250,0.25)'},{offset:1,color:'rgba(96,165,250,0)'}]}},
-              markLine:{silent:true,symbol:'none',data:[{yAxis:sla,label:{formatter:`SLA ${(sla/60).toFixed(1)}h`,color:AMBER,fontSize:9},lineStyle:{color:AMBER,type:'dashed',width:1}}]}
-            },
-            { name:'Volume', type:'bar', yAxisIndex:1, data:vols, barMaxWidth:12,
-              itemStyle:{color:'rgba(96,165,250,0.25)',borderColor:BLUE,borderWidth:1,borderRadius:2} },
-        ]
-    });
-}
-
-function renderHistogram(rows, sla) {
-    const c = ec('chart-histogram');
-    const note = document.getElementById('tat-cluster-note');
-    if (note) note.textContent = rows.length ? `— K-means, k=${rows[0].k}` : '';
-
-    const labels = rows.map(r => r.bucket);
-    const counts = rows.map(r => r.cnt);
-    // Buckets are data-driven cluster ranges now, not fixed labels -- color by each
-    // cluster's average TAT against the SLA, same 3-tier scheme used elsewhere on
-    // this dashboard (renderModality/renderRadiologist) instead of matching on
-    // hardcoded bucket strings that no longer apply.
-    const colors = rows.map(r => r.avg <= sla ? GREEN : r.avg <= sla * 1.5 ? AMBER : RED);
-
-    // Clusters are sorted ascending by avg -- find the boundary where avg first
-    // crosses the SLA and draw a reference line between those two bars. A category
-    // axis has no continuous "60 min" position, so the line goes at the split
-    // point (index - 0.5), which ECharts renders between the two adjacent bars.
-    const splitIdx = rows.findIndex(r => r.avg > sla);
-    const hasSplit = splitIdx > 0 && splitIdx < rows.length;
-
-    c.setOption({
-        backgroundColor:'transparent',
-        tooltip:{trigger:'axis',formatter:p=>`${p[0].name}<br>${p[0].value} studies · avg ${fmtHours(rows[p[0].dataIndex].avg)}`},
-        grid:{top:10,right:20,bottom:40,left:60},
-        xAxis:{type:'category',data:labels,axisLabel:{color:CHART_TEXT,fontSize:10},axisLine:{lineStyle:{color:CHART_LINE}}},
-        yAxis:{type:'value',axisLabel:{color:CHART_TEXT,fontSize:10},splitLine:{lineStyle:{color:CHART_LINE,type:'dashed'}}},
-        series:[{
-            type:'bar', data:counts.map((v,i)=>({value:v,itemStyle:{color:colors[i],borderRadius:4}})),
-            label:{show:true,position:'top',color:CHART_TEXT,fontSize:10},
-            markLine: hasSplit ? {
-                silent:true, symbol:'none',
-                lineStyle:{color:AMBER,type:'dashed',width:1.5},
-                label:{formatter:`SLA ${fmtHours(sla)}`,color:AMBER,fontSize:10,position:'insideEndTop'},
-                data:[{xAxis: splitIdx - 0.5}]
-            } : undefined
-        }]
-    });
-}
-
-function renderModality(rows, sla) {
-    const c = ec('chart-modality');
-    const mods = rows.map(r => r.modality);
-    const tats = rows.map(r => r.avg_tat);
-    c.setOption({
-        backgroundColor:'transparent',
-        tooltip:{trigger:'axis',formatter:p=>`${p[0].axisValue}: <b>${fmtHours(p[0].data)}</b>`},
-        grid:{top:10,right:80,bottom:10,left:80,containLabel:true},
-        xAxis:{type:'value',axisLabel:{color:CHART_TEXT,fontSize:10,formatter:v=>(v/60).toFixed(1)},splitLine:{lineStyle:{color:CHART_LINE,type:'dashed'}}},
-        yAxis:{type:'category',data:mods,axisLabel:{color:CHART_TEXT,fontSize:11,fontWeight:'bold'},axisLine:{lineStyle:{color:CHART_LINE}}},
-        series:[{
-            type:'bar', data:tats.map(v=>({value:v,itemStyle:{color:v<=sla?GREEN:v<=sla*1.5?AMBER:RED,borderRadius:3}})),
-            barMaxWidth:18,
-            label:{show:true,position:'right',formatter:p=>fmtHours(p.value),color:CHART_TEXT,fontSize:10},
-            markLine:{silent:true,symbol:'none',data:[{xAxis:sla,label:{formatter:`SLA ${fmtHours(sla)}`,color:AMBER,fontSize:9},lineStyle:{color:AMBER,type:'dashed',width:1}}]}
-        }]
-    });
-}
-
-function renderHour(rows) {
-    const c = ec('chart-hour');
-    const hours = Array.from({length:24},(_,i)=>i);
-    const lookup = Object.fromEntries(rows.map(r=>[r.hour,r.cnt]));
-    const counts = hours.map(h=>lookup[h]||0);
-    const maxVal = Math.max(...counts);
-    c.setOption({
-        backgroundColor:'transparent',
-        tooltip:{trigger:'axis'},
-        grid:{top:10,right:20,bottom:30,left:40},
-        xAxis:{type:'category',data:hours.map(h=>h.toString().padStart(2,'0')+':00'),axisLabel:{color:CHART_TEXT,fontSize:9,rotate:45},axisLine:{lineStyle:{color:CHART_LINE}}},
-        yAxis:{type:'value',axisLabel:{color:CHART_TEXT,fontSize:10},splitLine:{lineStyle:{color:CHART_LINE,type:'dashed'}}},
-        series:[{
-            type:'bar', data:counts.map(v=>({value:v,itemStyle:{color:v===maxVal?BLUE:'rgba(96,165,250,0.5)',borderRadius:2}})), barMaxWidth:20
-        }]
-    });
-}
-
-function renderRadiologist(rows, sla) {
-    const c = ec('chart-radiologist');
-    const names = rows.map(r => r.radiologist);
-    const tats  = rows.map(r => r.avg_tat);
-    c.setOption({
-        backgroundColor:'transparent',
-        tooltip:{trigger:'axis',formatter:p=>`${p[0].axisValue}<br>Avg TAT: <b>${fmtHours(p[0].data)}</b>`},
-        grid:{top:10,right:80,bottom:10,left:10,containLabel:true},
-        xAxis:{type:'value',axisLabel:{color:CHART_TEXT,fontSize:10,formatter:v=>(v/60).toFixed(1)},splitLine:{lineStyle:{color:CHART_LINE,type:'dashed'}}},
-        yAxis:{type:'category',data:names,axisLabel:{color:CHART_TEXT,fontSize:11},axisLine:{lineStyle:{color:CHART_LINE}}},
-        series:[{
-            type:'bar', data:tats.map(v=>({value:v,itemStyle:{color:v<=sla?GREEN:v<=sla*1.5?AMBER:RED,borderRadius:3}})),
-            barMaxWidth:16,
-            label:{show:true,position:'right',formatter:p=>fmtHours(p.value),color:CHART_TEXT,fontSize:10},
-            markLine:{silent:true,symbol:'none',data:[{xAxis:sla,label:{formatter:`SLA ${fmtHours(sla)}`,color:AMBER,fontSize:9},lineStyle:{color:AMBER,type:'dashed',width:1}}]}
-        }]
-    });
 }
 
 function applyTheme(theme) {
@@ -516,7 +589,6 @@ function toggleTheme() {
 
 loadData();
 
-// Initialize Bootstrap tooltips
 document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) {
         new bootstrap.Tooltip(el);

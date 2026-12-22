@@ -1089,41 +1089,35 @@ const ChartExplanations = {
       valueMeaning: 'Critical = the report affirms a finding ticked critical on the ORU page (Manage Keywords → Critical findings). Times run from RIS exam done (else from when the images reached PACS) to the first result (the preliminary report or the final one, whichever came first) and to the final report; medians in hours. "Within" = the share of critical studies whose first result came within the reporting target in the panel. Per finding: a study with two critical findings counts under each.',
       interpretation: 'Critical ER results should come out faster than the other ER studies and within the target. The figures follow the ticks; the findings are read by the NLP and not checked by a person. The same view for every other study is Report 36, tab "Critical results".'
     },
-    'er-unread': {
-      title: 'Currently Unread ER Studies — Today',
-      purpose: 'ER studies dated today that have no report yet.',
-      valueMeaning: 'Waiting = minutes since the study reached the PACS. Up to 50, longest first; marked SLA BREACH once past the target chosen on the page, else Pending.',
-      interpretation: 'RAYD sees today’s studies only after they are copied from the PACS, so this list can lag behind the PACS worklist.'
+    'er-people': {
+      title: 'ER Studies Read per Person',
+      purpose: 'How many ER studies each radiologist (or resident) read in the period, and how many of them were reported within the target from their own first open.',
+      valueMeaning: 'Radiologist = who approved the study in the PACS; their clock runs from their own first open after the wet read (their first open at all when there was no wet read) to the approval. Resident = who signed the wet read; their clock runs from their own first open to the wet read. Green = within the reporting target in the panel, red = outside, grey = not measured (no first open by that person in the PACS audit trail, or the study arrived before first opens are known). Compliant = every measured study within the target.',
+      interpretation: 'A red bar is a person to talk to; a long grey bar means the time cannot be checked (reports signed without opening the images in the PACS). Wet reads signed by a radiologist are not counted under the residents. Someone who left reads Former staff and is not counted in the compliant headcount.'
     },
     'er-trend': {
-      title: 'Daily Average TAT',
-      purpose: 'Average ER turnaround per study date, in hours.',
-      valueMeaning: 'TAT = from the PACS arrival to the report time (last composed, else PACS final, else the HL7 report). Studies with no report yet are left out.',
-      interpretation: 'One very late report lifts a day’s average a lot when the ER volume is small; check the distribution below before acting on a single spike.'
-    },
-    'er-histogram': {
-      title: 'TAT Distribution',
-      purpose: 'How the period’s reported ER studies spread by turnaround time.',
-      valueMeaning: 'Studies are grouped into up to 10 natural groups of similar TAT (k-means), so the bars have unequal widths; each label is the group’s range. Green = within the target chosen on the page (60 min by default), amber = up to 1.5× the target, red = beyond.',
-      interpretation: 'Most of the volume should sit in the green groups; a separate red group far to the right is reports written the next day.'
+      title: 'Daily Median Time to Report',
+      purpose: 'Per study date: the median time from a reader’s own first open to their report, for radiologists and residents, beside the former clock (images arrival to report).',
+      valueMeaning: 'Radiologists = first open to approval, residents = first open to wet read, both from the PACS audit trail. Arrival → report (dashed) = from the images reaching the PACS to the report time (last composed, else PACS final, else the HL7 report). Bars = ER studies that day. Hover for each day’s share within the target.',
+      interpretation: 'The gap between the dashed line and the two others is the time ER studies wait before anyone opens them. A median is not moved by one very late report; the share within the target is in the CSV.'
     },
     'er-modality': {
-      title: 'Average TAT by Modality',
-      purpose: 'Average ER turnaround per modality, for modalities with at least 3 ER studies in the period.',
-      valueMeaning: 'Bar = average minutes from the PACS arrival to the report time, fastest first.',
-      interpretation: 'CT and X-ray carry most ER work; a slow modality with few studies may be a handful of complex cases.'
+      title: 'Median Time to Report by Modality',
+      purpose: 'The median ER reading time per modality, for radiologists and residents, beside the former clock.',
+      valueMeaning: 'Each bar = the median minutes of that step for the modality’s ER studies; the dashed line is the reporting target. Hover for the share within the target. Most studies first.',
+      interpretation: 'CT and X-ray carry most ER work; a slow modality with few studies may be a handful of complex cases: check its count in the CSV.'
+    },
+    'er-distribution': {
+      title: 'How Long Reading Took',
+      purpose: 'How the period’s measured ER readings spread in time bands, for radiologists and residents.',
+      valueMeaning: 'Bands: up to 30 min, 30 min – 1 h, 1 – 2 h, 2 – 4 h, over 4 h; the reporting target in the panel is always a band edge, so the green area holds exactly the readings within the target.',
+      interpretation: 'Most readings should sit in the green area; a group in the last band is reports finished the next day.'
     },
     'er-hour': {
-      title: 'ER Volume by Hour of Day',
-      purpose: 'ER studies by the hour they reached the PACS, added up over the range.',
-      valueMeaning: 'Bar = number of ER studies arriving in that hour.',
-      interpretation: 'Use it to match reading cover to the hours ER imaging peaks.'
-    },
-    'er-radiologist': {
-      title: 'Average TAT by Radiologist',
-      purpose: 'Average ER turnaround per reader, for readers with at least 3 ER studies; the 15 fastest.',
-      valueMeaning: 'Reader = who last composed the report, else the PACS final signer, merged through the physician aliases. Hover for the study count and how many were within the target.',
-      interpretation: 'Readers covering nights get fewer, often harder, ER cases; compare them with care.'
+      title: 'ER Volume and Compliance by Hour',
+      purpose: 'ER studies by the hour their images reached the PACS, and the share of their readings within the target.',
+      valueMeaning: 'Bars = ER studies arriving in that hour, added up over the period. Lines = the share of radiologist approvals and resident wet reads within the target, for studies arriving in that hour.',
+      interpretation: 'A dip in the lines at night or at shift change shows the hours that need more reading cover.'
     },
 
     // ── ORU Analytics (HL7 radiology reports) ───────────────────────────────────

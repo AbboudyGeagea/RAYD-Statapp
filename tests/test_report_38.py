@@ -21,6 +21,9 @@ MIGRATION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
                          'migrations', '0150_report_38_er_dashboard.sql')
 
 
+ARRIVED = datetime(DAY.year, DAY.month, DAY.day, 10, 0)
+
+
 @pytest.fixture
 def sql(app):
     from db import db
@@ -28,14 +31,28 @@ def sql(app):
         def run(statement, **params):
             db.session.execute(text(statement), params)
             db.session.commit()
+        run("DELETE FROM etl_pacs_audit_events")
+        run("DELETE FROM pacs_user_role_override WHERE login_id IN ('RES.ONE', 'RAD.TWO', 'RAD.THREE')")
         run("""INSERT INTO aetitle_modality_map (aetitle, modality, site_id)
                VALUES ('CT_ER', 'CT', (SELECT id FROM sites WHERE is_default LIMIT 1)),
                       ('MR_ER', 'MR', (SELECT id FROM sites WHERE is_default LIMIT 1))""")
+        run("""INSERT INTO pacs_user_role_override (login_id, role)
+               VALUES ('RES.ONE', 'residents'), ('RAD.TWO', 'radiologists'), ('RAD.THREE', 'radiologists')""")
+        covered(run, date(2026, 10, 1))
         access(run, GRANTED, 'user', True)
         access(run, REFUSED, 'user', False)
         access(run, NO_ROW, 'user', None)
         yield run
         db.session.rollback()
+        run("DELETE FROM etl_pacs_audit_events")
+        run("DELETE FROM pacs_user_role_override WHERE login_id IN ('RES.ONE', 'RAD.TWO', 'RAD.THREE')")
+
+
+def covered(sql, since):
+    """The PACS audit trail copy holds events from `since` (ETL_JOBS/etl_pacs_audit.coverage)."""
+    sql("DELETE FROM settings WHERE key IN ('pacs_audit_copied_from', 'pacs_audit_copied_until')")
+    sql("""INSERT INTO settings (key, value) VALUES ('pacs_audit_copied_from', :f), ('pacs_audit_copied_until', :u)""",
+        f=since.isoformat(), u=datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
 
 
 def access(sql, uid, role, enabled):
@@ -43,13 +60,39 @@ def access(sql, uid, role, enabled):
     grant_report(sql, uid, 38, enabled, role)
 
 
-def study(sql, uid, ae, location='ER', minutes=45):
+def study(sql, uid, ae, location='ER', minutes=45, accession=None):
     """A reported study: in the PACS at 10:00, report composed `minutes` later."""
-    arrived = datetime(DAY.year, DAY.month, DAY.day, 10, 0)
-    sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, accession_number, storing_ae,
-               study_date, patient_location, pacs_site_id_raw, insert_time, rep_study_last_composed_ts)
-           VALUES (:u, :u, :a, :ae, :d, :l, (SELECT pacs_site_id FROM sites WHERE is_default LIMIT 1), :t, :r)""",
-        u=uid, a=f'38{uid}', ae=ae, d=DAY, l=location, t=arrived, r=arrived + timedelta(minutes=minutes))
+    sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, study_instance_uid, accession_number,
+               storing_ae, study_date, patient_location, pacs_site_id_raw, insert_time, rep_study_last_composed_ts)
+           VALUES (:u, :u, :x, :a, :ae, :d, :l, (SELECT pacs_site_id FROM sites WHERE is_default LIMIT 1), :t, :r)""",
+        u=uid, x=f'1.2.38.{uid}', a=accession or f'38{uid}', ae=ae, d=DAY, l=location, t=ARRIVED,
+        r=ARRIVED + timedelta(minutes=minutes))
+
+
+_ids = iter(range(1, 1_000_000))
+
+
+def event(sql, uid, minutes, kind, login):
+    """A PACS audit trail event on the study, `minutes` after its images arrived."""
+    sql("""INSERT INTO etl_pacs_audit_events (log_dbid, event_at, kind, user_name, study_instance_uid)
+           VALUES (:i, :t, :k, :l, :x)""", i=next(_ids), t=ARRIVED + timedelta(minutes=minutes), k=kind,
+        l=login, x=f'1.2.38.{uid}')
+
+
+def three_studies(sql):
+    """1: resident 30 min (open 5 -> wet read 35), radiologist 40 min (their open at 20 is before
+    the wet read; from 50 -> approval 90). 2: no wet read, radiologist 90 min (10 -> 100).
+    3: approved by a radiologist who never opened it: not measured."""
+    for uid in (1, 2, 3):
+        study(sql, uid, 'CT_ER')
+    event(sql, 1, 5, 'open', 'res.one@ad')
+    event(sql, 1, 20, 'open', 'rad.two@ad')
+    event(sql, 1, 35, 'wetread', 'res.one@ad')
+    event(sql, 1, 50, 'lock', 'rad.two@ad')
+    event(sql, 1, 90, 'approve', 'rad.two@ad')
+    event(sql, 2, 10, 'open', 'rad.two@ad')
+    event(sql, 2, 100, 'approve', 'rad.two@ad')
+    event(sql, 3, 30, 'approve', 'rad.three@ad')
 
 
 def load(client, **extra):
@@ -82,25 +125,138 @@ def test_only_er_studies_count(client, sql):
     study(sql, 1, 'CT_ER')
     study(sql, 2, 'MR_ER')
     study(sql, 3, 'CT_ER', location='OPD')
-    assert load(client)['kpi']['total'] == 2
+    assert load(client)['kpi']['studies'] == 2
 
 
 def test_the_modality_dropdown_filters_while_ticked(client, sql):
     study(sql, 1, 'CT_ER')
     study(sql, 2, 'MR_ER')
-    assert load(client, modality='CT', mod_enabled='on')['kpi']['total'] == 1
-    assert load(client, modality='ct ', mod_enabled='on')['kpi']['total'] == 1   # any case or padding
-    assert load(client, modality='CT')['kpi']['total'] == 2                      # tick off: not applied
+    assert load(client, modality='CT', mod_enabled='on')['kpi']['studies'] == 1
+    assert load(client, modality='ct ', mod_enabled='on')['kpi']['studies'] == 1   # any case or padding
+    assert load(client, modality='CT')['kpi']['studies'] == 2                      # tick off: not applied
 
 
-def test_the_target_is_set_in_hours(client, sql):
+def test_the_former_clock_stays_and_the_target_is_set_in_hours(client, sql):
+    """Images arrival -> report, the page's clock until 2026-12-22, beside the new one."""
     study(sql, 1, 'CT_ER', minutes=45)
     study(sql, 2, 'MR_ER', minutes=90)
-    default = load(client)['kpi']
-    assert default['sla_limit'] == 60 and default['within_sla'] == 1 and default['breached'] == 1
-    two_hours = load(client, sla_hours='2')['kpi']
-    assert two_hours['sla_limit'] == 120 and two_hours['within_sla'] == 2 and two_hours['breached'] == 0
-    assert load(client, sla_hours='0')['kpi']['sla_limit'] == 60                 # not positive: 1 h
+    default = load(client)
+    assert default['target'] == 60
+    assert (default['kpi']['old']['within'], default['kpi']['old']['outside']) == (1, 1)
+    assert default['kpi']['old']['median'] == 67.5
+    two_hours = load(client, sla_hours='2')
+    assert two_hours['target'] == 120 and two_hours['kpi']['old']['within'] == 2
+    assert load(client, sla_hours='0')['target'] == 60                 # not positive: 1 h
+    assert load(client, sla_hours='nan')['target'] == 60
+    assert load(client, sla_hours='500')['target'] == 48 * 60          # at most 48 h
+
+
+# ── the reading clock: each person's own step (operator, 2026-12-22) ──────────
+
+def test_each_person_is_measured_on_their_own_step(client, sql):
+    three_studies(sql)
+    d = load(client)
+    rads = {r['name']: r for r in d['radiologists']}
+    assert list(rads) == ['Rad Two', 'Rad Three']                      # most studies first
+    two = rads['Rad Two']
+    assert (two['read'], two['n'], two['within'], two['outside'], two['not_measured']) == (2, 2, 1, 1, 0)
+    assert (two['median'], two['pct'], two['compliant']) == (65.0, 50.0, False)
+    three = rads['Rad Three']
+    assert (three['read'], three['n'], three['not_measured'], three['compliant']) == (1, 0, 1, False)
+    [res] = d['residents']
+    assert (res['name'], res['read'], res['within'], res['median'], res['compliant']) == ('Res One', 1, 1, 30.0, True)
+
+    k = d['kpi']
+    assert (k['radiologist']['steps'], k['radiologist']['n'], k['radiologist']['within']) == (3, 2, 1)
+    assert (k['resident']['steps'], k['resident']['n'], k['resident']['within']) == (1, 1, 1)
+    # compliant = every measured study within; someone with nothing measured is not counted
+    assert k['radiologists'] == {'compliant': 0, 'measured': 1}
+    assert k['residents'] == {'compliant': 1, 'measured': 1}
+
+
+def test_a_longer_target_makes_the_radiologist_compliant(client, sql):
+    three_studies(sql)
+    d = load(client, sla_hours='1.5')
+    assert d['kpi']['radiologists'] == {'compliant': 1, 'measured': 1}
+    assert [b['label'] for b in d['distribution']] == ['≤ 30 min', '30 min – 1 h', '1 h – 1.5 h', '1.5 h – 2 h',
+                                                       '2 h – 4 h', '> 4 h']          # the target is an edge
+    assert [b['within'] for b in d['distribution']] == [True, True, True, False, False, False]
+    assert [b['radiologist']['n'] for b in d['distribution']] == [0, 1, 1, 0, 0, 0]
+
+
+def test_a_wet_read_signed_by_a_radiologist_is_not_a_resident(client, sql):
+    """Who wet-reads and approves alone is measured from their own first open to the approval."""
+    study(sql, 1, 'CT_ER')
+    event(sql, 1, 5, 'open', 'rad.two@ad')
+    event(sql, 1, 25, 'wetread', 'rad.two@ad')
+    event(sql, 1, 45, 'approve', 'rad.two@ad')
+    d = load(client)
+    assert d['residents'] == [] and d['kpi']['wet_by_radiologist'] == 1
+    assert [(r['name'], r['median']) for r in d['radiologists']] == [('Rad Two', 40.0)]
+
+
+def test_studies_before_first_opens_are_known_are_not_measured(client, sql):
+    covered(sql, date(2026, 10, 20))                    # after the study's arrival
+    three_studies(sql)
+    d = load(client)
+    assert d['kpi']['not_known'] == 3 and d['kpi']['radiologist']['n'] == 0
+    assert d['open_known_from'] == '2026-10-20'
+    assert [r['read'] for r in d['radiologists']] == [2, 1]          # still read, not measured
+
+
+def test_the_figures_per_day_modality_and_hour(client, sql):
+    three_studies(sql)
+    d = load(client)
+    [day] = d['by_day']
+    assert day['day'] == DAY.isoformat() and day['studies'] == 3 and day['radiologist']['median'] == 65.0
+    assert [m['modality'] for m in d['by_modality']] == ['CT']
+    assert len(d['by_hour']) == 24 and d['by_hour'][10]['studies'] == 3
+
+
+# ── CSV, one per chart ────────────────────────────────────────────────────────
+
+def csv_of(client, part, headers=ADMIN, **extra):
+    return client.get('/report/38/export.csv', headers=headers, query_string={**PERIOD, 'part': part, **extra})
+
+
+@pytest.mark.parametrize('part, first', [
+    ('studies', 'Accession'), ('people', 'Role'), ('trend', 'Date'), ('modality', 'Modality'),
+    ('hour', 'Hour of arrival'), ('distribution', 'Band'), ('critical', 'Group')])
+def test_every_chart_has_its_csv(client, sql, part, first):
+    three_studies(sql)
+    r = csv_of(client, part)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.mimetype == 'text/csv'
+    assert r.headers['Content-Disposition'] == f'attachment; filename="er_{part}_2026-10-01_2026-10-31.csv"'
+    body = r.get_data(as_text=True).lstrip('\ufeff')
+    assert body.splitlines()[0].split(',')[0] == first
+
+
+def test_the_study_list_has_each_step(client, sql):
+    three_studies(sql)
+    import csv as _csv, io as _io
+    rows = list(_csv.DictReader(_io.StringIO(csv_of(client, 'studies').get_data(as_text=True).lstrip('\ufeff'))))
+    one = next(r for r in rows if r['Accession'] == '381')
+    assert (one['Resident'], one['Resident minutes'], one['Resident within 60 min']) == ('Res One', '30.0', 'YES')
+    assert (one['Radiologist'], one['Radiologist minutes']) == ('Rad Two', '40.0')
+    people = list(_csv.DictReader(_io.StringIO(csv_of(client, 'people').get_data(as_text=True).lstrip('\ufeff'))))
+    assert [(p['Role'], p['Name'], p['Compliant (100 % within)']) for p in people] == [
+        ('Resident', 'Res One', 'YES'), ('Radiologist', 'Rad Two', 'NO'), ('Radiologist', 'Rad Three', '')]
+
+
+def test_a_formula_in_the_data_reaches_the_csv_as_text(client, sql):
+    study(sql, 1, 'CT_ER', accession='=HYPERLINK("x")')
+    body = csv_of(client, 'studies').get_data(as_text=True)
+    assert '"\'=HYPERLINK(""x"")"' in body
+
+
+def test_the_csv_needs_the_report_the_licence_and_a_known_chart(app, client, sql, monkeypatch):
+    assert csv_of(client, 'people', headers={'X-Test-Role': 'user', 'X-Test-Uid': str(REFUSED)}).status_code == 403
+    assert csv_of(client, 'people', headers=VIEWER).status_code == 200
+    assert csv_of(client, 'nothing').status_code == 400
+    assert csv_of(client, 'people', start_date='yesterday').status_code == 400
+    monkeypatch.setitem(app.config, 'LICENSE', {'export': False})
+    assert csv_of(client, 'people').status_code == 403
 
 
 def oru(sql, uid, labels, critical):
