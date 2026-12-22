@@ -319,7 +319,7 @@ def test_the_orders_pull_stores_the_ordering_organization(engine, monkeypatch):
     from ETL_JOBS import etl_orders
 
     pacs = FakeOracle([(5001, 77, 88, '100500001', 'CT01', 'CT Chest', NIGHT, 100, 'CT',
-                        'SAP_PROD', None, NIGHT, 4242, 'HIS-778899', NIGHT - timedelta(days=3))])
+                        'SAP_PROD', None, NIGHT, 4242, 'HIS-778899', NIGHT - timedelta(days=3), 'Urgent')])
     monkeypatch.setattr(etl_orders, 'OracleConnector',
                         SimpleNamespace(get_connection=lambda source: pacs))
 
@@ -327,11 +327,12 @@ def test_the_orders_pull_stores_the_ordering_organization(engine, monkeypatch):
 
     assert 'ORDERING_ORGANIZATION_KEY' in pacs.sql
     assert 'o.PLACER_ORDER_NUMBER' in pacs.sql and 'o.CREATED_ON_DATE' in pacs.sql
+    assert 'w.ORDER_PRIORITY' in pacs.sql
     with engine.connect() as conn:
-        row = conn.execute(text('SELECT ordering_organization_key, placer_order_number, order_created_at '
-                                'FROM etl_orders WHERE order_dbid = 5001')).one()
-    # the HIS order number (ORC-2) and the booking time, migration 0160
-    assert tuple(row) == (4242, 'HIS-778899', NIGHT - timedelta(days=3))
+        row = conn.execute(text('SELECT ordering_organization_key, placer_order_number, order_created_at, '
+                                'order_priority FROM etl_orders WHERE order_dbid = 5001')).one()
+    # the HIS order number (ORC-2) and the booking time, migration 0160; the priority, 0201
+    assert tuple(row) == (4242, 'HIS-778899', NIGHT - timedelta(days=3), 'Urgent')
     with engine.connect() as conn:
         site = conn.execute(text("SELECT o.site_id = s.id FROM etl_orders o JOIN sites s ON s.code = 'RH' "
                                  "WHERE o.order_dbid = 5001")).scalar()
@@ -355,6 +356,30 @@ def test_orders_loaded_before_0160_get_their_his_number_and_booking_time_once(en
                                 "WHERE order_dbid IN (6001, 6002) ORDER BY 1")).all()
         conn.execute(text("DELETE FROM settings WHERE key = 'orders_header_filled'"))
     assert [tuple(r) for r in got] == [(6001, 'HIS-1', NIGHT), (6002, None, NIGHT - timedelta(days=1))]
+
+
+def test_orders_loaded_before_0201_get_their_priority_once(engine, monkeypatch):
+    """The ER rule's order priority (SITE_WORKLIST.ORDER_PRIORITY): filled once on the rows
+    loaded before, a priority already there kept, then a setting says it is done."""
+    from ETL_JOBS import etl_orders
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM settings WHERE key = 'orders_priority_filled'"))
+        conn.execute(text("INSERT INTO etl_orders (order_dbid, accession_number, order_priority) "
+                          "VALUES (6101, 'P1', NULL), (6102, 'P2', NULL), (6103, 'P3', 'Routine')"))
+    ris = FakeOracle([(6101, 'Urgent'), (6102, 'Routine'), (6103, 'Urgent'), (9999, 'Urgent')])
+    monkeypatch.setattr(etl_orders, 'OracleConnector', SimpleNamespace(get_connection=lambda source: ris))
+    try:
+        assert etl_orders.fill_order_priority(engine, 'ris', GO_LIVE) == 2
+        assert 'ORDER_PRIORITY' in ris.sql and 'PATIENT' not in ris.sql.upper()
+        assert etl_orders.fill_order_priority(engine, 'ris', GO_LIVE) == 0 and len(ris.statements) == 1
+        with engine.connect() as conn:
+            got = conn.execute(text("SELECT order_dbid, order_priority FROM etl_orders "
+                                    "WHERE order_dbid IN (6101, 6102, 6103) ORDER BY 1")).all()
+        assert [tuple(r) for r in got] == [(6101, 'Urgent'), (6102, 'Routine'), (6103, 'Routine')]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM etl_orders WHERE order_dbid IN (6101, 6102, 6103)"))
+            conn.execute(text("DELETE FROM settings WHERE key = 'orders_priority_filled'"))
 
 
 def test_the_booked_room_is_refreshed_every_night_from_the_bookings(engine, monkeypatch):

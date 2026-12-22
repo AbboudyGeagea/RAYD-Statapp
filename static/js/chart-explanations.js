@@ -1097,13 +1097,13 @@ const ChartExplanations = {
     },
     'er-trend': {
       title: 'Daily Median Time to Report',
-      purpose: 'Per study date: the median time from a reader’s own first open to their report, for radiologists and residents, beside the former clock (images arrival to report).',
-      valueMeaning: 'Radiologists = first open to approval, residents = first open to wet read, both from the PACS audit trail. Arrival → report (dashed) = from the images reaching the PACS to the report time (last composed, else PACS final, else the HL7 report). Bars = ER studies that day. Hover for each day’s share within the target.',
-      interpretation: 'The gap between the dashed line and the two others is the time ER studies wait before anyone opens them. A median is not moved by one very late report; the share within the target is in the CSV.'
+      purpose: 'Per study date: the median time from a reader’s own first open to their step, for radiologists and residents, beside two study clocks to the approval.',
+      valueMeaning: 'Radiologists = their own first open to their approval, residents = their own first open to their wet read, both from the PACS audit trail. Dashed: first open → approved = from the study’s first open by any resident or radiologist to the approval; arrival → approved = from the images reaching the PACS (insert time) to the approval. Approval = the PACS audit trail’s, else the PACS final timestamp. Bars = ER studies that day. Hover for each day’s share within the target.',
+      interpretation: 'The gap between the two dashed lines is the time ER studies wait before anyone opens them; first open → approved is the whole reading, wet read and approval together. A median is not moved by one very late report; the share within the target is in the CSV.'
     },
     'er-modality': {
       title: 'Median Time to Report by Modality',
-      purpose: 'The median ER reading time per modality, for radiologists and residents, beside the former clock.',
+      purpose: 'The median ER reading time per modality, for radiologists and residents, beside first open → approved and arrival → approved (the approval: PACS audit trail, else PACS final).',
       valueMeaning: 'Each bar = the median minutes of that step for the modality’s ER studies; the dashed line is the reporting target. Hover for the share within the target. Most studies first.',
       interpretation: 'CT and X-ray carry most ER work; a slow modality with few studies may be a handful of complex cases: check its count in the CSV.'
     },

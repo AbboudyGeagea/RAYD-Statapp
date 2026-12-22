@@ -12,7 +12,9 @@ period, the last 30 days.
 Reworked 2026-12-22 (operator: "readable in an easier way"): the clock is each person's own step,
 first open -> wet read for residents, first open -> approval for radiologists, against the target
 (1 h by default); who is compliant (100 % within); studies read within / outside per person; the
-former clock (images arrival -> report) beside it on the trend and modality charts; every chart
+study clocks arrival (PACS insert) -> approved and first open by anyone -> approved (audit trail
+approval, else PACS final) beside
+it on the KPI cards, trend and modality charts; every chart
 as CSV. The figures: utils/er_reading.py. The unread-today list and the K-means histogram went.
 
     /report/38              the page (/viewer/38 opens it; /er redirects)

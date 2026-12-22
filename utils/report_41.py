@@ -22,7 +22,9 @@ WHAT EACH COLUMN IS
                stores reports without images (REPORTS_WITHOUT_IMAGES_AES).
   Patient type one of three, in this order:
                  Urgent  Report 38's ER rule (utils/report_filters.er_study_sql): PACS location ER
-                         or an emergency class, or the HIS order came from EM / ER / ED
+                         or an emergency class, or the HIS order came from EM / ER / ED, or
+                         a RIS order of urgent or emergency priority (etl_orders.order_priority,
+                         2026-12-22)
                  IN      PACS patient class I
                  OUT     PACS patient class O
                any other exam is in none of the three, and the page counts it ("not classified").

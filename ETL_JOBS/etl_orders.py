@@ -290,6 +290,19 @@ BOOKED_ROOM_DAYS = 30
 _SPS_TABLE      = os.getenv("RAYD_RIS_SPS_TABLE", "SPS")
 _MODALITY_TABLE = os.getenv("RAYD_RIS_MODALITY_TABLE", "MODALITY")
 
+def _every_database(pg_engine):
+    """This database and every site database: a site's orders live there once moved (item 13b)."""
+    engines = [pg_engine]
+    try:
+        from utils import site_db
+        if site_db.has_site_databases():
+            default = site_db.default_site_id()
+            engines += [site_db.engine_for(s) for s in site_db.each_site_id() if s != default]
+    except ImportError:
+        pass
+    return engines
+
+
 _BOOKED_ROOM_UPDATE_SQL = text("""
     UPDATE etl_orders e SET booked_ae_title = u.ae
     FROM unnest(CAST(:keys AS bigint[]), CAST(:aes AS text[])) AS u(k, ae)
@@ -323,16 +336,8 @@ def refresh_booked_rooms(pg_engine, oracle_source, days=BOOKED_ROOM_DAYS):
         cursor.close()
         ora.close()
 
-    engines = [pg_engine]
-    try:
-        from utils import site_db
-        if site_db.has_site_databases():
-            default = site_db.default_site_id()
-            engines += [site_db.engine_for(s) for s in site_db.each_site_id() if s != default]
-    except ImportError:
-        pass
     changed = 0
-    for engine in engines:
+    for engine in _every_database(pg_engine):
         for i in range(0, len(booked), _HEADER_BATCH):
             part = booked[i:i + _HEADER_BATCH]
             with engine.begin() as conn:
@@ -340,6 +345,62 @@ def refresh_booked_rooms(pg_engine, oracle_source, days=BOOKED_ROOM_DAYS):
                     'keys': [k for k, _ in part], 'aes': [ae for _, ae in part]}).rowcount
     logging.info(f"Booked rooms: {len(booked):,} bookings from {days} days ago on, {changed:,} rows changed")
     return changed
+
+
+# The order priority (SITE_WORKLIST.ORDER_PRIORITY, Routine / Urgent, migration 0201): an order of
+# urgent priority counts as urgent in every report's ER rule (report_filters.er_study_sql,
+# operator 2026-12-22). The nightly pull carries it from now on; the rows loaded before get it
+# once, in this database and every site database, then a setting says it is done.
+_PRIORITY_DONE_KEY = 'orders_priority_filled'
+
+_PRIORITY_UPDATE_SQL = text("""
+    UPDATE etl_orders e SET order_priority = u.p
+    FROM unnest(CAST(:keys AS bigint[]), CAST(:prios AS text[])) AS u(k, p)
+    WHERE e.order_dbid = u.k AND e.order_priority IS NULL
+""")
+
+
+def fill_order_priority(pg_engine, oracle_source, go_live_date):
+    """Once: order_priority on the worklist rows loaded before migration 0201. Returns the rows
+    filled (0 when already done). Selects nothing about the patient."""
+    with pg_engine.begin() as conn:
+        done = conn.execute(text("SELECT value FROM settings WHERE key = :k"), {'k': _PRIORITY_DONE_KEY}).scalar()
+    if done == 'true':
+        return 0
+    gd_str = go_live_date.strftime('%Y-%m-%d') if hasattr(go_live_date, 'strftime') else str(go_live_date)
+    prios = []
+    ora = OracleConnector.get_connection(oracle_source)
+    cursor = ora.cursor()
+    try:
+        cursor.execute(f"""
+            SELECT w.SITE_WORKLIST_KEY, w.ORDER_PRIORITY
+            FROM {_WORKLIST_TABLE} w
+            JOIN {_ORDERS_TABLE} o ON o.ORDER_KEY = w.ORDER_KEY
+            WHERE o.ISSUER_OF_PLACER_ORDER_NUMBER IN ('SAP_PROD','SAP_SJH')
+              AND o.CREATED_ON_DATE >= TO_DATE(:cutoff, 'YYYY-MM-DD')
+              AND w.ORDER_PRIORITY IS NOT NULL
+        """, {'cutoff': gd_str})
+        while True:
+            rows = cursor.fetchmany(_HEADER_BATCH)
+            if not rows:
+                break
+            prios += [(int(k), _safe_str(p, 50)) for k, p in rows if k is not None]
+    finally:
+        cursor.close()
+        ora.close()
+
+    filled = 0
+    for engine in _every_database(pg_engine):
+        for i in range(0, len(prios), _HEADER_BATCH):
+            part = prios[i:i + _HEADER_BATCH]
+            with engine.begin() as conn:
+                filled += conn.execute(_PRIORITY_UPDATE_SQL, {
+                    'keys': [k for k, _ in part], 'prios': [p for _, p in part]}).rowcount
+    with pg_engine.begin() as conn:
+        conn.execute(text("INSERT INTO settings (key, value) VALUES (:k, 'true') "
+                          "ON CONFLICT (key) DO UPDATE SET value = 'true'"), {'k': _PRIORITY_DONE_KEY})
+    logging.info(f"Order priority filled on {filled:,} rows loaded before migration 0201")
+    return filled
 
 
 def run_orders_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_live_date):
@@ -356,7 +417,7 @@ def run_orders_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_l
         'study_instance_uid', 'proc_id', 'proc_text', 'scheduled_datetime',
         'order_status', 'status_key', 'modality', 'has_study', 'order_control',
         'accession_number', 'linked_id', 'last_update', 'ordering_organization_key',
-        'placer_order_number', 'order_created_at'
+        'placer_order_number', 'order_created_at', 'order_priority'
     ]
 
     try:
@@ -397,7 +458,8 @@ def run_orders_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_l
             w.LAST_UPDATE_DATE,
             o.ORDERING_ORGANIZATION_KEY,
             o.PLACER_ORDER_NUMBER,
-            o.CREATED_ON_DATE
+            o.CREATED_ON_DATE,
+            w.ORDER_PRIORITY
         FROM {_WORKLIST_TABLE} w
         JOIN {_ORDERS_TABLE} o     ON o.ORDER_KEY = w.ORDER_KEY
         LEFT JOIN {_SPS_CODE_TABLE} sc ON sc.SPS_CODE_KEY = w.SPS_CODE_KEY
@@ -430,7 +492,8 @@ def run_orders_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_l
                 (site_worklist_key, patient_person_key, visit_key, sps_id,
                  proc_code, proc_text, scheduled_date, status_key,
                  modality_type, issuer, linked_id, last_update_date,
-                 ordering_organization_key, placer_order_number, created_on_date) = row
+                 ordering_organization_key, placer_order_number, created_on_date,
+                 order_priority) = row
 
                 if site_worklist_key is None:
                     skipped += 1
@@ -459,6 +522,7 @@ def run_orders_etl(pg_engine, oracle_source, pg_table, chunked_upsert_func, go_l
                     _safe_int(ordering_organization_key),       # department, Sticky Notes page (0144)
                     _safe_str(placer_order_number),             # HIS order number = ORM ORC-2 (0160)
                     _safe_date(created_on_date),                # when the order was booked (0160)
+                    _safe_str(order_priority, 50),              # Routine / Urgent, the ER rule (0201)
                 ))
 
             if clean_batch:

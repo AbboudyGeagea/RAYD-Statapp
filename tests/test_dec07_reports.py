@@ -103,6 +103,32 @@ def test_an_order_from_the_emergency_department_makes_an_er_study(sql):
         er_study_sql('')
 
 
+def test_an_urgent_ris_priority_makes_an_urgent_study(sql):
+    """Operator 2026-12-22 (the customer): an order of urgent or emergency priority is urgent,
+    whatever its department; patient class E too. Report 38 counts them, Report 36 leaves them out.
+    The priority is the RIS worklist's ORDER_PRIORITY text (etl_orders.order_priority, 0201)."""
+    from db import db
+    from routes import report_36, report_38
+    device(sql, 'CT_D7')
+    priorities = {70021: 'Urgent', 70022: 'Very Urgent', 70023: ' emergency ', 70024: 'EMERGENCY(STAT)',
+                  70025: 'Port. Emergency', 70026: 'Routine', 70027: 'TODAY', 70028: None,
+                  70029: 'STATUS CHECK'}
+    for uid, priority in priorities.items():
+        study(sql, uid, 'CT_D7', location='W5', patient_class='O')
+        sql("INSERT INTO etl_orders (order_dbid, study_db_uid, order_priority) VALUES (:u, :u, :p)",
+            u=uid, p=priority)
+    sql("INSERT INTO etl_orders (order_dbid, study_db_uid, order_priority) VALUES (70126, 70026, 'Routine')")
+    sql("INSERT INTO etl_orders (order_dbid, study_db_uid, order_priority) VALUES (70199, NULL, 'Urgent')")
+    study(sql, 70030, 'CT_D7', location='W5', patient_class='E')          # HL7's Emergency class
+    base = ("SELECT s.study_db_uid FROM etl_didb_studies s LEFT JOIN aetitle_modality_map m "
+            "ON UPPER(TRIM(m.aetitle)) = UPPER(TRIM(s.storing_ae)) WHERE s.study_date BETWEEN :start AND :end")
+    span = {'start': PERIOD['start_date'], 'end': PERIOD['end_date']}
+    urgent = {70021, 70022, 70023, 70024, 70025, 70030}
+    assert {r[0] for r in db.session.execute(text(base + f" AND {report_38._ER_WHERE}"), span)} == urgent
+    params, clause, _s, _e = report_36._sidebar_filters(MultiDict(PERIOD))
+    assert {r[0] for r in db.session.execute(text(base + clause), params)} == {70026, 70027, 70028, 70029}
+
+
 def test_report_36_workload_asks_report_25_without_er(sql, monkeypatch):
     from routes import report_36
     seen = {}

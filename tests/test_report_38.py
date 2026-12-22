@@ -61,10 +61,11 @@ def access(sql, uid, role, enabled):
 
 
 def study(sql, uid, ae, location='ER', minutes=45, accession=None):
-    """A reported study: in the PACS at 10:00, report composed `minutes` later."""
+    """A reported study: in the PACS at 10:00, report composed and PACS final `minutes` later."""
     sql("""INSERT INTO etl_didb_studies (study_db_uid, patient_db_uid, study_instance_uid, accession_number,
-               storing_ae, study_date, patient_location, pacs_site_id_raw, insert_time, rep_study_last_composed_ts)
-           VALUES (:u, :u, :x, :a, :ae, :d, :l, (SELECT pacs_site_id FROM sites WHERE is_default LIMIT 1), :t, :r)""",
+               storing_ae, study_date, patient_location, pacs_site_id_raw, insert_time, rep_study_last_composed_ts,
+               rep_final_timestamp)
+           VALUES (:u, :u, :x, :a, :ae, :d, :l, (SELECT pacs_site_id FROM sites WHERE is_default LIMIT 1), :t, :r, :r)""",
         u=uid, x=f'1.2.38.{uid}', a=accession or f'38{uid}', ae=ae, d=DAY, l=location, t=ARRIVED,
         r=ARRIVED + timedelta(minutes=minutes))
 
@@ -128,6 +129,17 @@ def test_only_er_studies_count(client, sql):
     assert load(client)['kpi']['studies'] == 2
 
 
+def test_an_sr_behind_the_gateway_is_left_out(client, sql):
+    """A gateway's AE is mapped to 'PACS'; the study's own modality decides (rule 2)."""
+    sql("""INSERT INTO aetitle_modality_map (aetitle, modality, site_id)
+           VALUES ('GW_ER', 'PACS', (SELECT id FROM sites WHERE is_default LIMIT 1))""")
+    study(sql, 1, 'CT_ER')
+    study(sql, 2, 'GW_ER')
+    sql("UPDATE etl_didb_studies SET study_modality = 'SR' WHERE study_db_uid = 2")
+    d = load(client)
+    assert d['kpi']['studies'] == 1 and [m['modality'] for m in d['by_modality']] == ['CT']
+
+
 def test_the_modality_dropdown_filters_while_ticked(client, sql):
     study(sql, 1, 'CT_ER')
     study(sql, 2, 'MR_ER')
@@ -136,16 +148,18 @@ def test_the_modality_dropdown_filters_while_ticked(client, sql):
     assert load(client, modality='CT')['kpi']['studies'] == 2                      # tick off: not applied
 
 
-def test_the_former_clock_stays_and_the_target_is_set_in_hours(client, sql):
-    """Images arrival -> report, the page's clock until 2026-12-22, beside the new one."""
+def test_arrival_to_approved_and_the_target_is_set_in_hours(client, sql):
+    """Images arrival (PACS insert) -> approved: no audit approval here, so the PACS final."""
     study(sql, 1, 'CT_ER', minutes=45)
     study(sql, 2, 'MR_ER', minutes=90)
+    study(sql, 3, 'MR_ER', minutes=20)
+    sql("UPDATE etl_didb_studies SET rep_final_timestamp = NULL WHERE study_db_uid = 3")     # composed only
     default = load(client)
-    assert default['target'] == 60
-    assert (default['kpi']['old']['within'], default['kpi']['old']['outside']) == (1, 1)
-    assert default['kpi']['old']['median'] == 67.5
+    assert default['target'] == 60 and default['kpi']['approved'] == 2
+    arr = default['kpi']['arrival']
+    assert (arr['n'], arr['within'], arr['outside'], arr['median']) == (2, 1, 1, 67.5)
     two_hours = load(client, sla_hours='2')
-    assert two_hours['target'] == 120 and two_hours['kpi']['old']['within'] == 2
+    assert two_hours['target'] == 120 and two_hours['kpi']['arrival']['within'] == 2
     assert load(client, sla_hours='0')['target'] == 60                 # not positive: 1 h
     assert load(client, sla_hours='nan')['target'] == 60
     assert load(client, sla_hours='500')['target'] == 48 * 60          # at most 48 h
@@ -172,6 +186,21 @@ def test_each_person_is_measured_on_their_own_step(client, sql):
     # compliant = every measured study within; someone with nothing measured is not counted
     assert k['radiologists'] == {'compliant': 0, 'measured': 1}
     assert k['residents'] == {'compliant': 1, 'measured': 1}
+
+
+def test_first_open_by_anyone_to_approved(client, sql):
+    """The study's first open by any resident or radiologist -> approved: the whole reading. The
+    audit trail's approval wins over the PACS final (45 min here, operator 2026-12-22).
+    1: resident opens at 5, approved at 90 -> 85. 2: radiologist opens at 10, approved at 100 -> 90.
+    3: never opened: not measured. Only where first opens are known."""
+    three_studies(sql)
+    d = load(client)
+    opn = d['kpi']['open']
+    assert (opn['n'], opn['within'], opn['median']) == (2, 0, 87.5)
+    assert d['kpi']['arrival']['median'] == 90.0                                # 90, 100, 30
+    assert load(client, sla_hours='1.45')['kpi']['open']['within'] == 1          # 87 min: 85 only
+    covered(sql, date(2026, 10, 20))
+    assert load(client)['kpi']['open']['n'] == 0
 
 
 def test_a_longer_target_makes_the_radiologist_compliant(client, sql):
@@ -239,6 +268,8 @@ def test_the_study_list_has_each_step(client, sql):
     one = next(r for r in rows if r['Accession'] == '381')
     assert (one['Resident'], one['Resident minutes'], one['Resident within 60 min']) == ('Res One', '30.0', 'YES')
     assert (one['Radiologist'], one['Radiologist minutes']) == ('Rad Two', '40.0')
+    assert (one['Arrival → approved minutes'], one['First open → approved minutes'],
+            one['First open → approved within 60 min']) == ('90.0', '85.0', 'NO')
     people = list(_csv.DictReader(_io.StringIO(csv_of(client, 'people').get_data(as_text=True).lstrip('\ufeff'))))
     assert [(p['Role'], p['Name'], p['Compliant (100 % within)']) for p in people] == [
         ('Resident', 'Res One', 'YES'), ('Radiologist', 'Rad Two', 'NO'), ('Radiologist', 'Rad Three', '')]

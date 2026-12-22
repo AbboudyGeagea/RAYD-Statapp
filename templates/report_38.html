@@ -79,6 +79,14 @@
                     Target: an ER study is reported within <b class="text-white" id="target-label">—</b> of the reader's own first open.
                     Residents: first open → wet read. Radiologists: first open → approval.
                 </p>
+                <p class="text-[11px] text-slate-500 mt-1">
+                    Beside them, per study: images arrival (PACS insert) → approved, and first open by anyone → approved;
+                    approved = the approval in the PACS audit trail, else the PACS final timestamp.
+                </p>
+                <p class="text-[11px] text-slate-500 mt-1">
+                    Urgent studies: department ER, patient class E, an HIS order from the emergency department,
+                    or a RIS order whose priority is Urgent or Emergency.
+                </p>
                 <p id="coverage-note" class="text-[11px] text-slate-500 mt-1 hidden"></p>
             </div>
             <button type="button" class="btn-csv" data-csv="studies" title="Every ER study of the period, one row each, with all its times">
@@ -93,7 +101,7 @@
         <div id="content" class="hidden space-y-6">
 
             <!-- 1. Headline figures -->
-            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4" id="kpi-row"></div>
+            <div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4" id="kpi-row"></div>
 
             <!-- 2. Who read what: per radiologist / per resident, within and outside the target -->
             <div class="card p-5">
@@ -186,7 +194,8 @@ const AMBER = '#fbbf24';
 const GREY  = '#475569';
 const RAD   = '#60a5fa';      // radiologists
 const RES   = '#c084fc';      // residents
-const OLD   = '#94a3b8';      // images arrival -> report, the former clock
+const ARR   = '#94a3b8';      // images arrival (PACS insert) -> approved
+const OPN   = '#2dd4bf';      // first open by anyone -> approved
 const QUERY = window.location.search.replace(/^\?/, '');
 
 let charts = {}, DATA = null, PEOPLE = 'radiologists';
@@ -330,7 +339,7 @@ function _addExportOverlay(chartId, title, filename) {
 
 // ── 1. Headline figures ─────────────────────────────────────────────────────────────────────
 function renderKPIs(d) {
-    const k = d.kpi, res = k.resident, rad = k.radiologist, old = k.old;
+    const k = d.kpi, res = k.resident, rad = k.radiologist, arr = k.arrival, opn = k.open;
     const head = (h) => h.measured ? `${h.compliant} / ${h.measured}` : '—';
     const headColor = (h) => !h.measured ? '' : h.compliant === h.measured ? 'green' : h.compliant * 2 >= h.measured ? 'amber' : 'red';
     const card = (label, value, sub, color) => `
@@ -341,7 +350,7 @@ function renderKPIs(d) {
         </div>`;
     const t = fmtMin(d.target);
     document.getElementById('kpi-row').innerHTML =
-        card('ER studies', k.studies.toLocaleString(), `${k.reported.toLocaleString()} reported`) +
+        card('ER studies', k.studies.toLocaleString(), `${k.approved.toLocaleString()} approved`) +
         card('Radiologists within target', pctTxt(rad.pct),
              `${rad.within.toLocaleString()} of ${rad.n.toLocaleString()} approvals within ${t} · median ${fmtMin(rad.median)}`, pctColor(rad.pct)) +
         card('Residents within target', pctTxt(res.pct),
@@ -350,8 +359,10 @@ function renderKPIs(d) {
              `all their studies within ${t} (${d.compliant_pct}%)`, headColor(k.radiologists)) +
         card('Residents compliant', head(k.residents),
              `all their studies within ${t} (${d.compliant_pct}%)`, headColor(k.residents)) +
-        card('Arrival → report', fmtMin(old.median),
-             `median, images arrival to report · ${pctTxt(old.pct)} within ${t}`);
+        card('Arrival → approved', fmtMin(arr.median),
+             `median, PACS insert to approval · ${pctTxt(arr.pct)} within ${t}`) +
+        card('First open → approved', fmtMin(opn.median),
+             `median, first open by anyone to approval · ${pctTxt(opn.pct)} within ${t} (${opn.n.toLocaleString()})`);
 }
 
 // ── 2. Per person ───────────────────────────────────────────────────────────────────────────
@@ -422,9 +433,10 @@ function renderTrend(rows, target) {
             return `<b>${r.day}</b> · ${r.studies} ER studies<br>`
                  + `<span style="color:${RAD}">Radiologists</span>: median ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within (${r.radiologist.n})<br>`
                  + `<span style="color:${RES}">Residents</span>: median ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within (${r.resident.n})<br>`
-                 + `<span style="color:${OLD}">Arrival → report</span>: median ${fmtMin(r.old.median)}`;
+                 + `<span style="color:${OPN}">First open → approved</span>: median ${fmtMin(r.open.median)} · ${pctTxt(r.open.pct)} within (${r.open.n})<br>`
+                 + `<span style="color:${ARR}">Arrival → approved</span>: median ${fmtMin(r.arrival.median)} · ${pctTxt(r.arrival.pct)} within (${r.arrival.n})`;
         }},
-        legend:{data:['Radiologists','Residents','Arrival → report','ER studies'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        legend:{data:['Radiologists','Residents','First open → approved','Arrival → approved','ER studies'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
         grid:{top:20, right:55, bottom:50, left:60},
         xAxis:{type:'category', data:rows.map(r => r.day), axisLabel:{color:CHART_TEXT, fontSize:10, rotate:30}, axisLine:{lineStyle:{color:CHART_LINE}}},
         yAxis:[
@@ -435,7 +447,8 @@ function renderTrend(rows, target) {
             {...line('Radiologists', rows.map(r => r.radiologist.median), RAD),
              markLine:{silent:true, symbol:'none', data:[{yAxis:target, label:{formatter:`Target ${fmtMin(target)}`, position:'insideEndTop', color:AMBER, fontSize:9}, lineStyle:{color:AMBER, type:'dashed', width:1}}]}},
             line('Residents', rows.map(r => r.resident.median), RES),
-            line('Arrival → report', rows.map(r => r.old.median), OLD, true),
+            line('First open → approved', rows.map(r => r.open.median), OPN, true),
+            line('Arrival → approved', rows.map(r => r.arrival.median), ARR, true),
             {name:'ER studies', type:'bar', yAxisIndex:1, data:rows.map(r => r.studies), barMaxWidth:12,
              itemStyle:{color:'rgba(96,165,250,0.15)', borderColor:'rgba(96,165,250,0.5)', borderWidth:1, borderRadius:2}},
         ],
@@ -445,7 +458,7 @@ function renderTrend(rows, target) {
 // ── 4. Modality and distribution ────────────────────────────────────────────────────────────
 function renderModality(rows, target) {
     const el = document.getElementById('chart-modality');
-    el.style.height = Math.max(220, rows.length * 48 + 70) + 'px';
+    el.style.height = Math.max(240, rows.length * 60 + 70) + 'px';
     const c = ec('chart-modality');
     const bar = (name, key, color) => ({name, type:'bar', barMaxWidth:12, data:rows.map(r => r[key].median),
         itemStyle:{color, borderRadius:3}, label:{show:true, position:'right', color:CHART_TEXT, fontSize:9, formatter:p => p.value == null ? '' : fmtMin(p.value)}});
@@ -456,9 +469,10 @@ function renderModality(rows, target) {
             return `<b>${esc(r.modality)}</b> · ${r.studies} ER studies<br>`
                  + `<span style="color:${RAD}">Radiologists</span>: ${fmtMin(r.radiologist.median)} · ${pctTxt(r.radiologist.pct)} within<br>`
                  + `<span style="color:${RES}">Residents</span>: ${fmtMin(r.resident.median)} · ${pctTxt(r.resident.pct)} within<br>`
-                 + `<span style="color:${OLD}">Arrival → report</span>: ${fmtMin(r.old.median)}`;
+                 + `<span style="color:${OPN}">First open → approved</span>: ${fmtMin(r.open.median)} · ${pctTxt(r.open.pct)} within<br>`
+                 + `<span style="color:${ARR}">Arrival → approved</span>: ${fmtMin(r.arrival.median)} · ${pctTxt(r.arrival.pct)} within`;
         }},
-        legend:{data:['Radiologists','Residents','Arrival → report'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
+        legend:{data:['Radiologists','Residents','First open → approved','Arrival → approved'], textStyle:{color:CHART_TEXT, fontSize:10}, bottom:0},
         // the dashed amber line is the target (no label: it would sit on the axis' own hour label)
         grid:{top:10, right:70, bottom:35, left:10, containLabel:true},
         xAxis:{type:'value', axisLabel:{color:CHART_TEXT, fontSize:10, formatter:axisMin}, splitLine:{lineStyle:{color:CHART_LINE, type:'dashed'}}},
@@ -467,7 +481,8 @@ function renderModality(rows, target) {
             {...bar('Radiologists', 'radiologist', RAD),
              markLine:{silent:true, symbol:'none', data:[{xAxis:target, label:{show:false}, lineStyle:{color:AMBER, type:'dashed', width:1}}]}},
             bar('Residents', 'resident', RES),
-            bar('Arrival → report', 'old', 'rgba(148,163,184,0.55)'),
+            bar('First open → approved', 'open', 'rgba(45,212,191,0.6)'),
+            bar('Arrival → approved', 'arrival', 'rgba(148,163,184,0.55)'),
         ],
     });
 }

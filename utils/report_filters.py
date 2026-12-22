@@ -65,6 +65,14 @@ def room_aetitles(values):
 # SJH writes with a -J suffix (EM-J, ER-J, ED-J). Matched as a pattern on UPPER(BTRIM(location)).
 ER_HIS_LOCATION_RE = '^(EM|ER|ED)(-J)?$'
 
+# The RIS order priorities that make a study urgent wherever its patient is (operator
+# 2026-12-22, the customer: "order priority = urgent is urgent too"; all the urgent and emergency
+# ones: Urgent, Very Urgent, Emergency, EMERGENCY(STAT), Port. Emergency). Matched, whole words,
+# on etl_orders.order_priority, the RIS's SITE_WORKLIST.ORDER_PRIORITY text (migration 0201;
+# production since 2026-10-01: Routine 30,274, Urgent 10,101). The RIS steps' priority keys
+# (PPS, SPS) are empty there.
+URGENT_PRIORITY_RE = r'\m(URGENT|EMERGENCY|STAT)\M'
+
 
 def er_study_sql(alias="s."):
     """
@@ -84,12 +92,21 @@ def er_study_sql(alias="s."):
     from EM-J / ER-J; at RH too, 490 orders from EM had no ER in PACS. The RIS visit's class has
     no ER (outpatient, inpatient, day case). The HIS covers only the months since its orders
     arrive; before that only the PACS can say.
+
+    Urgent priority (operator 2026-12-22): a study one of whose RIS orders (etl_orders, linked to
+    the study by the orders ETL's enrichment) has an urgent or emergency priority
+    (URGENT_PRIORITY_RE) is urgent too, whatever its department; and patient class 'E' (HL7's
+    Emergency) counts as written, besides the classes holding ER or Emergency.
     """
     if not alias:
         raise ValueError("er_study_sql needs the studies' alias")
     return (f"(UPPER(COALESCE({alias}patient_location, '')) IN ('ER', 'ER-')"
+            f" OR UPPER(BTRIM(COALESCE({alias}patient_class, ''))) = 'E'"
             f" OR COALESCE({alias}patient_class, '') ILIKE '%ER%'"
             f" OR COALESCE({alias}patient_class, '') ILIKE '%Emergency%'"
+            f" OR {alias}study_db_uid IN (SELECT er_u.study_db_uid FROM etl_orders er_u"
+            f" WHERE er_u.study_db_uid IS NOT NULL"
+            f" AND UPPER(er_u.order_priority) ~ '{URGENT_PRIORITY_RE}')"
             f" OR {alias}study_db_uid IN (SELECT er_o.study_db_uid FROM etl_orders er_o"
             f" JOIN hl7_orders er_h ON BTRIM(er_h.placer_order_number) = BTRIM(er_o.placer_order_number)"
             f" WHERE er_o.study_db_uid IS NOT NULL"

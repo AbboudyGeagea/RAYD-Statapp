@@ -99,7 +99,9 @@ routes/
                                    2026-11-19), each tab loaded alone. ER studies left out (2026-12-07,
                                    report_filters.er_study_sql = Report 38's rule: PACS location ER
                                    / emergency class, OR a HIS order from EM, ER or ED, -J at SJH,
-                                   whose PACS writes no location, 2026-12-11); saved presets. Tab "Time bands" (item 14a,
+                                   whose PACS writes no location, 2026-12-11, OR class E, OR a RIS order
+                                   of urgent / emergency priority, etl_orders.order_priority =
+                                   SITE_WORKLIST.ORDER_PRIORITY, migration 0201, 2026-12-22); saved presets. Tab "Time bands" (item 14a,
                                    utils/tat_bands.py): wet read and approval per person, modality
                                    and patient type, from RIS exam done or PACS arrival, in bands
                                    the hospital sets (settings tat_bands_wetread / _approve, saved
@@ -126,8 +128,10 @@ routes/
                                    from the PACS audit trail, resident first open -> wet read,
                                    radiologist first open (after the wet read) -> approval, vs the
                                    panel's target (1 h); compliant = 100 % within (COMPLIANT_PCT);
-                                   studies read within / outside per person; arrival -> report kept
-                                   beside it (old_*); a CSV per chart + one row per study
+                                   studies read within / outside per person; beside it per study
+                                   PACS insert -> approved (arr_*) and first open by anyone -> approved
+                                   (opn_*), approved = audit approve, else rep_final_timestamp (mostly
+                                   empty on LAUMC); a CSV per chart + one row per study
                                    (/report/38/export.csv?part=). Unread list and K-means gone. Section "Critical results in
                                    the ER" (2026-12-13): Report 36's critical tab for ER studies
                                    (utils/critical_tat.build, within_h = the page's target)

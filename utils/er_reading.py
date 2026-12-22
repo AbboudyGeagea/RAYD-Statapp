@@ -12,8 +12,13 @@ The operator's choices (2026-12-22):
                    had no wet read, or when they signed the wet read themselves) -> their approval
   - a person is compliant when 100 % of their measured studies are within the target
     (COMPLIANT_PCT); the target is the page's "Reporting target", 1 h by default
-  - the page's former clock, images arrival -> report (last composed, else PACS final, else the
-    HL7 report), stays beside it on the trend and modality charts (old_*)
+  - two study clocks to the approval stand beside them (operator 2026-12-22: "PACS insert time
+    -> final (approved TS)" and "first open -> final"), both ending at the approval: the PACS
+    audit trail's first approve, else the PACS final timestamp (operator's choice, once shown that
+    rep_final_timestamp is empty on most of LAUMC's studies: 0 of 2,445 in the October sample):
+      arrival  images arrival (PACS insert time) -> approved (arr_*)
+      open     the study's first open by any resident or radiologist -> approved (opn_*),
+               measured only where first opens are known
 
 WHERE EACH TIME COMES FROM: the PACS audit trail copy, etl_pacs_audit_events (Report 37's opens,
 Report 36's wet reads and approvals: utils/sign_tat.py), so start and end are on the same clock.
@@ -50,14 +55,14 @@ er AS MATERIALIZED (
            NULLIF(BTRIM(s.patient_class), '') AS patient_class,
            NULLIF(BTRIM(s.patient_location), '') AS patient_location,
            s.insert_time AS arrived_at,
-           COALESCE(s.rep_study_last_composed_ts, s.rep_final_timestamp, o.result_at) AS reported_at
+           s.rep_final_timestamp AS pacs_final_at
     FROM etl_didb_studies s
     {modality_join}
-    LEFT JOIN LATERAL (SELECT MIN(r.result_datetime) AS result_at FROM hl7_oru_reports r
-                       WHERE r.accession_number = s.accession_number) o ON TRUE
     WHERE s.study_date BETWEEN :start AND :end
       AND {er_where}
-      AND COALESCE(m.modality, s.study_modality, 'Unknown') NOT IN ('SR', 'OT', 'BMD')
+      -- the same expression as the modality shown: a gateway's AE is mapped to 'PACS', and the
+      -- study behind it may be an SR (local sample of Oct 2026: one was listed as SR)
+      AND COALESCE(NULLIF(m.modality, 'PACS'), s.study_modality, 'Unknown') NOT IN ('SR', 'OT', 'BMD')
       {mod_clause}
 ),
 ev AS MATERIALIZED (
@@ -99,7 +104,7 @@ rad_open AS MATERIALIZED (
     GROUP BY a.uid
 )
 SELECT er.*, fo.open_at, fo.open_by, w.wet_at, w.wet_by, ro.res_open_at,
-       a.appr_at, a.appr_by, rd.rad_open_at,
+       a.appr_at, a.appr_by, rd.rad_open_at, COALESCE(a.appr_at, er.pacs_final_at) AS final_at,
        (SELECT rl.role FROM role_lookup rl WHERE rl.login_id = UPPER(SPLIT_PART(w.wet_by, '@', 1))) AS wet_role,
        {open_person}, {wet_person}, {appr_person}
 FROM er
@@ -128,7 +133,7 @@ def _known(row, known_from):
 
 def shape(row, known_from, target):
     """One study: who did each step, its minutes and whether within the target (None = not
-    measured), and the former clock."""
+    measured), and the two study clocks to the approval."""
     known = _known(row, known_from)
     resident = radiologist = None
     if row.get('wet_by') and row.get('wet_role') != 'radiologists':
@@ -137,7 +142,8 @@ def shape(row, known_from, target):
         radiologist = _name(row['appr_by'], row.get('appr_alias'), row.get('appr_left'))
     res_min = minutes(row.get('res_open_at'), row.get('wet_at')) if resident and known else None
     rad_min = minutes(row.get('rad_open_at'), row.get('appr_at')) if radiologist and known else None
-    old_min = minutes(row.get('arrived_at'), row.get('reported_at'))
+    arr_min = minutes(row.get('arrived_at'), row.get('final_at'))
+    opn_min = minutes(row.get('open_at'), row.get('final_at')) if known else None
     return {
         'accession': row.get('accession'), 'study_date': row.get('study_date'),
         'modality': row.get('modality'), 'patient_class': row.get('patient_class'),
@@ -153,8 +159,9 @@ def shape(row, known_from, target):
         'radiologist': radiologist, 'rad_open_at': row.get('rad_open_at') if known else None,
         'appr_at': row.get('appr_at'),
         'rad_min': rad_min, 'rad_within': None if rad_min is None else rad_min <= target,
-        'reported_at': row.get('reported_at'),
-        'old_min': old_min, 'old_within': None if old_min is None else old_min <= target,
+        'final_at': row.get('final_at'),
+        'arr_min': arr_min, 'arr_within': None if arr_min is None else arr_min <= target,
+        'opn_min': opn_min, 'opn_within': None if opn_min is None else opn_min <= target,
     }
 
 
@@ -179,17 +186,18 @@ def _summary(values):
 
 
 def _measured(studies, step):
-    key = {'resident': 'res', 'radiologist': 'rad', 'old': 'old'}[step]
+    key = {'resident': 'res', 'radiologist': 'rad', 'arrival': 'arr', 'open': 'opn'}[step]
     return [(s[f'{key}_min'], s[f'{key}_within']) for s in studies if s[f'{key}_min'] is not None]
 
 
 def figures(studies):
-    """Every figure a group of studies has: volume, each step, and the former clock."""
+    """Every figure a group of studies has: volume, each step, and the two study clocks."""
     return {'studies': len(studies),
-            'reported': sum(1 for s in studies if s['reported_at'] is not None),
+            'approved': sum(1 for s in studies if s['final_at'] is not None),
             'resident': {'steps': sum(1 for s in studies if s['resident']), **_summary(_measured(studies, 'resident'))},
             'radiologist': {'steps': sum(1 for s in studies if s['radiologist']), **_summary(_measured(studies, 'radiologist'))},
-            'old': _summary(_measured(studies, 'old'))}
+            'arrival': _summary(_measured(studies, 'arrival')),
+            'open': _summary(_measured(studies, 'open'))}
 
 
 def people(studies, step):
@@ -303,14 +311,16 @@ def _step_cells(f, steps=True):
 
 
 def _figure_header(first):
-    return ([first, 'ER studies', 'Reported'] + _step_header('Resident (first open → wet read)')
+    return ([first, 'ER studies', 'Approved'] + _step_header('Resident (first open → wet read)')
             + _step_header('Radiologist (first open → approval)')
-            + _step_header('Arrival → report')[1:])
+            + _step_header('Arrival → approved')[1:]
+            + _step_header('First open (any reader) → approved')[1:])
 
 
 def _figure_cells(key, f):
-    return ([key, f['studies'], f['reported']] + _step_cells(f['resident'])
-            + _step_cells(f['radiologist']) + _step_cells(f['old'], steps=False))
+    return ([key, f['studies'], f['approved']] + _step_cells(f['resident'])
+            + _step_cells(f['radiologist']) + _step_cells(f['arrival'], steps=False)
+            + _step_cells(f['open'], steps=False))
 
 
 def export_rows(part, result, critical=None):
@@ -322,15 +332,17 @@ def export_rows(part, result, critical=None):
                   'Resident', 'Resident first open', 'Wet read', 'Resident minutes',
                   f'Resident within {t:g} min', 'Wet read signed by a radiologist',
                   'Radiologist', 'Radiologist first open', 'Approved', 'Radiologist minutes',
-                  f'Radiologist within {t:g} min', 'Report time (arrival clock)',
-                  'Arrival → report minutes', f'Arrival → report within {t:g} min']
+                  f'Radiologist within {t:g} min', 'Approved (audit trail, else PACS final)',
+                  'Arrival → approved minutes', f'Arrival → approved within {t:g} min',
+                  'First open → approved minutes', f'First open → approved within {t:g} min']
         rows = [[s['accession'], s['study_date'].isoformat() if s['study_date'] else None,
                  s['modality'], s['patient_class'], s['patient_location'], _ts(s['arrived_at']),
                  'YES' if s['open_known'] else 'NO', _ts(s['open_at']), s['open_by'],
                  s['resident'], _ts(s['res_open_at']), _ts(s['wet_at']), s['res_min'],
                  _yes_no(s['res_within']), 'YES' if s['wet_by_radiologist'] else 'NO',
                  s['radiologist'], _ts(s['rad_open_at']), _ts(s['appr_at']), s['rad_min'],
-                 _yes_no(s['rad_within']), _ts(s['reported_at']), s['old_min'], _yes_no(s['old_within'])]
+                 _yes_no(s['rad_within']), _ts(s['final_at']), s['arr_min'], _yes_no(s['arr_within']),
+                 s['opn_min'], _yes_no(s['opn_within'])]
                 for s in result['studies']]
         return header, rows
     if part == 'people':
