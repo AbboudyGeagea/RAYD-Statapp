@@ -52,6 +52,9 @@ utils/
   passwords.py                  — the one password rule (10+ chars, not username/common/current), every place a password is set
   safe_export.py                — every CSV/Excel download: csv_row/csv_frame (no formula cells), attachment() (clean file name), XLSX_TEXT_SAFE
   rate_limit.py                 — Flask-Limiter (memory, 1 Gunicorn worker): sign-in 5/min, register 5/h, password change 5/min per client IP
+  report_filters.py             — dropdowns of the shared left panel (templates/_report_filter_panel.html), Reports 22/25/36 + Super Report
+  pg_tuning.py                  — jit_off(): SET LOCAL jit = off for the big one-off queries (Super Report, Report 36)
+routes/report_presets.py        — saved filter presets per numbered report (Report 22), saved_reports.base_report_id = report number
 ETL_JOBS/
   etl_job.py                    — Oracle → PostgreSQL ETL pipeline
   etl_analytics_refresh.py      — analytics snapshot rollup (runs nightly at 05:30)

@@ -840,7 +840,12 @@ def _studies_once(name, where, params, mj, pj):
     127 s to 25 s there).
 
     The table lives in the transaction (ON COMMIT DROP, gone with a rollback too) and is dropped
-    by _once_done once the last query has read it. Returns (source, mj, pj, where)."""
+    by _once_done once the last query has read it. Returns (source, mj, pj, where).
+
+    JIT is off for the transaction the table lives in (utils/pg_tuning.py): every query that
+    reads it runs without compiling first."""
+    from utils.pg_tuning import jit_off
+    jit_off()
     db.session.execute(text(f"DROP TABLE IF EXISTS pg_temp.{name}"))
     db.session.execute(
         text(
@@ -1277,6 +1282,8 @@ def _collect_data(start, end, filters, include_rollups=True, sections=None):
     # reads the audit copy) and read by the three TAT figures below.
     timed_cte = "WITH timed AS (SELECT * FROM pg_temp.sr_timed)"
     if tat_on:
+        from utils.pg_tuning import jit_off
+        jit_off()                       # the per-study first-open lookup: no JIT compile first
         db.session.execute(text("DROP TABLE IF EXISTS pg_temp.sr_timed"))
         db.session.execute(
             text(

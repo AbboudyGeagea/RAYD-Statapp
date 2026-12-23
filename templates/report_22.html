@@ -1,3 +1,4 @@
+{% from '_report_filter_panel.html' import filter_panel_head, filter_panel, report_presets %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -10,6 +11,7 @@
     <script src="{{ url_for('static', filename='js/chart-explanations.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap-icons.css') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.min.css">
+    {{ filter_panel_head() }}
     <style>
         body { background: #181f1c; color: #e2e8f0; font-family: 'Inter', sans-serif; }
         body { transition: background 0.2s, color 0.2s; }
@@ -51,44 +53,12 @@
 <body class="flex flex-col h-screen overflow-hidden">
     {% include '_header.html' %}
     <div class="flex flex-1 overflow-hidden">
-    <aside class="w-64 bg-[#1a2420] border-r border-[#28332e] flex flex-col p-5 overflow-y-auto flex-shrink-0">
-        <h1 class="font-black text-[#60a5fa] text-xl tracking-tighter uppercase italic">Operations</h1>
-        <form method="GET" class="space-y-5">
-            <div>
-                <label>Timeframe</label>
-                <input type="date" name="start_date" class="input-dark mb-2" value="{{ display_start }}">
-                <input type="date" name="end_date" class="input-dark" value="{{ display_end }}">
-            </div>
-
-            <hr class="border-slate-800">
-
-            <div class="space-y-4">
-                <div class="flex flex-col gap-1">
-                    <div class="flex justify-between items-center"><label class="mb-0">Study Status</label>
-                        <input type="checkbox" name="f_status_active" onchange="document.getElementById('f_status').disabled = !this.checked" {% if filters.f_status_active %}checked{% endif %}>
-                    </div>
-                    <select name="f_status" id="f_status" class="input-dark" {% if not filters.f_status_active %}disabled{% endif %}
-                            data-filter-key="statuses"
-                            data-selected="{{ filters.status or '' }}">
-                    </select>
-                </div>
-
-                <div class="flex flex-col gap-1">
-                    <div class="flex justify-between items-center"><label class="mb-0">Modality</label>
-                        <input type="checkbox" name="f_mod_active" onchange="document.getElementById('f_mod').disabled = !this.checked" {% if filters.f_mod_active %}checked{% endif %}>
-                    </div>
-                    <select name="f_mod" id="f_mod" class="input-dark" {% if not filters.f_mod_active %}disabled{% endif %}
-                            data-filter-key="modalities"
-                            data-selected="{{ filters.mod or '' }}">
-                    </select>
-                </div>
-
-            </div>
-
-            <button type="submit" style="background:#60a5fa; color:#0a1628; font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:0.08em; border-radius:10px; padding:12px; width:100%; border:none; cursor:pointer; transition:filter 0.15s;" onmouseover="this.style.filter='brightness(1.1)'" onmouseout="this.style.filter=''">Update Dashboard</button>
-
+    {# The shared left panel (2026-12-23, from LAUMC): several values per filter, Include /
+       Exclude, and a tick that stays as it was sent. #}
+    {% call filter_panel(display_start, display_end, panel) %}
+    {{ report_presets(22) }}
             {% if run_report and data.proc_per_modality %}
-            <hr class="border-slate-800 mt-2">
+            <hr class="border-slate-800 mt-4 mb-3">
             <div>
                 <label>Export Modality Filter</label>
                 <select id="export-mod-select" class="input-dark mb-2">
@@ -106,8 +76,7 @@
                 <p style="font-size:9px;color:#475569;margin-top:6px;line-height:1.4;">Raw study-level rows for the selected period. Choose a modality above to filter the export.</p>
             </div>
             {% endif %}
-        </form>
-    </aside>
+    {% endcall %}
 
     <main class="flex-1 p-10 overflow-y-auto bg-[#181f1c] space-y-8">
         {% if run_report %}
@@ -247,7 +216,14 @@
 
         <!-- Tree Flow -->
         <div class="card">
-            <div class="card-header">Modality ➜ Top 5 Procedures<i class="bi bi-info-circle chart-info-icon" data-explain="r22-tree" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></div>
+            <div class="card-header flex items-center justify-between gap-4 flex-wrap">
+                <span>Modality ➜ Top 5 Procedures<i class="bi bi-info-circle chart-info-icon" data-explain="r22-tree" role="button" tabindex="0" aria-label="About this chart" title="About this chart"></i></span>
+                <button type="button" onclick="exportRows()"
+                        title="Every PACS study in this tree (date, modality, accession, MRN, procedure code and description), on the panel's filters"
+                        style="background:#1e293b;color:#94a3b8;font-weight:900;font-size:10px;text-transform:uppercase;letter-spacing:0.08em;border-radius:8px;padding:6px 12px;border:1px solid #334155;cursor:pointer;display:flex;align-items:center;gap:6px;">
+                    <i class="bi bi-file-earmark-excel" aria-hidden="true"></i> Studies (Excel)
+                </button>
+            </div>
             <div class="card-desc">
                 A hierarchical breakdown of study volume across the selected period. Starting from total studies, it branches by imaging modality (CT, MR, US…) and shows the top 5 procedure descriptions per modality. Node sizes reflect study count.
             </div>
@@ -878,10 +854,12 @@
             document.getElementById('status-drilldown-overlay').style.display = 'block';
             document.getElementById('drilldown-search').value = '';
 
-            const form = new FormData();
-            form.append('status', status);
-            form.append('start_date', start);
-            form.append('end_date', end);
+            // the panel's filters, as the chart that was clicked used them
+            const panel = document.getElementById('mainForm');
+            const form = panel ? new FormData(panel) : new FormData();
+            form.set('status', status);
+            form.set('start_date', start);
+            form.set('end_date', end);
 
             try {
                 const res  = await fetch('/report/22/status-drilldown', { method: 'POST', body: form });
@@ -944,12 +922,24 @@
             const form  = document.createElement('form');
             form.method = 'POST';
             form.action = '/report/22/status-drilldown';
+            const panel = document.getElementById('mainForm');
+            if (panel) new FormData(panel).forEach((v, k) => {
+                if (!['status', 'start_date', 'end_date', 'export'].includes(k)) {
+                    const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; form.appendChild(i);
+                }
+            });
             [['status', _drilldownStatus], ['start_date', start], ['end_date', end], ['export', '1'],
              ['csrf_token', _csrfToken()]]
                 .forEach(([k, v]) => { const i = document.createElement('input'); i.type='hidden'; i.name=k; i.value=v; form.appendChild(i); });
             document.body.appendChild(form);
             form.submit();
             document.body.removeChild(form);
+        }
+
+        // The studies behind the tree (from LAUMC, 2026-12-23 on CHN): the panel's filters, as a
+        // POST with the CSRF token (rfpExport, _report_filter_panel.html).
+        function exportRows() {
+            rfpExport('/report/22/rows');
         }
 
         // Main export with optional modality filter
@@ -965,7 +955,7 @@
             tok.type = 'hidden'; tok.name = 'csrf_token'; tok.value = _csrfToken();
             form.appendChild(tok);
             // Carry all current sidebar filter values
-            const sidebarForm = document.querySelector('aside form');
+            const sidebarForm = document.getElementById('mainForm');
             if (sidebarForm) {
                 new FormData(sidebarForm).forEach((v, k) => {
                     const i = document.createElement('input'); i.type='hidden'; i.name=k; i.value=v; form.appendChild(i);

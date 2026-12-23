@@ -28,6 +28,7 @@ from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
 from routes.insights_engine import run_tech_insights
 from utils.imported_studies import local_sql
+from utils.report_filters import panel_filters
 
 logger = logging.getLogger("report_25")
 
@@ -855,7 +856,7 @@ def report_25():
 
         template_data = {k: v for k, v in data.items() if k != 'raw_df'} if data else None
 
-    return render_template("report_25.html", data=template_data, display_start=display_start, display_end=display_end, classes=classes, locations=locations, modalities=modalities, aetitles=aetitles, tree_json=tree_json, journey_json=journey_json, run_report=run_report, active_tab=active_tab, shift_config=shift_config)
+    return render_template("report_25.html", filters=panel_filters(request.values), data=template_data, display_start=display_start, display_end=display_end, classes=classes, locations=locations, modalities=modalities, aetitles=aetitles, tree_json=tree_json, journey_json=journey_json, run_report=run_report, active_tab=active_tab, shift_config=shift_config)
 
 @report_25_bp.route("/report/25/export", methods=["POST"])
 @login_required

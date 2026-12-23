@@ -34,6 +34,8 @@ from sqlalchemy import text
 
 from db import db, get_report_start_date
 from routes.report_cache import cache_get, cache_put
+from utils.report_filters import panel_filters
+from utils.pg_tuning import jit_off
 from routes.insights_engine import run_rad_insights
 from utils.radiologist_sql import (MOD_JOIN, ALIAS_JOIN, RAD_NAME, RAD_OK, FINAL_IN_RANGE, NOT_SR,
                                    REPORT_MOD_JOIN, REPORT_ONCE, LOGIN_NAMES_CTE)
@@ -374,8 +376,11 @@ def get_radiology_data(form_data):
     start, end, params, sec = _filters(form_data)
 
     # Each panel fails on its own so one bad query never blanks the page
+    # JIT off for each panel's transaction (utils/pg_tuning.py): a rollback below ends it, so
+    # each panel sets it again.
     rad_cards, tat_summary = [], None
     try:
+        jit_off()
         rad_cards, tat_summary = _rad_cards(params, sec)
     except Exception:
         logger.exception("Failed to build radiologist performance cards")
@@ -383,6 +388,7 @@ def get_radiology_data(form_data):
 
     rad_volume_matrix = {"by_modality": [], "by_procedure": [], "by_month": []}
     try:
+        jit_off()
         rad_volume_matrix = _volume_matrix(params, sec)
     except Exception:
         logger.exception("Failed to build radiologist × modality/procedure volume matrix")
@@ -390,6 +396,7 @@ def get_radiology_data(form_data):
 
     shift_patterns, ts_rows = {}, []
     try:
+        jit_off()
         shift_patterns, ts_rows = _shift_patterns(params, sec)
     except Exception:
         logger.exception("Failed to compute reporting cadence")
@@ -404,6 +411,7 @@ def get_radiology_data(form_data):
 
     unread_assign = None
     try:
+        jit_off()
         unread_assign = _unread_by_assignee(params, sec)
     except Exception:
         logger.exception("Failed to build unread backlog by assigned radiologist")
@@ -442,7 +450,9 @@ def report_36():
                   detail={'from': request.values.get('start_date'), 'to': request.values.get('end_date')})
         data, display_start, display_end = get_radiology_data(request.values)
     return render_template("report_36.html", data=data, run_report=run_report,
-                           display_start=display_start, display_end=display_end)
+                           display_start=display_start, display_end=display_end,
+                           filters=panel_filters(request.values,
+                                                 names=("patient_class", "modality", "patient_location")))
 
 
 @report_36_bp.route("/report/36/cadence-cell")

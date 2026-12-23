@@ -7,6 +7,7 @@ from sqlalchemy import text
 from db import db, get_report_start_date
 from utils.imported_studies import imported_sql
 from utils.safe_export import attachment, csv_row
+from utils.report_filters import REPORT_22_FILTERS, panel_filters, picked, picked_sql
 
 report_22_bp = Blueprint("report_22", __name__)
 
@@ -41,27 +42,52 @@ def get_where_params(form, imported=False):
              f" AND is_imported = {'TRUE' if imported else 'FALSE'}")
     params = {"start": start_date, "end": end_date}
     
-    if form.get("f_class_active") == "on" and form.get("f_class"):
-        where += " AND UPPER(patient_class) = UPPER(:p_class)"
-        params["p_class"] = form.get("f_class")
+    # The shared left panel (2026-12-23, from LAUMC): each filter takes several values, OR'd
+    # together, and an Include / Exclude choice (<field>_mode; absent = include, so an old
+    # bookmark with ?f_mod=CT keeps working: getlist() of a single value is a 1-element list).
+    # The picks are normalised in SQL the way the column is (picked_sql). Exclude COALESCEs the
+    # column to '' so rows with no value stay in: NULL NOT IN (...) is NULL, not TRUE.
+    for field, active, col, bind in (
+        ("f_class",  "f_class_active",  "patient_class",       "p_classes"),
+        ("f_sex",    "f_sex_active",    "sex",                 "sexes"),
+        ("f_status", "f_status_active", "study_status",        "statuses"),
+        ("f_mod",    "f_mod_active",    "modality",            "modalities"),
+        ("f_ae",     "f_ae_active",     "original_storing_ae", "aetitles"),
+    ):
+        if form.get(active) != "on":
+            continue
+        chosen = picked(form, field)
+        if not chosen:
+            continue
+        if form.get(f"{field}_mode") == "exclude":
+            where += f" AND COALESCE(UPPER(TRIM({col})), '') NOT IN {picked_sql(bind)}"
+        else:
+            where += f" AND UPPER(TRIM({col})) IN {picked_sql(bind)}"
+        params[bind] = chosen
 
-    if form.get("f_sex_active") == "on" and form.get("f_sex"):
-        where += " AND UPPER(sex) = UPPER(:sex)"
-        params["sex"] = form.get("f_sex")
-
-    if form.get("f_status_active") == "on" and form.get("f_status"):
-        where += " AND UPPER(study_status) = UPPER(:status)"
-        params["status"] = form.get("f_status")
-        
-    if form.get("f_mod_active") == "on" and form.get("f_mod"):
-        where += " AND UPPER(modality) = UPPER(:mod)"
-        params["mod"] = form.get("f_mod")
-
-    if form.get("f_ae_active") == "on" and form.get("f_ae"):
-        where += " AND UPPER(original_storing_ae) = UPPER(:ae)"
-        params["ae"] = form.get("f_ae")
-        
     return where, params
+
+def _base_sql():
+    """The studies every chart of the page counts, before the panel's filters (`where` of
+    get_where_params runs on it). One query for the page and the rows export, so the file
+    holds exactly the studies the tree counts."""
+    return """
+            SELECT
+                s.study_db_uid, s.procedure_code, s.study_date, s.original_storing_ae, s.study_description,
+                m.modality, s.study_status, s.patient_db_uid, p.sex, p.age_group,
+                s.patient_class,
+                s.age_at_exam,
+                COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.referring_physician_first_name, s.referring_physician_last_name)), ''), 'Unknown') as physician,
+                s.patient_location, p.fallback_id as patient_id,
+                s.accession_number, p.id AS mrn, s.number_of_study_images,
+                """ + imported_sql('s') + """ AS is_imported
+            FROM etl_didb_studies s
+            LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle
+            LEFT JOIN etl_patient_view p ON p.patient_db_uid::TEXT = s.patient_db_uid::TEXT
+            WHERE COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
+              AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
+        """
+
 
 @report_22_bp.route("/report/22", methods=["GET", "POST"])
 @login_required
@@ -74,18 +100,11 @@ def report_22():
     # Loaded asynchronously via /api/filter-options — not blocking here.
     status_list = mod_list = ae_list = []
 
-    filters = {
-        "f_class_active": request.values.get("f_class_active") == "on",
-        "f_sex_active": request.values.get("f_sex_active") == "on",
-        "f_status_active": request.values.get("f_status_active") == "on",
-        "f_mod_active": request.values.get("f_mod_active") == "on",
-        "f_ae_active": request.values.get("f_ae_active") == "on",
-        "p_class": request.values.get("f_class"),
-        "sex": request.values.get("f_sex"),
-        "status": request.values.get("f_status"),
-        "mod": request.values.get("f_mod"),
-        "ae": request.values.get("f_ae")
-    }
+    # The shared left panel (templates/_report_filter_panel.html). CHN offers Study Status,
+    # Modality, Patient Class and Sex; not the AE title, which on CHN is the modality group
+    # (CLAUDE.md convention 3). The route still reads f_ae from an old bookmark.
+    panel = panel_filters(request.values, names=("f_status", "f_mod", "f_class", "f_sex"),
+                          specs=REPORT_22_FILTERS, modes=True)
 
     run_report = 'start_date' in request.values
     data = {}
@@ -94,27 +113,14 @@ def report_22():
         from utils.audit import log_event
         log_event('report_run', category='report', resource_type='report_22',
                   detail={'from': start_date, 'to': end_date,
-                          'modality': filters.get('mod'), 'ae': filters.get('ae')})
+                          'modality': picked(request.values, 'f_mod')[:10] or None,
+                          'status': picked(request.values, 'f_status')[:10] or None})
         where, params = get_where_params(request.values)
 
         # hl7_orders.linked_* come from migration 0010; a request never runs DDL
         # (CLAUDE.md convention 1; LAUMC security review 2026-12-14).
 
-        base_sql = """
-            SELECT
-                s.study_db_uid, s.procedure_code, s.study_date, s.original_storing_ae, s.study_description,
-                m.modality, s.study_status, s.patient_db_uid, p.sex, p.age_group,
-                s.patient_class,
-                s.age_at_exam,
-                COALESCE(NULLIF(TRIM(CONCAT_WS(' ', s.referring_physician_first_name, s.referring_physician_last_name)), ''), 'Unknown') as physician,
-                s.patient_location, p.fallback_id as patient_id,
-                """ + imported_sql('s') + """ AS is_imported
-            FROM etl_didb_studies s
-            LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle
-            LEFT JOIN etl_patient_view p ON p.patient_db_uid::TEXT = s.patient_db_uid::TEXT
-            WHERE COALESCE(m.modality, s.study_modality, '') NOT IN ('SR', 'OT')
-              AND COALESCE(m.exclude_from_stats, FALSE) = FALSE
-        """
+        base_sql = _base_sql()
 
         cte = f"WITH base_data AS ({base_sql})"
 
@@ -463,7 +469,7 @@ def report_22():
             },
         }
 
-    return render_template("report_22.html", data=data, filters=filters, run_report=run_report, display_start=start_date, display_end=end_date, status_list=status_list, mod_list=mod_list, ae_list=ae_list)
+    return render_template("report_22.html", data=data, panel=panel, run_report=run_report, display_start=start_date, display_end=end_date, status_list=status_list, mod_list=mod_list, ae_list=ae_list)
 
 
 
@@ -555,7 +561,7 @@ def export_report_22():
                    COALESCE(m.modality, s.study_modality) AS modality,
                    p.sex, s.study_status, s.patient_location,
                    TRIM(CONCAT_WS(' ', s.referring_physician_first_name, s.referring_physician_last_name)) as physician,
-                   p.fallback_id as patient_id,
+                   p.fallback_id as patient_id, s.original_storing_ae,
                    {imported_sql('s')} AS is_imported
             FROM etl_didb_studies s
             LEFT JOIN aetitle_modality_map m ON s.original_storing_ae = m.aetitle
@@ -589,6 +595,62 @@ def export_report_22():
     mod_suffix = f"_{export_mod}" if export_mod else ""
     return Response(stream_with_context(generate()), mimetype="text/csv",
                     headers={"Content-disposition": attachment(f"raw_data{mod_suffix}.csv")})
+
+_XLSX_MAX_ROWS = 1_048_576 - 3       # a sheet's rows, less the title and the headers
+
+
+@report_22_bp.route("/report/22/rows", methods=["POST"])
+@login_required
+def export_rows():
+    """The studies behind the Modality > Top 5 Procedures tree, as .xlsx, on the panel's
+    filters: one row per PACS study (date, modality, accession, MRN, procedure code and
+    description, status, images). The row count is the tree's TOTAL. From LAUMC (26 Nov,
+    "make it exportable per chart what are the exams, MRN, procedure code, desc, accession"),
+    PACS only: CHN has no RIS volume table. Report 22's access is the blueprint's gate
+    (routes/report_registry.py); the file carries MRNs, so the export is audited."""
+    import xlsxwriter
+    denied = _export_allowed()
+    if denied:
+        return denied
+    where, params = get_where_params(request.form)
+    sql = f"""WITH base_data AS ({_base_sql()})
+        SELECT study_date, COALESCE(modality, 'UNMAPPED'), accession_number, mrn,
+               procedure_code, study_description, study_status, number_of_study_images
+        FROM base_data {where}
+        ORDER BY study_date, modality, accession_number
+        LIMIT :row_cap"""
+    headers = ["Study date", "Modality", "Accession", "MRN", "Procedure code",
+               "Procedure (PACS description)", "Study status", "Images"]
+    cap = _XLSX_MAX_ROWS        # more than a sheet holds is never read into memory
+    rows = db.session.execute(text(sql), {**params, "row_cap": cap}).fetchall()
+
+    from utils.audit import log_event
+    log_event('report_export', category='report', resource_type='report_22',
+              detail={'chart': 'studies', 'rows': len(rows),
+                      'from': params.get('start'), 'to': params.get('end')})
+
+    from utils.safe_export import XLSX_TEXT_SAFE
+    buf = io.BytesIO()
+    book = xlsxwriter.Workbook(buf, {'in_memory': True, **XLSX_TEXT_SAFE})
+    sheet = book.add_worksheet('Studies')
+    bold = book.add_format({'bold': True})
+    cut = " (cut at Excel's row limit: narrow the period)" if len(rows) >= cap else ""
+    sheet.write(0, 0, f"Report 22, PACS studies behind the tree: {params.get('start')} to "
+                      f"{params.get('end')}, {len(rows):,} rows{cut}", bold)
+    sheet.write_row(2, 0, headers, bold)
+    for i, r in enumerate(rows, start=3):
+        values = list(r)
+        values[0] = values[0].strftime('%d/%m/%Y') if values[0] else ''
+        sheet.write_row(i, 0, ['' if v is None else (v if isinstance(v, (int, float)) else str(v))
+                               for v in values])
+    sheet.set_column(0, len(headers) - 1, 18)
+    sheet.freeze_panes(3, 0)
+    book.close()
+    name = f"report22_studies_{params.get('start')}_{params.get('end')}.xlsx"
+    return Response(buf.getvalue(),
+                    mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-disposition": attachment(name)})
+
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report

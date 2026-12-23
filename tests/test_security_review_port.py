@@ -199,7 +199,10 @@ def test_the_report_downloads_post_with_their_token():
         assert 'csrf_token' in body, fn
     r25 = (ROOT / 'templates' / 'report_25.html').read_text(encoding='utf-8')
     assert not re.search(r'formaction="[^"]*export', r25)
-    assert r25.count("onclick=\"postFiltersTo(") == 2
+    assert r25.count("onclick=\"postFiltersTo(") == 1          # the technician file
+    assert "export_url=url_for('report_25.export_report_25')" in r25   # the panel's rfpExport
+    panel = (ROOT / 'templates' / '_report_filter_panel.html').read_text(encoding='utf-8')
+    assert 'csrf_token' in panel[panel.index('function rfpExport('):][:600]
 
 
 # ── start-up ──────────────────────────────────────────────────────────────────
