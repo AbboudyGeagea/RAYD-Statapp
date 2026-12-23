@@ -49,6 +49,9 @@ utils/
   super_report_blocks.py / super_report_sections.py / super_report_analysis.py / super_report_email.py — Super Report
                                   blocks, rule-based written analysis, scheduled emails
   tat_first_open.py             — CHN TAT clock (first open → final), used by Reports 36 + Super Report
+  passwords.py                  — the one password rule (10+ chars, not username/common/current), every place a password is set
+  safe_export.py                — every CSV/Excel download: csv_row/csv_frame (no formula cells), attachment() (clean file name), XLSX_TEXT_SAFE
+  rate_limit.py                 — Flask-Limiter (memory, 1 Gunicorn worker): sign-in 5/min, register 5/h, password change 5/min per client IP
 ETL_JOBS/
   etl_job.py                    — Oracle → PostgreSQL ETL pipeline
   etl_analytics_refresh.py      — analytics snapshot rollup (runs nightly at 05:30)

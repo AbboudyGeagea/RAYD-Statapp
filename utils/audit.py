@@ -36,6 +36,10 @@ def log_event(action, category='system', resource_type=None, detail=None):
         ))
         db.session.commit()
     except Exception:
+        # An audit entry that cannot be written must not break the page, but it must not
+        # vanish unseen either (from LAUMC, 2026-12-14).
+        import logging
+        logging.getLogger(__name__).exception("audit entry %s (%s) not written", action, category)
         try:
             from db import db
             db.session.rollback()

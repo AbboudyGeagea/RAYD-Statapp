@@ -7,6 +7,10 @@ import sys, os
 _etl_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ETL_JOBS')
 if _etl_path not in sys.path: sys.path.insert(0, _etl_path)
 from etl_settings import ETL_GEAR
+from utils.passwords import password_problem
+import logging
+
+logger = logging.getLogger(__name__)
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -164,7 +168,13 @@ def _admin_audit(action, target_user_id, detail=None, category='user_mgmt'):
             ip_address=request.remote_addr,
         ))
     except Exception:
-        pass
+        logger.exception("admin: audit entry %s not written", action)
+
+
+def _end_sessions(user_id):
+    """Sign the account out everywhere (its active_sessions rows; utils/sessions.py refuses a
+    cookie without one). Caller commits."""
+    return active_sessions.query.filter_by(user_id=user_id).delete()
 
 
 @admin_bp.route('/users')
@@ -356,6 +366,7 @@ def force_password_reset():
         return jsonify({'status': 'error', 'message': 'User not found or protected'}), 400
 
     user.must_change_password = True
+    _end_sessions(user.id)          # the reset applies now, not at the next sign-in
     _admin_audit('password_reset_forced', user.id)
     db.session.commit()
     return jsonify({'status': 'ok'})
@@ -369,19 +380,21 @@ def set_user_password():
 
     data       = request.get_json()
     user_id    = data.get('user_id')
-    new_pw     = data.get('password', '')
-
-    if len(new_pw) < 6:
-        return jsonify({'status': 'error', 'message': 'Password must be at least 6 characters'}), 400
+    new_pw     = str(data.get('password', '') or '')
 
     user = User.query.get(user_id)
     if not user or user.role == 'admin':
         return jsonify({'status': 'error', 'message': 'User not found or protected'}), 400
+    problem = password_problem(new_pw, user.username)
+    if problem:
+        return jsonify({'status': 'error', 'message': problem}), 400
 
     from werkzeug.security import generate_password_hash
     user.password_hash               = generate_password_hash(new_pw, method='pbkdf2:sha256')
     user.must_change_password        = True
     user.password_reset_requested    = False
+    # whoever was signed in with the old password is signed out (from LAUMC, 2026-12-14)
+    _end_sessions(user.id)
     _admin_audit('password_set_by_admin', user.id)
     db.session.commit()
     return jsonify({'status': 'ok'})
@@ -456,6 +469,8 @@ def audit_log():
     if category:
         q = q.filter(UserAuditLog.event_category == category)
     if actor_id:
+        if not actor_id.isdigit():
+            return abort(400)
         q = q.filter(UserAuditLog.actor_user_id == int(actor_id))
     entries = q.limit(500).all()
 
@@ -477,6 +492,7 @@ def audit_log():
 @login_required
 def audit_log_export():
     import csv, io
+    from utils.safe_export import attachment, csv_row
     if current_user.role != 'admin':
         return abort(403)
 
@@ -487,6 +503,8 @@ def audit_log_export():
     if category:
         q = q.filter(UserAuditLog.event_category == category)
     if actor_id:
+        if not actor_id.isdigit():
+            return abort(400)
         q = q.filter(UserAuditLog.actor_user_id == int(actor_id))
     entries = q.limit(5000).all()
 
@@ -497,21 +515,22 @@ def audit_log_export():
     writer.writerow(['time', 'category', 'action', 'user', 'target', 'ip', 'detail'])
     for e in entries:
         target = user_map.get(e.target_user_id, '') if e.target_user_id else (e.resource_type or '')
-        writer.writerow([
+        # usernames and details are typed by people: a cell never runs as a formula
+        writer.writerow(csv_row([
             e.created_at.strftime('%Y-%m-%d %H:%M:%S') if e.created_at else '',
             e.event_category or '',
             e.action or '',
             user_map.get(e.actor_user_id, ''),
             target,
             e.ip_address or '',
-            e.detail if e.detail else '',
-        ])
+            str(e.detail) if e.detail else '',
+        ]))
 
     from flask import Response
     return Response(
         buf.getvalue(),
         mimetype='text/csv',
-        headers={'Content-Disposition': 'attachment; filename=audit_log.csv'},
+        headers={'Content-Disposition': attachment('audit_log.csv')},
     )
 
 
@@ -521,6 +540,30 @@ def oracle_config():
     return redirect(url_for('db_manager.db_manager_page'))
 
 
+_HOST_RE = __import__('re').compile(r'^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$')
+
+
+def _forward_target(form):
+    """(host, port, None) from the form, or (None, None, the reason it is refused). A host is a
+    name or an IPv4 address (letters, digits, dots, dashes), a port 1-65535."""
+    host = (form.get('host', '') or '').strip()
+    port = (form.get('port', '') or '').strip()
+    if not host and not port:
+        return '', '', None
+    if not _HOST_RE.match(host):
+        return None, None, 'The host is a name or an IP address (letters, digits, dots and dashes).'
+    if not port.isdigit() or not 1 <= int(port) <= 65535:
+        return None, None, 'The port is a number from 1 to 65535.'
+    return host, port, None
+
+
+# A test message with no patient in it: the test reaches a host typed into the form, which may
+# not be the hospital's, so it never carries a real order (from LAUMC, 2026-12-14).
+_TEST_HL7 = ('MSH|^~\\&|RAYD|RAYD|TEST|TEST|{ts}||ORM^O01|RAYDTEST{ts}|T|2.5\r'
+             'PID|1||TEST^^^RAYD||TEST^CONNECTION\r'
+             'ORC|NW|TEST{ts}\r')
+
+
 @admin_bp.route('/hl7-forward', methods=['GET', 'POST'], endpoint='hl7_forward_config')
 @login_required
 def hl7_forward_config():
@@ -528,16 +571,20 @@ def hl7_forward_config():
         return abort(403)
 
     from utils.hl7_forward import test_forward, invalidate_cache
+    from utils.audit import log_event
 
     msg = None
 
     if request.method == 'POST':
         action = request.form.get('action', '')
+        enabled = '1' if request.form.get('enabled') else '0'
+        host, port, refused = _forward_target(request.form)
+        if refused:
+            msg = ('error', refused)
+        elif action in ('save', 'test') and not host and (action == 'test' or enabled == '1'):
+            msg = ('error', 'Enter the host and port first.')
 
-        if action == 'save':
-            host    = (request.form.get('host', '') or '').strip()
-            port    = (request.form.get('port', '') or '').strip()
-            enabled = '1' if request.form.get('enabled') else '0'
+        elif action == 'save':
             for key, val in [
                 ('hl7_forward_host',    host),
                 ('hl7_forward_port',    port),
@@ -550,21 +597,16 @@ def hl7_forward_config():
                     db.session.execute(text("INSERT INTO settings (key,value) VALUES (:k,:v)"), {'k': key, 'v': val})
             db.session.commit()
             invalidate_cache()
+            log_event('hl7_forward_saved', category='config', resource_type='hl7_forward',
+                      detail={'host': host, 'port': port, 'enabled': enabled})
             msg = ('success', 'Settings saved.')
 
         elif action == 'test':
-            host     = (request.form.get('host', '') or '').strip()
-            port_str = (request.form.get('port', '') or '').strip()
-            sample   = db.session.execute(text("""
-                SELECT raw_message FROM hl7_orders
-                WHERE raw_message IS NOT NULL
-                ORDER BY received_at DESC LIMIT 1
-            """)).scalar()
-            if not host or not port_str:
-                msg = ('error', 'Enter host and port before testing.')
-            else:
-                ok, detail = test_forward(host, port_str, sample)
-                msg = ('success' if ok else 'error', detail)
+            sample = _TEST_HL7.format(ts=datetime.now().strftime('%Y%m%d%H%M%S'))
+            log_event('hl7_forward_tested', category='config', resource_type='hl7_forward',
+                      detail={'host': host, 'port': port})
+            ok, detail = test_forward(host, port, sample)
+            msg = ('success' if ok else 'error', detail)
 
     rows = db.session.execute(text("""
         SELECT key, value FROM settings
@@ -572,17 +614,11 @@ def hl7_forward_config():
     """)).fetchall()
     cfg = {r[0]: r[1] for r in rows}
 
-    sample_preview = db.session.execute(text("""
-        SELECT raw_message, received_at FROM hl7_orders
-        WHERE raw_message IS NOT NULL
-        ORDER BY received_at DESC LIMIT 1
-    """)).fetchone()
-
     return render_template(
         'admin_hl7_forward.html',
         cfg            = cfg,
         msg            = msg,
-        sample_preview = sample_preview,
+        test_message   = _TEST_HL7.format(ts='YYYYMMDDHHMMSS').replace('\r', '\n'),
     )
 
 
@@ -595,8 +631,9 @@ def sync_mappings():
         from ETL_JOBS.etl_runner import _sync_lookup_tables
         _sync_lookup_tables(db.engine)
         return jsonify({'status': 'ok'})
-    except Exception as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+    except Exception:
+        logger.exception("admin: mapping sync failed")
+        return jsonify({'status': 'error', 'message': 'The sync failed; the application log says why.'}), 500
 
 
 @admin_bp.route('/report-start-date', methods=['POST'])
@@ -627,42 +664,79 @@ def set_report_start_date():
 @admin_bp.route('/demo-mode', methods=['POST'])
 @login_required
 def set_demo_mode():
+    """Demo mode, and the one account that may sign in during it besides admin.
+
+    The demo account is only ever an account this switch made (from LAUMC, 2026-12-14): naming
+    any existing username used to overwrite that account's password, so one admin could take
+    over another admin's account through it. A password is now set only on a new account, or
+    on the account already named the demo account that is a plain viewer.
+    """
     if current_user.role != 'admin':
         return abort(403)
-    data           = request.get_json()
+    data           = request.get_json(silent=True) or {}
     enabled        = 'true' if data.get('enabled') else 'false'
-    start          = data.get('start', '')
-    end            = data.get('end', '')
-    demo_username  = (data.get('demo_user') or '').strip()
-    demo_password  = (data.get('demo_password') or '').strip()
+    start          = str(data.get('start') or '').strip()
+    end            = str(data.get('end') or '').strip()
+    demo_username  = str(data.get('demo_user') or '').strip()
+    demo_password  = str(data.get('demo_password') or '')
 
-    for key, val in [('demo_mode', enabled), ('demo_start', start), ('demo_end', end), ('demo_user', demo_username)]:
-        exists = db.session.execute(text("SELECT 1 FROM settings WHERE key = :k"), {'k': key}).fetchone()
-        if exists:
-            db.session.execute(text("UPDATE settings SET value = :v WHERE key = :k"), {'k': key, 'v': val})
-        else:
-            db.session.execute(text("INSERT INTO settings (key, value) VALUES (:k, :v)"), {'k': key, 'v': val})
+    def _refused(message, status=400):
+        return jsonify({'status': 'error', 'message': message}), status
 
-    # If a password was provided, update (or create) the demo user account
+    for label, value in (('start', start), ('end', end)):
+        if value:
+            try:
+                date_type.fromisoformat(value)
+            except ValueError:
+                return _refused(f'The {label} date is yyyy-mm-dd.')
+    if len(demo_username) > 80:
+        return _refused('The demo username is at most 80 characters.')
+
+    current_demo = db.session.execute(
+        text("SELECT value FROM settings WHERE key = 'demo_user'")).scalar() or ''
+    user = (User.query.filter(func.lower(User.username) == demo_username.lower()).first()
+            if demo_username else None)
+    if user is not None and (user.username != current_demo or (user.role or '').strip().lower() != 'viewer'):
+        return _refused('That username belongs to an existing account. Name a new account for the demo.')
+
+    if demo_username and demo_password:
+        problem = password_problem(demo_password, demo_username)
+        if problem:
+            return _refused(problem)
+    created = False
     if demo_username and demo_password:
         from werkzeug.security import generate_password_hash
-        from db import UserPagePermission
-        user = User.query.filter_by(username=demo_username).first()
         if user:
             user.password_hash = generate_password_hash(demo_password, method='pbkdf2:sha256')
+            _end_sessions(user.id)
         else:
-            # Create the demo user as a viewer if they don't exist yet
+            from flask import current_app
+            from routes.registry import check_license_limit
+            ok, msg = check_license_limit(current_app, 'max_users')
+            if not ok:
+                return _refused(msg, 403)
+            # Created as a viewer if they don't exist yet
             user = User(
                 username=demo_username,
                 password_hash=generate_password_hash(demo_password, method='pbkdf2:sha256'),
-                role='viewer'
+                role='viewer', status='active',
             )
             db.session.add(user)
             db.session.flush()
             # Grant page permissions to the new demo account
             for page_key in ['live_feed', 'hl7_orders', 'report_ai', 'oru', 'mapping']:
                 db.session.add(UserPagePermission(user_id=user.id, page_key=page_key, is_enabled=True))
+            created = True
 
+    for key, val in [('demo_mode', enabled), ('demo_start', start), ('demo_end', end), ('demo_user', demo_username)]:
+        db.session.execute(text(
+            "INSERT INTO settings (key, value) VALUES (:k, :v) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"), {'k': key, 'v': val})
+
+    _admin_audit('demo_mode_set', user.id if user else None,
+                 {'enabled': enabled, 'start': start, 'end': end, 'demo_user': demo_username,
+                  'account_created': created, 'password_set': bool(demo_username and demo_password)},
+                 category='config')
     db.session.commit()
     return jsonify({'status': 'ok'})
 
@@ -690,9 +764,11 @@ def trigger_phase9():
 
         logger.removeHandler(handler)
         return jsonify({"status": "success", "log": log_buf.getvalue()})
-    except Exception as e:
-        import traceback
-        return jsonify({"status": "error", "message": str(e), "trace": traceback.format_exc()}), 500
+    except Exception:
+        # the traceback goes to the application log, never to the browser
+        logging.getLogger(__name__).exception("admin: phase 9 run failed")
+        return jsonify({"status": "error",
+                        "message": "Phase 9 failed; the application log has the details."}), 500
 
 
 @admin_bp.route('/etl/trigger', methods=['POST'])
@@ -724,5 +800,6 @@ def trigger_etl():
         db.session.commit()
         return jsonify({"status": "success"})
 
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
+    except Exception:
+        logging.getLogger(__name__).exception("admin: ETL trigger failed")
+        return jsonify({"status": "error", "message": "The ETL could not be started; the application log says why."}), 500

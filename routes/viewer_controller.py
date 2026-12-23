@@ -294,9 +294,11 @@ def daily_briefing():
             'text': headline + " " + " ".join(insights),
         })
 
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'headline': 'Briefing unavailable.', 'kpis': [], 'insights': [], 'text': str(e)})
+        __import__('logging').getLogger(__name__).exception("daily briefing failed")
+        return jsonify({'headline': 'Briefing unavailable.', 'kpis': [], 'insights': [],
+                        'text': 'The briefing could not be worked out.'})
 
 
 @viewer_bp.route('/yesterday')
@@ -535,9 +537,10 @@ def yesterday_overview():
             "orders_link":       orders_link,
         })
 
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        __import__('logging').getLogger(__name__).exception("home dashboard data failed")
+        return jsonify({"error": "The figures could not be read."}), 500
 
 
 @viewer_bp.route('/<int:report_id>', methods=['GET', 'POST'])

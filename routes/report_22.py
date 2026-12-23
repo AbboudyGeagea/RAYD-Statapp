@@ -1,20 +1,42 @@
 import io
 import csv
 from datetime import date
-from flask import Blueprint, render_template, request, Response
+from flask import Blueprint, abort, render_template, request, Response, stream_with_context
 from flask_login import login_required
 from sqlalchemy import text
 from db import db, get_report_start_date
 from utils.imported_studies import imported_sql
+from utils.safe_export import attachment, csv_row
 
 report_22_bp = Blueprint("report_22", __name__)
+
+
+def _iso_date(value):
+    """A yyyy-mm-dd date from the form, or None when absent; anything else is a 400, so a
+    request value never reaches a query, a file name or a header unchecked (from LAUMC)."""
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat()
+    except ValueError:
+        abort(400, description="Dates are yyyy-mm-dd.")
+
+
+def _export_allowed():
+    """The licence's export switch, checked before any query runs. None when allowed,
+    else the 403 response."""
+    from flask import current_app, jsonify
+    from routes.registry import check_license_limit
+    ok, msg = check_license_limit(current_app, 'export')
+    return None if ok else (jsonify({"error": msg}), 403)
+
 
 def get_where_params(form, imported=False):
     """Filters on the base_data CTE. Every base_data carries is_imported:
     imported=False (default) keeps the site's own studies, the figure every chart
     shows; imported=True keeps only the imported ones, for their own card."""
-    start_date = form.get("start_date")
-    end_date = form.get("end_date")
+    start_date = _iso_date(form.get("start_date"))
+    end_date = _iso_date(form.get("end_date"))
     where = ("WHERE study_date BETWEEN :start AND :end"
              f" AND is_imported = {'TRUE' if imported else 'FALSE'}")
     params = {"start": start_date, "end": end_date}
@@ -75,17 +97,8 @@ def report_22():
                           'modality': filters.get('mod'), 'ae': filters.get('ae')})
         where, params = get_where_params(request.values)
 
-        try:
-            db.session.execute(text("""
-                ALTER TABLE hl7_orders
-                    ADD COLUMN IF NOT EXISTS linked_accession_number VARCHAR(100),
-                    ADD COLUMN IF NOT EXISTS linked_study_db_uid BIGINT,
-                    ADD COLUMN IF NOT EXISTS linked_by VARCHAR(100),
-                    ADD COLUMN IF NOT EXISTS linked_at TIMESTAMP
-            """))
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+        # hl7_orders.linked_* come from migration 0010; a request never runs DDL
+        # (CLAUDE.md convention 1; LAUMC security review 2026-12-14).
 
         base_sql = """
             SELECT
@@ -461,6 +474,10 @@ def status_drilldown_22():
     from flask import jsonify
     status = request.form.get("status", "")
     export = request.form.get("export") == "1"
+    if export:
+        denied = _export_allowed()
+        if denied:
+            return denied
 
     # Reuse the shared filter builder so drilldown respects active filters
     where, params = get_where_params(request.form)
@@ -495,22 +512,21 @@ def status_drilldown_22():
     """), {**params, "status": status}).fetchall()
 
     if export:
-        from flask import current_app
-        from routes.registry import check_license_limit
-        ok, msg = check_license_limit(current_app, 'export')
-        if not ok:
-            return jsonify({"error": msg}), 403
+        from utils.audit import log_event
+        log_event('report_export', category='report', resource_type='report_22',
+                  detail={'chart': 'status', 'status': status[:60], 'rows': len(rows),
+                          'from': params.get('start'), 'to': params.get('end')})
         def generate():
             out = io.StringIO()
             w = csv.writer(out)
             w.writerow(["Study UID", "Patient ID", "Date", "Modality", "Procedure", "Description", "AE", "Physician"])
             yield out.getvalue(); out.seek(0); out.truncate(0)
             for r in rows:
-                w.writerow(r)
+                w.writerow(csv_row(r))
                 yield out.getvalue(); out.seek(0); out.truncate(0)
         filename = f"{status}_studies_{params['start']}_to_{params['end']}.csv"
-        return Response(generate(), mimetype="text/csv",
-                        headers={"Content-Disposition": f"attachment; filename={filename}"})
+        return Response(stream_with_context(generate()), mimetype="text/csv",
+                        headers={"Content-Disposition": attachment(filename)})
 
     studies = [
         {"uid": r[0], "patient_id": r[1], "date": str(r[2]), "modality": r[3],
@@ -523,6 +539,9 @@ def status_drilldown_22():
 @report_22_bp.route("/report/22/export", methods=["POST"])
 @login_required
 def export_report_22():
+    denied = _export_allowed()          # CHN never checked the licence here before 2026-12-23
+    if denied:
+        return denied
     where, params = get_where_params(request.form)
     # Optional modality filter via URL query param or form field
     export_mod = request.values.get("modality", "").strip()
@@ -548,7 +567,12 @@ def export_report_22():
                patient_id
         FROM base_data {where}{mod_clause} ORDER BY study_date DESC
     """)
-    
+
+    from utils.audit import log_event
+    log_event('report_export', category='report', resource_type='report_22',
+              detail={'chart': 'raw', 'modality': export_mod[:30] or None,
+                      'from': params.get('start'), 'to': params.get('end')})
+
     def generate():
         output = io.StringIO()
         writer = csv.writer(output)
@@ -558,13 +582,13 @@ def export_report_22():
         with db.engine.connect() as conn:
             result = conn.execution_options(stream_results=True).execute(sql, params)
             for row in result:
-                writer.writerow(row)
+                writer.writerow(csv_row(row))
                 yield output.getvalue()
                 output.seek(0); output.truncate(0)
-    
+
     mod_suffix = f"_{export_mod}" if export_mod else ""
-    return Response(generate(), mimetype="text/csv",
-                    headers={"Content-disposition": f"attachment; filename=raw_data{mod_suffix}.csv"})
+    return Response(stream_with_context(generate()), mimetype="text/csv",
+                    headers={"Content-disposition": attachment(f"raw_data{mod_suffix}.csv")})
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report

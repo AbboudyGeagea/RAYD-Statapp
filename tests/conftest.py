@@ -103,6 +103,10 @@ def app():
     from routes.registry import DEFAULT_LICENSE
     application.config.update(TESTING=True, WTF_CSRF_ENABLED=False,
                               LICENSE={**DEFAULT_LICENSE, 'expires': '', 'max_sessions': 0, 'export': True})
+    # The suite signs in far more than 5 times a minute from one address: the limiter is off,
+    # and test_security_review_port.py turns it on for the test that checks it.
+    from utils.rate_limit import limiter
+    limiter.enabled = False
     yield application
 
     if not os.environ.get('RAYD_TEST_KEEP_DB'):

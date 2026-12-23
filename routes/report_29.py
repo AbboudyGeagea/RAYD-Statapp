@@ -189,10 +189,14 @@ def export_report_29():
     df, start, end = get_report_data(request.form)
     if df.empty:
         return "No data to export", 400
+    from utils.audit import log_event
+    from utils.safe_export import attachment, csv_frame
+    log_event('report_export', category='report', resource_type='report_29',
+              detail={'from': start, 'to': end, 'rows': len(df)})
     return Response(
-        df.to_csv(index=False),
+        csv_frame(df).to_csv(index=False),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=Storage_Audit_{start}_to_{end}.csv"}
+        headers={"Content-Disposition": attachment(f"Storage_Audit_{start}_to_{end}.csv")}
     )
 
 # ── Self-register ─────────────────────────────────────────────

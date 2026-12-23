@@ -559,7 +559,7 @@
     async function drawerSetPassword() {
         const uid = window._drawerUserId;
         const u = USERS[uid];
-        const pw = prompt(`Set new password for "${u.username}" (min 6 chars):`);
+        const pw = prompt(`Set new password for "${u.username}" (at least 10 characters):`);
         if (!pw) return;
         const data = await api('{{ url_for("admin.set_user_password") }}', {user_id: uid, password: pw});
         if (data.status === 'ok') toast('Password updated');

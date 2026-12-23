@@ -141,8 +141,13 @@ def export_report_27():
     start = request.form.get("start_date")
     end = request.form.get("end_date")
     df = get_report_data(start, end)
-    return Response(df.to_csv(index=False), mimetype="text/csv",
-                    headers={"Content-disposition": f"attachment; filename=Audit_Export_{start}.csv"})
+    from utils.audit import log_event
+    from utils.safe_export import attachment, csv_frame
+    log_event('report_export', category='report', resource_type='report_27',
+              detail={'from': start, 'to': end, 'rows': len(df)})
+    # text cells never run as formulas; the file name is built from the request
+    return Response(csv_frame(df).to_csv(index=False), mimetype="text/csv",
+                    headers={"Content-disposition": attachment(f"Audit_Export_{start}.csv")})
 
 # ── Self-register ─────────────────────────────────────────────
 from routes.report_registry import register_report

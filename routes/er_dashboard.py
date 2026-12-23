@@ -222,6 +222,7 @@ def er_data():
             'error':         None,
         })
 
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        __import__('logging').getLogger(__name__).exception("ER dashboard data failed")
+        return jsonify({'error': 'The ER figures could not be read.'}), 500

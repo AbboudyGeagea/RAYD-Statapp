@@ -68,12 +68,15 @@ def is_db_empty():
     Returns True if ANY of the critical ETL tables has zero rows.
     This covers a fresh environment or a partially failed previous sync.
     """
+    # EXISTS, not COUNT(*) (from LAUMC, 2026-12-11): the count read every row of
+    # etl_didb_raw_images and etl_image_locations, the largest tables, on every start (110 s on
+    # LAUMC and growing nightly), all of it before the app answered. One row is enough.
     try:
         for table in CRITICAL_TABLES:
-            result = db.session.execute(
-                text(f"SELECT COUNT(*) FROM {table}")
+            has_rows = db.session.execute(
+                text(f"SELECT EXISTS (SELECT 1 FROM {table})")
             ).scalar()
-            if result == 0:
+            if not has_rows:
                 logger.warning(f"[Startup Check] Table '{table}' is empty — triggering initial ETL.")
                 return True
         return False
@@ -248,6 +251,26 @@ def create_app():
     app.config['WTF_CSRF_TIME_LIMIT'] = 3600  # 1-hour token validity
     app.config['WTF_CSRF_SSL_STRICT'] = False  # app runs behind nginx; flask sees plain HTTP
     csrf = CSRFProtect(app)
+
+    # --- RATE LIMITING (brute-force protection on sign-in, registration, password change) ---
+    # From LAUMC (2026-12-14). Bound before the blueprints register their limited routes.
+    from utils.rate_limit import limiter
+    limiter.init_app(app)
+
+    _LIMITED_PAGES = {
+        'auth.login':            ('login.html',            'Too many sign-in attempts. Wait a minute and try again.'),
+        'auth.register':         ('register.html',         'Too many registrations from this computer. Try again in an hour.'),
+        'auth.profile_password': ('profile_password.html', 'Too many attempts. Wait a minute and try again.'),
+    }
+
+    @app.errorhandler(429)
+    def handle_rate_limit(e):
+        # The form the person was on, with a sentence, instead of a bare 429 page.
+        page, message = _LIMITED_PAGES.get(request.endpoint, _LIMITED_PAGES['auth.login'])
+        logger.warning("Rate limit hit: %s on %s", request.remote_addr, request.path)
+        from flask import flash as _flash429
+        _flash429(message, 'danger')
+        return render_template(page), 429
 
     from flask_wtf.csrf import CSRFError
     from flask import flash as _flash

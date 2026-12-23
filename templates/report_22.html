@@ -931,13 +931,21 @@
             document.getElementById('status-drilldown-overlay').style.display = 'none';
         }
 
+        // A form built here, after the page loaded, gets no token from _header.html: without
+        // it the POST is refused as a CSRF failure (sent to the sign-in page). Fixed 2026-12-23.
+        function _csrfToken() {
+            const m = document.querySelector('meta[name="csrf-token"]');
+            return m ? m.content : '';
+        }
+
         function exportDrilldown() {
             const start = document.querySelector('input[name="start_date"]').value;
             const end   = document.querySelector('input[name="end_date"]').value;
             const form  = document.createElement('form');
             form.method = 'POST';
             form.action = '/report/22/status-drilldown';
-            [['status', _drilldownStatus], ['start_date', start], ['end_date', end], ['export', '1']]
+            [['status', _drilldownStatus], ['start_date', start], ['end_date', end], ['export', '1'],
+             ['csrf_token', _csrfToken()]]
                 .forEach(([k, v]) => { const i = document.createElement('input'); i.type='hidden'; i.name=k; i.value=v; form.appendChild(i); });
             document.body.appendChild(form);
             form.submit();
@@ -953,6 +961,9 @@
             const form  = document.createElement('form');
             form.method = 'POST';
             form.action = '/report/22/export' + (mod ? '?modality=' + encodeURIComponent(mod) : '');
+            const tok = document.createElement('input');
+            tok.type = 'hidden'; tok.name = 'csrf_token'; tok.value = _csrfToken();
+            form.appendChild(tok);
             // Carry all current sidebar filter values
             const sidebarForm = document.querySelector('aside form');
             if (sidebarForm) {
